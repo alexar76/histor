@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **`witness-submit`: a witness can be asked less often than the timer runs.** A witness that follows the log by
+  itself has moved on when a push arrives: the first request is answered 409 with the size it holds and only the
+  second is cosigned. witness.gdbsecurity.com polls the public log about every 70 seconds and counts both requests
+  against the log's limit of 144 a day, so at a push every 15 minutes it cosigned 49 pushes a day and refused 46
+  with 429 (49 x 2 + 46 = 144) from 22 November on. A witness entry may now name `min_interval_s`; the state file
+  remembers when the witness was last asked (`<url>#asked`), a run that leaves it out says so and is not a failure,
+  and a 409 that led to a second request is reported. The staging list asks that witness every second run: 48
+  cosignatures a day as before, 96 requests, no refusal.
+
 ## 0.12.1 — 2026-11-28
 
 - **The log signs its checkpoints with ML-DSA-44 too.** `HISTOR_CHECKPOINT_MLDSA44=1` adds a second line under the

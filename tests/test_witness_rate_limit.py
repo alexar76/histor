@@ -61,3 +61,56 @@ def test_an_expired_hold_is_dropped_and_the_witness_asked_again(monkeypatch, tmp
     code, state, calls = run(monkeypatch, tmp_path, lambda r: httpx.Response(500, text="broken"))
     assert len(calls) == 1 and code == 1  # other refusals still fail the run
     assert "http://w.test#retry-after" not in state
+
+
+def test_a_witness_with_a_minimum_interval_is_left_out_of_the_runs_in_between(monkeypatch, tmp_path, capsys):
+    """A witness that follows the log itself answers the first request of every push with 409, so a cosignature costs
+    two requests; asked on every 15-minute run that is 144 a day with the refusals, its limit. Asked every second
+    run it is 96."""
+    from histor.checkpoint import COSIGNATURE_V1_TYPE, VerifierKey
+    from histor.checkpoint import vkey as make_vkey
+
+    key = make_vkey("w.test/w", COSIGNATURE_V1_TYPE, b"\x02" * 32)
+    line = base64.b64encode(VerifierKey.parse(key).key_id + b"\x00" * 72).decode()
+    calls = []
+    held = {"size": 3}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/checkpoint":
+            return httpx.Response(200, text=NOTE)
+        if request.url.path == "/api/v1/log/proof/consistency":
+            return httpx.Response(200, json={"proof": []})
+        calls.append(request.content.decode().split("\n", 1)[0])
+        if not request.content.startswith(f"old {held['size']}\n".encode()):
+            return httpx.Response(409, text=f"{held['size']}\n")
+        return httpx.Response(200, text=f"— w.test/w {line}\n")
+
+    monkeypatch.setattr(cosign_cli.httpx, "Client", lambda **kw: REAL_CLIENT(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(cosign_cli, "verify_cosignature", lambda *a, **k: 1)
+    conf = tmp_path / "w.json"
+    conf.write_text(json.dumps([{"vkey": key, "url": "http://w.test", "min_interval_s": 1500}]))
+    state = tmp_path / "state.json"
+    args = ["--log", "http://log.test", "--witnesses-file", str(conf), "--state", str(state)]
+    clock = {"now": 1_795_800_000}
+    monkeypatch.setattr(cosign_cli.time, "time", lambda: clock["now"])
+
+    assert cosign_cli.main(args) == 0
+    assert calls == ["old 0", "old 3"], "the witness had moved on: 409, then the request that is cosigned"
+    assert "holds size 3" in capsys.readouterr().err
+    saved = json.loads(state.read_text())
+    assert saved["http://w.test"] == 5 and saved["http://w.test#asked"] == clock["now"]
+
+    calls.clear()
+    clock["now"] += 900 - 55  # the next run, a little early
+    assert cosign_cli.main(args) == 0 and calls == []
+    assert "left out of this run" in capsys.readouterr().err
+    clock["now"] += 900 + 40  # the run after it: 1,785 s after the first
+    held["size"] = 5
+    assert cosign_cli.main(args) == 0 and calls == ["old 5"]
+
+    for bad in (-1, 90000, "600", True, 1.5):
+        conf.write_text(json.dumps([{"vkey": key, "url": "http://w.test", "min_interval_s": bad}]))
+        with pytest.raises(ValueError):
+            cosign_cli.load_witnesses(conf)
+    conf.write_text(json.dumps([{"vkey": key, "url": "http://w.test"}]))
+    assert cosign_cli.load_witnesses(conf)[0].min_interval == 0

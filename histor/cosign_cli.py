@@ -27,6 +27,14 @@ checkpoint, and prints the cosignature lines. With ``--submit-to-log`` the verif
 are stored in the log (``POST /api/v1/log/cosignatures``, operator token from the named
 environment variable), so the log serves its checkpoint with them on it.
 
+A witness that also follows the log by itself (it reads ``<origin>/checkpoint`` and the tiles on its own
+schedule) has moved on by the time a push arrives: the first request comes back 409 with the size it holds, and
+only the second is cosigned. Two requests for every cosignature, and at least one such witness counts both
+against the log's daily limit — at a push every 15 minutes it cosigned 49 pushes a day and refused 46, which is
+49 x 2 + 46 = 144, its limit to the request. An entry may name ``"min_interval_s"``: the witness is then asked
+no more often than that (the state file remembers when, key ``<url>#asked``), and a run that leaves it out says
+so and is not a failure. A 409 that led to a second request is reported on stderr.
+
 A witness that answers 429 (its per-log daily limit, the ``qpd`` the log was listed with) is left
 alone for the time its ``Retry-After`` names, or six hours without one, and the state file remembers
 until when (key ``<url>#retry-after``, Unix seconds). A limiter that counts refused requests never
@@ -89,6 +97,7 @@ class WitnessTarget:
     url: str
     name: str = ""
     vkeys: tuple[VerifierKey, ...] = ()
+    min_interval: int = 0  # seconds between two requests to this witness; 0 = every run
 
     def key_for(self, name: str, key_id: bytes) -> VerifierKey | None:
         return next((k for k in self.vkeys if k.name == name and k.key_id == key_id), None)
@@ -109,7 +118,11 @@ def load_witnesses(path: Path) -> list[WitnessTarget]:
             if any(k.name == key.name and k.key_id == key.key_id for k in keys):
                 raise ValueError(f"{key.name}: the same key twice")
             keys.append(key)
-        out.append(WitnessTarget(url=str(entry["url"]).rstrip("/"), name=keys[0].name, vkeys=tuple(keys)))
+        interval = entry.get("min_interval_s", 0)
+        if isinstance(interval, bool) or not isinstance(interval, int) or not 0 <= interval <= 86400:
+            raise ValueError(f"{keys[0].name}: min_interval_s is a whole number of seconds, 0 to 86400")
+        out.append(WitnessTarget(url=str(entry["url"]).rstrip("/"), name=keys[0].name, vkeys=tuple(keys),
+                                 min_interval=interval))
     return out
 
 
@@ -137,6 +150,8 @@ def submit_one(http: httpx.Client, log: str, note_text: str, target: WitnessTarg
                 return old, [], f"409 without a size: {resp.text.strip()[:80]}"
             if old > cp.tree_size:
                 return old, [], ""
+            print(f"{target.name or target.url}: holds size {old}, not the size last sent; asked a second time",
+                  file=sys.stderr)
             continue
         break
     assert resp is not None
@@ -209,6 +224,14 @@ def main(argv: list[str]) -> int:
                       f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(int(state[hold])))}", file=sys.stderr)
                 continue
             state.pop(hold, None)
+            asked = f"{target.url}#asked"
+            # The timer fires with up to a minute of jitter, so "every second run" is a little under two periods.
+            if target.min_interval and now - int(state.get(asked, 0)) < target.min_interval:
+                print(f"{label}: asked {(now - int(state[asked])) // 60} min ago, at most every "
+                      f"{target.min_interval // 60} min; left out of this run", file=sys.stderr)
+                continue
+            if target.min_interval:
+                state[asked] = now
             try:
                 new_size, kept, problem = submit_one(http, log, note_text, target, int(state.get(target.url, 0)))
             except RateLimited as exc:
