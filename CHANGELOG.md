@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.12.1 — 2026-11-28
+
 - **The log signs its checkpoints with ML-DSA-44 too.** `HISTOR_CHECKPOINT_MLDSA44=1` adds a second line under the
   checkpoint origin to every checkpoint the log serves: an ML-DSA-44 checkpoint cosignature (key type `0x06`) by a
   key of its own, the log as its own cosigner (c2sp.org/tlog-checkpoint). The Ed25519 line is unchanged and stays
