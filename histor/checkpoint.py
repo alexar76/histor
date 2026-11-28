@@ -12,6 +12,11 @@ logs. Byte-exact rules, all of them from those three documents:
     cosignature/v1: type 0x04, Ed25519 over
                     "cosignature/v1\\ntime <unix seconds>\\n" || note text,
                     signature bytes = <8-byte big-endian time> || <64-byte Ed25519>
+    ML-DSA-44     : type 0x06, FIPS 204 ML-DSA-44 with an empty context over CosignedSubtree =
+                    "subtree/v1\\n\\0" || u8 length || cosigner name || u64 time ||
+                    u8 length || log origin || u64 start (0) || u64 end (tree size) || 32-byte root,
+                    signature bytes = <8-byte big-endian time> || <2420-byte ML-DSA-44>;
+                    the extension lines of a checkpoint are not covered
     vkey          = <key name> "+" <8 hex of key id> "+" base64(<type byte> || <public key>)
 
 Base64 is RFC 4648 standard alphabet with padding; decoders reject non-canonical input.
@@ -34,14 +39,47 @@ from histor.signing import strict_ed25519
 
 LOG_KEY_TYPE = 0x01          # signed-note Ed25519
 COSIGNATURE_V1_TYPE = 0x04   # tlog-cosignature Ed25519 checkpoint cosignature
+MLDSA44_TYPE = 0x06          # tlog-cosignature ML-DSA-44 checkpoint cosignature
 SIGNATURE_PREFIX = "— "  # em dash, space
 COSIGNATURE_PREFIX = b"cosignature/v1\ntime "
+SUBTREE_LABEL = b"subtree/v1\n\x00"
+MLDSA44_SIGNATURE_BYTES = 2420
+KEY_BYTES = {LOG_KEY_TYPE: 32, COSIGNATURE_V1_TYPE: 32, MLDSA44_TYPE: 1312}
+COSIGNER_TYPES = (COSIGNATURE_V1_TYPE, MLDSA44_TYPE)
 
 _NAME_RE = re.compile(r"^[^\s+]+$")  # no Unicode spaces, no '+'
 
 
 class NoteError(ValueError):
     """A note, checkpoint or signature line that does not follow the format."""
+
+
+class MLDSAUnavailable(RuntimeError):
+    """An ML-DSA-44 key is configured and the library that verifies it is not installed. Not a
+    NoteError: the signature was not found invalid, it was not checked."""
+
+
+def mldsa44_available() -> bool:
+    try:
+        from dilithium_py.ml_dsa import ML_DSA_44  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+def mldsa44_verify(public_key: bytes, signature: bytes, message: bytes) -> bool:
+    """FIPS 204 ML-DSA-44, empty context string. Lengths are checked here; a signature the
+    decoder cannot unpack is an invalid signature, not an error."""
+    try:
+        from dilithium_py.ml_dsa import ML_DSA_44
+    except Exception as exc:
+        raise MLDSAUnavailable("ML-DSA-44 needs dilithium-py: install aimarket-histor[pqc]") from exc
+    if len(public_key) != KEY_BYTES[MLDSA44_TYPE] or len(signature) != MLDSA44_SIGNATURE_BYTES:
+        return False
+    try:
+        return bool(ML_DSA_44.verify(public_key, message, signature, ctx=b""))
+    except (ValueError, IndexError, TypeError):
+        return False
 
 
 def b64(data: bytes) -> str:
@@ -95,11 +133,14 @@ class VerifierKey:
         name, hex_id, b64key = parts
         check_name(name)
         raw = b64decode_strict(b64key)
-        if len(raw) != 33:
-            raise NoteError("an Ed25519 vkey carries one type byte and 32 key bytes")
+        if not raw:
+            raise NoteError("a vkey carries a type byte and a public key")
         key = cls(name, raw[0], raw[1:])
-        if key.type_byte not in (LOG_KEY_TYPE, COSIGNATURE_V1_TYPE):
+        want = KEY_BYTES.get(key.type_byte)
+        if want is None:
             raise NoteError(f"unsupported key type 0x{key.type_byte:02x}")
+        if len(key.public_key) != want:
+            raise NoteError(f"a type-0x{key.type_byte:02x} vkey carries {want} key bytes, not {len(key.public_key)}")
         if key.key_id.hex() != hex_id.lower():
             raise NoteError("vkey id does not match its name and key")
         return key
@@ -210,6 +251,33 @@ def parse_note(data: str) -> Note:
     return Note(text, sigs)
 
 
+class MLDSA44Signer:
+    """An ML-DSA-44 cosigner key (FIPS 204), held as the 32-byte seed it is derived from. Signs
+    with the deterministic variant and an empty context: the same key, text and time always give
+    the same 2,420 bytes, so a line can be made again instead of being stored."""
+
+    def __init__(self, seed: bytes) -> None:
+        if len(seed) != 32:
+            raise ValueError("an ML-DSA-44 seed is 32 bytes")
+        try:
+            from dilithium_py.ml_dsa import ML_DSA_44
+        except Exception as exc:
+            raise MLDSAUnavailable("ML-DSA-44 needs dilithium-py: install aimarket-histor[pqc]") from exc
+        self._algorithm = ML_DSA_44
+        self.public_key, self._secret = ML_DSA_44.key_derive(seed)
+
+    def vkey(self, name: str) -> str:
+        return vkey(name, MLDSA44_TYPE, self.public_key)
+
+    def cosign(self, name: str, text: str, timestamp: int) -> SignatureLine:
+        """A checkpoint cosignature by ``name`` over the checkpoint in ``text`` at ``timestamp``."""
+        check_name(name)
+        sig = self._algorithm.sign(self._secret, mldsa44_cosignature_message(text, name, timestamp), ctx=b"",
+                                   deterministic=True)
+        return SignatureLine(name, key_id(name, MLDSA44_TYPE, self.public_key),
+                             struct.pack(">Q", int(timestamp)) + sig)
+
+
 # -- the log's own signature ---------------------------------------------------------
 
 def sign_checkpoint(key: SigningKey, origin: str, tree_size: int, root: bytes) -> str:
@@ -244,17 +312,46 @@ def cosign(key: SigningKey, name: str, text: str, timestamp: int) -> SignatureLi
                          struct.pack(">Q", int(timestamp)) + sig)
 
 
+def cosigned_subtree(cosigner: str, timestamp: int, origin: str, start: int, end: int, root: bytes) -> bytes:
+    """The ``CosignedSubtree`` structure an ML-DSA-44 cosigner signs (tlog-cosignature). For a
+    checkpoint: ``start`` 0, ``end`` the tree size, ``timestamp`` the time of the cosignature."""
+    name, log = cosigner.encode("utf-8"), origin.encode("utf-8")
+    if not 1 <= len(name) <= 255 or not 1 <= len(log) <= 255:
+        raise NoteError("a cosigner name and a log origin are 1 to 255 bytes")
+    if len(root) != 32:
+        raise NoteError("a subtree hash is 32 bytes")
+    return (SUBTREE_LABEL + bytes([len(name)]) + name + struct.pack(">Q", int(timestamp))
+            + bytes([len(log)]) + log + struct.pack(">QQ", int(start), int(end)) + root)
+
+
+def mldsa44_cosignature_message(text: str, cosigner: str, timestamp: int) -> bytes:
+    """What an ML-DSA-44 checkpoint cosignature covers: origin, size and root of the note text.
+    Extension lines are not covered (tlog-checkpoint)."""
+    cp = parse_checkpoint_text(text)
+    return cosigned_subtree(cosigner, timestamp, cp.origin, 0, cp.tree_size, cp.root)
+
+
 def verify_cosignature(text: str, line: SignatureLine, verifier: VerifierKey) -> int | None:
-    """The cosignature's timestamp when ``line`` is a valid cosignature/v1 by ``verifier`` over
-    ``text``; None otherwise. Name and key id both have to match (signed-note)."""
-    if verifier.type_byte != COSIGNATURE_V1_TYPE or line.name != verifier.name or line.key_id != verifier.key_id:
+    """The cosignature's timestamp when ``line`` is a valid checkpoint cosignature by ``verifier``
+    over ``text`` — Ed25519 cosignature/v1 (type 0x04) or ML-DSA-44 (type 0x06); None otherwise.
+    Name and key id both have to match (signed-note). Raises MLDSAUnavailable when the key is
+    ML-DSA-44 and the library is missing: unchecked is not the same answer as invalid."""
+    if verifier.type_byte not in COSIGNER_TYPES or line.name != verifier.name or line.key_id != verifier.key_id:
         return None
-    if len(line.signature) != 72:
+    timestamp = struct.unpack(">Q", line.signature[:8])[0] if len(line.signature) > 8 else 0
+    if verifier.type_byte == COSIGNATURE_V1_TYPE:
+        if len(line.signature) != 72:
+            return None
+        if strict_ed25519(verifier.public_key, line.signature[8:], cosignature_message(text, timestamp)):
+            return timestamp
         return None
-    timestamp = struct.unpack(">Q", line.signature[:8])[0]
-    if strict_ed25519(verifier.public_key, line.signature[8:], cosignature_message(text, timestamp)):
-        return timestamp
-    return None
+    if len(line.signature) != 8 + MLDSA44_SIGNATURE_BYTES:
+        return None
+    try:
+        message = mldsa44_cosignature_message(text, verifier.name, timestamp)
+    except NoteError:
+        return None
+    return timestamp if mldsa44_verify(verifier.public_key, line.signature[8:], message) else None
 
 
 def origin_hash(origin: str) -> str:

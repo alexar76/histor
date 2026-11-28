@@ -14,6 +14,10 @@ kept (a witness answering with a line its key did not make is reported, never st
 
 ``witnesses.json`` is ``[{"name": "...", "vkey": "<name>+<id>+<base64>", "url": "<prefix>"}]``;
 ``url`` is the witness's submission prefix — this command POSTs ``<url>/add-checkpoint``.
+A witness that signs with more than one key lists the others under ``"vkeys": ["...", ...]``.
+A key is an Ed25519 cosignature key (type 0x04) or an ML-DSA-44 one (type 0x06, needs the
+``pqc`` extra); every line that verifies under a listed key is kept, a line under a key that is
+not listed is dropped, and a line under a listed key that does not verify is a failure.
 
 Works for any log that serves a C2SP checkpoint at ``<log>/checkpoint`` and RFC 9162
 consistency proofs at ``<log>/api/v1/log/proof/consistency``, and for any witness that speaks
@@ -47,9 +51,12 @@ from pathlib import Path
 import httpx
 
 from histor.checkpoint import (
-    COSIGNATURE_V1_TYPE,
+    COSIGNER_TYPES,
+    MLDSA44_TYPE,
+    MLDSAUnavailable,
     NoteError,
     VerifierKey,
+    mldsa44_available,
     parse_checkpoint_text,
     parse_note,
     parse_signature_line,
@@ -81,18 +88,28 @@ def retry_after_seconds(value: str | None) -> int:
 class WitnessTarget:
     url: str
     name: str = ""
-    vkey: VerifierKey | None = None
+    vkeys: tuple[VerifierKey, ...] = ()
+
+    def key_for(self, name: str, key_id: bytes) -> VerifierKey | None:
+        return next((k for k in self.vkeys if k.name == name and k.key_id == key_id), None)
 
 
 def load_witnesses(path: Path) -> list[WitnessTarget]:
     out = []
     for entry in json.loads(path.read_text(encoding="utf-8")):
-        key = VerifierKey.parse(str(entry["vkey"]))
-        if key.type_byte != COSIGNATURE_V1_TYPE:
-            raise ValueError(f"{entry.get('name')}: a witness key is type 0x04, not 0x{key.type_byte:02x}")
-        if entry.get("name") and entry["name"] != key.name:
-            raise ValueError(f"{entry['name']}: the vkey names {key.name}")
-        out.append(WitnessTarget(url=str(entry["url"]).rstrip("/"), name=key.name, vkey=key))
+        keys = []
+        for text in [str(entry["vkey"]), *(str(v) for v in entry.get("vkeys") or [])]:
+            key = VerifierKey.parse(text)
+            if key.type_byte not in COSIGNER_TYPES:
+                raise ValueError(f"{entry.get('name')}: a witness key is type 0x04 or 0x06, not 0x{key.type_byte:02x}")
+            if key.type_byte == MLDSA44_TYPE and not mldsa44_available():
+                raise MLDSAUnavailable(f"{key.name}: an ML-DSA-44 key needs dilithium-py (aimarket-histor[pqc])")
+            if entry.get("name") and entry["name"] != key.name:
+                raise ValueError(f"{entry['name']}: the vkey names {key.name}")
+            if any(k.name == key.name and k.key_id == key.key_id for k in keys):
+                raise ValueError(f"{key.name}: the same key twice")
+            keys.append(key)
+        out.append(WitnessTarget(url=str(entry["url"]).rstrip("/"), name=keys[0].name, vkeys=tuple(keys)))
     return out
 
 
@@ -134,15 +151,16 @@ def submit_one(http: httpx.Client, log: str, note_text: str, target: WitnessTarg
         except NoteError as exc:
             problems.append(f"unparseable line ({exc})")
             continue
-        if target.vkey is not None:
-            if sig.name != target.vkey.name or sig.key_id != target.vkey.key_id:
-                continue  # a line for another key of the same witness (e.g. ML-DSA): not ours to check
-            if verify_cosignature(note.text, sig, target.vkey) is None:
-                problems.append("a cosignature under the configured key does not verify")
+        if target.vkeys:
+            key = target.key_for(sig.name, sig.key_id)
+            if key is None:
+                continue  # a line under a key this file does not list: unknown keys are ignored
+            if verify_cosignature(note.text, sig, key) is None:
+                problems.append(f"a cosignature under the configured key {key.key_id.hex()} does not verify")
                 continue
         kept.append(line)
-    if target.vkey is not None and not kept and not problems:
-        problems.append("no cosignature under the configured key")
+    if target.vkeys and not kept and not problems:
+        problems.append("no cosignature under a configured key")
     return cp.tree_size, kept, "; ".join(problems)
 
 
@@ -159,7 +177,11 @@ def main(argv: list[str]) -> int:
 
     targets = [WitnessTarget(url=w.rstrip("/")) for w in args.witness]
     if args.witnesses_file:
-        targets += load_witnesses(Path(args.witnesses_file))
+        try:
+            targets += load_witnesses(Path(args.witnesses_file))
+        except MLDSAUnavailable as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
     if not targets:
         print("name at least one witness (--witness or --witnesses-file)", file=sys.stderr)
         return 2

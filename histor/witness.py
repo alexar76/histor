@@ -24,14 +24,19 @@ from awr import SigningKey
 from histor import merkle
 from histor.checkpoint import (
     LOG_KEY_TYPE,
+    MLDSA44_TYPE,
+    MLDSAUnavailable,
     Note,
     NoteError,
+    SignatureLine,
     VerifierKey,
     b64decode_strict,
     cosign,
+    mldsa44_available,
     origin_hash,
     parse_checkpoint_text,
     parse_note,
+    verify_cosignature,
     verify_log_signature,
 )
 
@@ -48,15 +53,21 @@ class WitnessReply:
 
 def load_known_logs(path: Path | None) -> dict[str, tuple[VerifierKey, ...]]:
     """``[{"origin": "...", "vkey": "..."}]`` → origin → verifier keys. A key whose name differs
-    from the origin is accepted (the spec recommends, not requires, that they match)."""
+    from the origin is accepted (the spec recommends, not requires, that they match). A log signs
+    with an Ed25519 key (type 0x01) or authenticates itself with an ML-DSA-44 checkpoint
+    cosignature (type 0x06, tlog-checkpoint); the second needs the ``pqc`` extra, and a file
+    naming such a key without it is refused here, at start, not at the first request."""
     if path is None or not path.is_file():
         return {}
     out: dict[str, list[VerifierKey]] = {}
     for entry in json.loads(path.read_text(encoding="utf-8")):
         origin = str(entry["origin"])
         key = VerifierKey.parse(str(entry["vkey"]))
-        if key.type_byte != LOG_KEY_TYPE:
-            raise ValueError(f"{origin}: a log is verified with a type-0x01 key, not 0x{key.type_byte:02x}")
+        if key.type_byte not in (LOG_KEY_TYPE, MLDSA44_TYPE):
+            raise ValueError(f"{origin}: a log is verified with a type-0x01 or type-0x06 key, "
+                             f"not 0x{key.type_byte:02x}")
+        if key.type_byte == MLDSA44_TYPE and not mldsa44_available():
+            raise MLDSAUnavailable(f"{origin}: an ML-DSA-44 key needs dilithium-py (aimarket-histor[pqc])")
         out.setdefault(origin, []).append(key)
     return {origin: tuple(keys) for origin, keys in out.items()}
 
@@ -112,7 +123,7 @@ class Witness:
         for key in keys:
             for s in note.signatures:
                 if s.name == key.name and s.key_id == key.key_id:
-                    if verify_log_signature(Note(note.text, (s,)), key):
+                    if _log_signature_verifies(note.text, s, key):
                         verified = True
                     else:
                         return WitnessReply(403, "a signature by a trusted key does not verify\n")
@@ -158,6 +169,12 @@ class Witness:
                 row = self.state(origin)
                 return row["checkpoint"] if row else None
         return None
+
+
+def _log_signature_verifies(text: str, line: SignatureLine, key: VerifierKey) -> bool:
+    if key.type_byte == MLDSA44_TYPE:
+        return verify_cosignature(text, line, key) is not None
+    return verify_log_signature(Note(text, (line,)), key)
 
 
 def _parse_request(body: str) -> tuple[int, list[bytes], Note]:

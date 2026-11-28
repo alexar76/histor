@@ -110,3 +110,34 @@ def test_checkpoint_vectors_verify(v):
     witness = VerifierKey.parse(c["witness"]["vkey"])
     assert verify_cosignature(cosigned.text, cosigned.signatures[1], witness) == c["witness"]["timestamp"]
     assert c["cosignatureLine"] == cosigned.signatures[1].render()
+
+
+def test_mldsa44_cosignature_vectors_verify(v):
+    """checkpoints.mldsa44: made by dilithium-py, checked by Go's crypto/mldsa (test-vectors/mldsa44-check)."""
+    pytest.importorskip("dilithium_py")
+    from histor.checkpoint import (
+        MLDSA44_TYPE,
+        VerifierKey,
+        mldsa44_cosignature_message,
+        parse_note,
+        parse_signature_line,
+        verify_cosignature,
+        verify_log_signature,
+    )
+
+    c = v["checkpoints"]
+    pq = c["mldsa44"]
+    key = VerifierKey.parse(pq["vkey"])
+    assert (key.name, key.type_byte, len(key.public_key)) == (pq["name"], MLDSA44_TYPE, 1312)
+    assert mldsa44_cosignature_message(c["checkpointText"], pq["name"], pq["timestamp"]).hex() == pq["cosignedSubtreeHex"]
+    note = parse_note(pq["cosignedNote"])
+    assert note.text == c["checkpointText"] and len(note.signatures) == 3
+    assert verify_log_signature(note, VerifierKey.parse(c["logVkey"]))
+    assert verify_cosignature(note.text, note.signatures[1], VerifierKey.parse(c["witness"]["vkey"])) is not None
+    assert verify_cosignature(note.text, note.signatures[2], key) == pq["timestamp"]
+    assert note.signatures[2].render() == pq["cosignatureLine"]
+    assert verify_cosignature(pq["extensionLine"]["text"], note.signatures[2], key) == pq["timestamp"]
+    assert len(pq["negative"]) == 4
+    for bad in pq["negative"]:
+        line = parse_signature_line(bad["line"].rstrip("\n"))
+        assert verify_cosignature(bad["text"], line, VerifierKey.parse(bad["vkey"])) is None, bad["name"]

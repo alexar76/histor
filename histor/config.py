@@ -167,6 +167,14 @@ class Settings:
     # Publisher-signed revision indexes (histor.signed_revisions): ``server=https://…/index.json``
     # pairs, separated by ``;``. Empty = the pilot default (alexar76/histor). ``-`` = none.
     revision_sources: tuple[tuple[str, str], ...] = ()
+    # HISTOR_CHECKPOINT_MLDSA44=1: the log also authenticates its checkpoints with an ML-DSA-44
+    # cosignature under its origin (key type 0x06, c2sp.org/tlog-checkpoint), beside the Ed25519
+    # signature line. A key of its own on the data volume; needs the ``pqc`` extra.
+    checkpoint_mldsa44: bool = False
+
+    @property
+    def checkpoint_mldsa44_key_path(self) -> Path:
+        return self.data_dir / "checkpoint-mldsa44.key"
 
     @property
     def sandbox_enabled(self) -> bool:
@@ -306,6 +314,7 @@ def load_settings() -> Settings:
         watch_days=_int("HISTOR_WATCH_DAYS", 30, minimum=1),
         watch_demo=_truthy("HISTOR_WATCH_DEMO", "0"),
         revision_sources=_revision_sources(),
+        checkpoint_mldsa44=_truthy("HISTOR_CHECKPOINT_MLDSA44", "0"),
     )
     if settings.is_prod:
         # Fail closed: a production instance with a guessable admin surface, a cleartext public

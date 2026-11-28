@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- **The log signs its checkpoints with ML-DSA-44 too.** `HISTOR_CHECKPOINT_MLDSA44=1` adds a second line under the
+  checkpoint origin to every checkpoint the log serves: an ML-DSA-44 checkpoint cosignature (key type `0x06`) by a
+  key of its own, the log as its own cosigner (c2sp.org/tlog-checkpoint). The Ed25519 line is unchanged and stays
+  first; a reader that knows only that key ignores the new line. The time on the line is the head's `timestamp`
+  and the signature is deterministic, so the line is made on demand and never stored. The key
+  (`checkpoint-mldsa44.key`, a 32-byte seed on the data volume) is made on the first start with the setting on;
+  the database records its key id and the first tree size it signs, heads older than that carry no such line, and
+  a later start without the file or with another key is refused. `GET /api/v1/issuer` names the verifier key and
+  the first size under `checkpoint.mldsa44`. Off by default.
+
+- **ML-DSA-44 checkpoint cosignatures are read and verified.** c2sp.org/tlog-cosignature defines two algorithms and
+  recommends the post-quantum one for new deployments; HISTOR read Ed25519 only and refused a type-`0x06` verifier
+  key as "unsupported". Now `VerifierKey.parse` reads the 1,312-byte key, `verify_cosignature` checks the 2,420-byte
+  FIPS 204 signature over `CosignedSubtree` (cosigner name, time, origin, size and root; extension lines are not
+  covered), and a missing library is `MLDSAUnavailable`, never "invalid" (dilithium-py, the `pqc` extra, already in
+  the image). `witness-submit` takes several keys per witness (`vkeys` beside `vkey` in the witnesses file) and
+  keeps every line that verifies under a listed key; before, the second line of a witness was dropped unread. The
+  log stores one line per key of a witness — it kept one per witness name, so a second line would have replaced
+  the first — in the same row, with no migration, and a witness still counts once. As a witness, HISTOR accepts a
+  log that authenticates itself with an ML-DSA-44 key. `test-vectors/vectors.json` gains `checkpoints.mldsa44`
+  (one cosignature, four refusals), made by dilithium-py and checked by Go's `crypto/mldsa`
+  (`test-vectors/mldsa44-check`); the rest of the file is byte-for-byte what it was. Not in this change: HISTOR's
+  own keys stay Ed25519 (the log signature and the cosignatures it gives as a witness).
+
 - **heldfast on the observer list: per-tool fingerprints.** heldfast pins each tool on its own (SHA-256 of RFC 8785
   over name, title, description, input_schema, annotations, output_schema, icons) and publishes one state file per
   server in rufat325/heldfast-feed. Peer method `fingerprints` (`histor/fingerprint_xcheck.py`, standard library

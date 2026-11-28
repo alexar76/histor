@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import struct
 import sys
 from pathlib import Path
 
@@ -23,8 +24,12 @@ from histor import merkle  # noqa: E402
 from histor.checkpoint import (  # noqa: E402
     COSIGNATURE_V1_TYPE,
     LOG_KEY_TYPE,
+    MLDSA44_TYPE,
+    SignatureLine,
     checkpoint_text,
     cosign,
+    key_id,
+    mldsa44_cosignature_message,
     sign_checkpoint,
     vkey,
 )
@@ -35,6 +40,9 @@ WITNESS_SEED = hashlib.sha256(b"histor-tlog/2 witness test vectors").digest()
 ORIGIN = "example.com/histor-tlog-vectors"
 WITNESS_NAME = "example.com/witness"
 COSIGN_TIME = 1761800000
+MLDSA_SEED = hashlib.sha256(b"histor-tlog/2 ML-DSA-44 witness test vectors").digest()
+MLDSA_NAME = "example.com/witness-ml-dsa-44"
+MLDSA_OTHER_NAME = "example.com/another-witness"
 SIZES = 8
 
 OUT = Path(__file__).resolve().parent / "vectors.json"
@@ -142,6 +150,54 @@ def main() -> None:
         "cosignatureLine": cosig.render(),
         "cosignedNote": cp_note + cosig.render(),
         "cosignatureMessage": f"cosignature/v1\ntime {COSIGN_TIME}\n" + cp_text,
+    }
+
+    # The same checkpoint cosigned with ML-DSA-44 (key type 0x06, c2sp.org/tlog-cosignature): the key
+    # pair is FIPS 204 ML-DSA.KeyGen_internal of a fixed seed, the signature is the deterministic
+    # variant with an empty context, so another implementation can reproduce every byte. Needs the
+    # `pqc` extra (dilithium-py); test-vectors/mldsa44-check is the check in Go's crypto/mldsa.
+    from dilithium_py.ml_dsa import ML_DSA_44
+
+    pq_pub, pq_secret = ML_DSA_44.key_derive(MLDSA_SEED)
+
+    def pq_line(name: str, text: str, signed_time: int, stated_time: int | None = None) -> SignatureLine:
+        sig = ML_DSA_44.sign(pq_secret, mldsa44_cosignature_message(text, name, signed_time), ctx=b"",
+                             deterministic=True)
+        stated = signed_time if stated_time is None else stated_time
+        return SignatureLine(name, key_id(name, MLDSA44_TYPE, pq_pub), struct.pack(">Q", stated) + sig)
+
+    pq_cosig = pq_line(MLDSA_NAME, cp_text, COSIGN_TIME)
+    flipped = bytearray(pq_cosig.signature)
+    flipped[-1] ^= 0x01
+    extended = cp_text + "an extension line\n"
+    checkpoints["mldsa44"] = {
+        "algorithm": "FIPS 204 ML-DSA-44, deterministic variant, empty context, over CosignedSubtree",
+        "name": MLDSA_NAME,
+        "seedHex": MLDSA_SEED.hex(),
+        "vkey": vkey(MLDSA_NAME, MLDSA44_TYPE, pq_pub),
+        "timestamp": COSIGN_TIME,
+        "cosignedSubtreeHex": mldsa44_cosignature_message(cp_text, MLDSA_NAME, COSIGN_TIME).hex(),
+        "cosignatureLine": pq_cosig.render(),
+        "cosignedNote": cp_note + cosig.render() + pq_cosig.render(),
+        "extensionLine": {
+            "note": "an ML-DSA-44 cosignature does not cover extension lines: the same line verifies over this text",
+            "text": extended,
+        },
+        "negative": [
+            {"name": "last-signature-bit-flipped", "text": cp_text, "vkey": vkey(MLDSA_NAME, MLDSA44_TYPE, pq_pub),
+             "line": SignatureLine(MLDSA_NAME, pq_cosig.key_id, bytes(flipped)).render()},
+            {"name": "timestamp-changed-after-signing", "text": cp_text,
+             "vkey": vkey(MLDSA_NAME, MLDSA44_TYPE, pq_pub),
+             "line": pq_line(MLDSA_NAME, cp_text, COSIGN_TIME, COSIGN_TIME + 1).render()},
+            {"name": "signature-moved-to-another-cosigner-name",
+             "note": "the signed bytes carry the cosigner name: the same key under another name signs other bytes",
+             "text": cp_text, "vkey": vkey(MLDSA_OTHER_NAME, MLDSA44_TYPE, pq_pub),
+             "line": SignatureLine(MLDSA_OTHER_NAME, key_id(MLDSA_OTHER_NAME, MLDSA44_TYPE, pq_pub),
+                                   pq_cosig.signature).render()},
+            {"name": "signature-moved-to-another-tree-size",
+             "text": checkpoint_text(ORIGIN, SIZES - 1, bytes.fromhex(roots[str(SIZES)])),
+             "vkey": vkey(MLDSA_NAME, MLDSA44_TYPE, pq_pub), "line": pq_cosig.render()},
+        ],
     }
 
     out = {

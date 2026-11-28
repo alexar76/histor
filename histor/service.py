@@ -13,11 +13,12 @@ from pathlib import Path
 from awr import SigningKey
 
 from histor.check import Checker
+from histor.checkpoint import MLDSA44_TYPE, MLDSA44Signer, checkpoint_text, key_id
 from histor.classifier import Classifier
 from histor.config import Settings
 from histor.crawler import Crawler, CrawlInProgress
 from histor.db import Backend, open_backend
-from histor.keys import bind_key_to_log, issuer_key, load_or_create_seed
+from histor.keys import KeyMismatch, bind_key_to_log, checkpoint_mldsa44_seed, issuer_key, load_or_create_seed
 from histor.labels import LabelIssuer
 from histor.logbook import Logbook
 from histor.migrations import apply_migrations
@@ -29,6 +30,35 @@ from histor.store import Store
 from histor.witness import Witness, load_known_logs
 
 log = logging.getLogger("histor")
+
+
+class CheckpointCosigner:
+    """The log's own ML-DSA-44 line for a checkpoint (key type 0x06, the log as its own cosigner).
+
+    The time on the line is the head's own ``timestamp`` — when that size was the newest tree —
+    and the signature is deterministic, so the line for a size is always the same bytes and is
+    made on demand rather than stored. Heads below ``from_size`` predate the key: no line."""
+
+    def __init__(self, signer: MLDSA44Signer, origin: str, from_size: int) -> None:
+        self.signer = signer
+        self.origin = origin
+        self.from_size = from_size
+        self.vkey = signer.vkey(origin)
+        self._lines: dict[int, str] = {}
+
+    def line(self, sth: dict) -> str:
+        size = int(sth["treeSize"])
+        if size < self.from_size:
+            return ""
+        cached = self._lines.get(size)
+        if cached is None:
+            when = int(datetime.fromisoformat(str(sth["timestamp"]).replace("Z", "+00:00")).timestamp())
+            text = checkpoint_text(self.origin, size, bytes.fromhex(sth["rootHash"]))
+            cached = self.signer.cosign(self.origin, text, when).render()
+            if len(self._lines) >= 256:
+                self._lines.pop(next(iter(self._lines)))
+            self._lines[size] = cached
+        return cached
 
 
 @dataclass
@@ -46,6 +76,7 @@ class Services:
     receipts: ReceiptLog | None = None
     revisions: RevisionIngest | None = None
     witness: Witness | None = None
+    checkpoint_cosigner: CheckpointCosigner | None = None
     stop: threading.Event = field(default_factory=threading.Event)
     # Stripe transport for histor.watch_paid; None = the real API (tests put a fake here).
     stripe: Callable[..., tuple[int, dict]] | None = None
@@ -96,8 +127,22 @@ def build(settings: Settings, *, crawler_kwargs: dict | None = None, backend: Ba
     witness_key = SigningKey.from_seed(load_or_create_seed(settings.witness_key_path, create=True))
     witness = Witness(store, witness_key, settings.cosigner_name,
                       load_known_logs(Path(settings.witness_logs) if settings.witness_logs else None))
+    cosigner = None
+    if settings.checkpoint_mldsa44:
+        seed, from_size = checkpoint_mldsa44_seed(store, settings.checkpoint_mldsa44_key_path)
+        signer = MLDSA44Signer(seed)
+        made = key_id(settings.checkpoint_origin, MLDSA44_TYPE, signer.public_key).hex()
+        recorded = store.get_meta("checkpoint_mldsa44_key_id")
+        if recorded is None:
+            store.set_meta_value("checkpoint_mldsa44_key_id", made)
+        elif recorded != made:
+            raise KeyMismatch(
+                f"this log signs its checkpoints with ML-DSA-44 key {recorded}, but the key on disk is {made} "
+                "(another key, or another origin). Restore the log's key."
+            )
+        cosigner = CheckpointCosigner(signer, settings.checkpoint_origin, from_size)
     return Services(settings, backend, store, key, issuer, logbook, scanner, crawler, checker, provider,
-                    receipts=receipts, revisions=revisions, witness=witness)
+                    receipts=receipts, revisions=revisions, witness=witness, checkpoint_cosigner=cosigner)
 
 
 def crawl_in_background(services: Services, *, include_remote: bool = True) -> bool:

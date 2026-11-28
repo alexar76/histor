@@ -674,6 +674,11 @@ def create_app(services: Services) -> FastAPI:
                 "vkey": vkey(settings.checkpoint_origin, LOG_KEY_TYPE, services.key.public_key_bytes),
                 "url": f"{settings.public_base}/checkpoint",
                 "tiles": {"format": "c2sp.org/tlog-tiles", "prefix": f"{settings.public_base}{tiles_path}/"},
+                # The log's second verifier key: an ML-DSA-44 checkpoint cosignature under the origin
+                # (key type 0x06), on every head from fromTreeSize on. Absent when the log has none.
+                **({"mldsa44": {"vkey": services.checkpoint_cosigner.vkey,
+                                "fromTreeSize": services.checkpoint_cosigner.from_size}}
+                   if services.checkpoint_cosigner else {}),
             },
             "witness": {
                 "name": settings.cosigner_name,
@@ -1237,11 +1242,13 @@ def create_app(services: Services) -> FastAPI:
         return sth
 
     def _checkpoint(sth: dict[str, Any]) -> str:
-        """The STH as a C2SP checkpoint note: the log's signature line, then every cosignature
-        line a witness returned for that size (histor-tlog/2 §4.4)."""
+        """The STH as a C2SP checkpoint note: the log's signature line, its ML-DSA-44 line when it
+        has such a key and the head is not older than it, then every cosignature line a witness
+        returned for that size (histor-tlog/2 §4.4)."""
         note = sign_checkpoint(services.key, settings.checkpoint_origin, int(sth["treeSize"]),
                                bytes.fromhex(sth["rootHash"]))
-        return note + "".join(store.cosignature_lines(int(sth["treeSize"])))
+        own = services.checkpoint_cosigner.line(sth) if services.checkpoint_cosigner else ""
+        return note + own + "".join(store.cosignature_lines(int(sth["treeSize"])))
 
     @app.get("/checkpoint")
     def latest_checkpoint() -> Response:

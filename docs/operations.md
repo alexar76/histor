@@ -62,7 +62,7 @@ SQLite and PostgreSQL. On the code before this change it fails.
 | `HISTOR_LOG_ORIGIN` | checkpoint origin (histor-tlog/2 §4.3); default = public host + `/log`. Set it once and never change it |
 | `HISTOR_WITNESS_NAME` | this instance's cosigner name; default = public host + `/witness` |
 | `HISTOR_WITNESS_LOGS` | JSON file `[{"origin": …, "vkey": …}]` of logs this instance witnesses; unset = witness answers 404 to every origin |
-| `/etc/histor/witnesses.json` (host file, not an env var) | the witnesses `histor-witness-push` pushes the checkpoint to; absent = the push does nothing. Template: `deploy/witnesses.staging.json`. Install: `deploy/witness_push.sh` → `/usr/local/sbin/histor-witness-push`, `histor/cosign_cli.py` → `/usr/local/lib/histor-witness/cosign_cli.py` (mounted into images that predate `--witnesses-file`), the two units → `/etc/systemd/system/`, then `systemctl enable --now histor-witness-push.timer`. State: `/var/lib/histor-witness/` |
+| `/etc/histor/witnesses.json` (host file, not an env var) | the witnesses `histor-witness-push` pushes the checkpoint to; absent = the push does nothing. Template: `deploy/witnesses.staging.json`. An entry is `{name, vkey, url}`; a witness that signs with a second key (Ed25519 and ML-DSA-44) lists it under `vkeys`, and both of its lines are then verified and kept. Install: `deploy/witness_push.sh` → `/usr/local/sbin/histor-witness-push`, `histor/cosign_cli.py` → `/usr/local/lib/histor-witness/cosign_cli.py` (mounted into images that predate `--witnesses-file`), the two units → `/etc/systemd/system/`, then `systemctl enable --now histor-witness-push.timer`. State: `/var/lib/histor-witness/` |
 | `/etc/histor/peers.json` (host file, not an env var) | the observers HISTOR cross-checks with ([cross-check.md](cross-check.md)); absent = `histor-peers` does nothing. Copy: `deploy/peers.json`. Install: `deploy/peers_check.sh` → `/usr/local/sbin/histor-peers`, `histor/peers.py` and `histor/digest_xcheck.py` → `/usr/local/lib/histor-peers/` (mounted while the running image predates them), `deploy/histor-peers.{service,timer}` |
 | `HISTOR_DATABASE_URL` | empty (SQLite) | prod: `postgresql://…` — required |
 | `HISTOR_OPERATOR_TOKEN` | empty | prod: ≥ 24 characters; guards `/api/v1/admin/*` |
@@ -80,6 +80,7 @@ SQLite and PostgreSQL. On the code before this change it fails.
 | `HISTOR_CHECK_RATE_PER_MIN` / `_SCAN_RATE_PER_HOUR` | `30` / `20` | per client address |
 | `HISTOR_TRUSTED_PROXIES` | `127.0.0.1,::1` | the compose file adds `172.16.0.0/12`: Docker's proxy dials from the bridge gateway |
 | `HISTOR_PQC` | `0` | `1`: hybrid Ed25519 + ML-DSA-65 federation signatures |
+| `HISTOR_CHECKPOINT_MLDSA44` | `0` | `1`: the log adds an ML-DSA-44 line of its own (key type `0x06`, under the checkpoint origin) to every checkpoint, beside the Ed25519 signature. The key, `checkpoint-mldsa44.key` on the data volume, is made on the first start with this on; from then on a start without that file is refused. Heads older than the key carry no such line. Needs the `pqc` extra |
 | `HISTOR_RECEIPT_ISSUERS` | empty (closed) | comma-separated `did:key`s whose work-receipt anchors the receipts log accepts (`/api/v1/receipts/*`). Take a hub's DID from the `issuer` of one of its live receipts. An issuer not listed yet gets a retryable refusal, so its hub keeps the anchor queued until you add it. `docker-compose.yml` must forward it, like every variable it names |
 | `HISTOR_ALLOW_PRIVATE_TARGETS` | `0` | tests only; refused under `prod` |
 | `HISTOR_CLASSIFIER_MODEL` | empty | OpenRouter model id (e.g. `deepseek/deepseek-chat`, `minimax/minimax-m1`). Off unless this, a key and a budget are all set |
@@ -165,6 +166,10 @@ the key). It refuses to start, with the reason, when:
 - the key is not the log's key (`meta.issuer_did`);
 - the database's newest head is smaller than, or differs from, the one the marker records — a stale restore or a
   reset, which would make the same key sign a second history.
+- `HISTOR_CHECKPOINT_MLDSA44=1` and `checkpoint-mldsa44.key` is missing, or is not the key the database recorded
+  (`meta.checkpoint_mldsa44_key_id`, with the first tree size it signed in `meta.checkpoint_mldsa44_from_size`) — a
+  fresh key under the same origin would be a second verifier key for one log. The file sits on the data volume
+  beside `issuer.key` and is in the same nightly backup.
 
 Fix the cause (restore the matching key or database from the same backup night). Start a new log only on
 purpose: move the database AND the key and marker aside, together.
@@ -370,3 +375,13 @@ HISTOR also refuses to start with a half-configured host (a URL without its toke
 **A container Docker cannot remove is removed by root.** Each stage of an observation removes its container within minutes. Under gVisor a killed sandbox can leave its containerd shim waiting for an exit that never comes: Docker then shows the container as running, `docker rm -f` hangs, and the `docker run` client waits for ever. On 12 November one package did this on both sandbox hosts; the two containers stayed 30 hours and made the nightly backup hang. The observer runs unprivileged and cannot end a shim, so `install.sh` installs `histor-sandbox-reap` (`sandbox/sandbox_reap.sh`), run as root by `histor-sandbox-reap.timer` every 5 minutes: a `histor-<id>-<stage>` container created more than 15 minutes ago is removed with `docker rm -f`, and if Docker cannot, its shim is killed and it is removed again. `histor-sandbox-reap --dry-run` lists such containers; each removal is in `journalctl -u histor-sandbox-reap`, and the unit fails when one stays.
 
 **A new observer version:** update every host first (`install.sh` again from the new commit — it is idempotent), check with `histor sandboxes`, and only then raise `HISTOR_SANDBOX_OBSERVER` on HISTOR. `HISTOR_SANDBOX_OBSERVERS_VALID` lists older observers whose ok, complete observations still count (default `3,4`: observer 5 adds modern MCP discovery; earlier complete successful observations remain valid); their failures run again ahead of never-observed packages, with at least half of a crawl. An ok, complete page traced by a reader before `gvisor-trace/9` (which could not see renames and links) is traced once more, sharing that half with the failures. **Removing a host:** delete its four lines and restart HISTOR; the numbers do not have to be contiguous.
+
+### Host clock
+
+The public instance's host gets no NTP answer from `ntp.ubuntu.com`, Ubuntu's default, nor from 20 other public
+servers tried on 2026-11-28 (UDP 123 times out; the host has no IPv6 route); `time.cloudflare.com` answers. With the
+default alone systemd-timesyncd ran for 11 days without one reply and the clock fell 15.9 s behind, which is the
+time the log writes into tree heads and labels. `deploy/timesyncd-aicom-ntp.conf` →
+`/etc/systemd/timesyncd.conf.d/10-aicom-ntp.conf`, then `systemctl restart systemd-timesyncd`. Check:
+`timedatectl show -p NTPSynchronized --value` says `yes` and `timedatectl timesync-status` shows a packet count
+above zero.

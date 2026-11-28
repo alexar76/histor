@@ -6,6 +6,7 @@ Backend-neutral: every statement here runs unchanged on SQLite (development) and
 
 from __future__ import annotations
 
+import base64
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -16,6 +17,12 @@ from histor.extras import MAX_DIFF_TOOLS, approval_relaxing_diff, approval_relax
 
 UNLISTED_RETENTION_DAYS = 90
 UNLISTED_HOSTS_PER_DAY = 5000
+
+
+def _cosignature_key(line: str) -> str:
+    """Hex key id of a stored signature line (``— <name> <base64(key id || signature)>``); the
+    caller has checked the line's shape."""
+    return base64.b64decode(line.rstrip("\n").rsplit(" ", 1)[1])[:4].hex()
 
 
 def sum_counts(counts: Any) -> dict[str, int]:
@@ -375,20 +382,30 @@ class Store:
         return [row["line"] for row in rows]
 
     def latest_cosigned(self) -> tuple[int, int] | None:
-        """(tree size, number of witnesses) of the largest head any witness co-signed, or None."""
+        """(tree size, number of witnesses) of the largest head any witness co-signed, or None. A
+        witness counts once however many of its keys signed."""
         with self.db.read() as tx:
             row = tx.one("SELECT tree_size, COUNT(*) AS n FROM cosignatures "
                          "WHERE tree_size = (SELECT MAX(tree_size) FROM cosignatures) GROUP BY tree_size")
         return (int(row["tree_size"]), int(row["n"])) if row else None
 
     def store_cosignatures(self, tree_size: int, lines: list[tuple[str, str]]) -> int:
-        """Keep one line per (size, witness name); a repeat replaces. Returns how many were written."""
+        """One row per (size, witness name) holding one line per key of that witness — a witness may
+        sign with an Ed25519 key and an ML-DSA-44 key under one name. A repeat for the same name
+        and key id replaces that line and leaves the witness's other lines. Returns how many lines
+        were written."""
         now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        by_name: dict[str, list[str]] = {}
+        for name, line in lines:
+            by_name.setdefault(name, []).append(line if line.endswith("\n") else line + "\n")
         with self.db.transaction() as tx:
-            for name, line in lines:
+            for name, fresh in by_name.items():
+                row = tx.one("SELECT line FROM cosignatures WHERE tree_size=? AND name=?", (tree_size, name))
+                kept = {_cosignature_key(ln): ln for ln in (row["line"].splitlines(keepends=True) if row else [])}
+                kept.update({_cosignature_key(ln): ln for ln in fresh})
                 tx.execute("DELETE FROM cosignatures WHERE tree_size=? AND name=?", (tree_size, name))
                 tx.execute("INSERT INTO cosignatures(tree_size, name, line, received_at) VALUES(?, ?, ?, ?)",
-                           (tree_size, name, line, now))
+                           (tree_size, name, "".join(kept[k] for k in sorted(kept)), now))
         return len(lines)
 
     def entries(self, start: int, end: int) -> list[dict[str, Any]]:

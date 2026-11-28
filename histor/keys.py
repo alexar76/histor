@@ -98,3 +98,31 @@ def bind_key_to_log(store, key: SigningKey, marker_path: Path) -> None:
         )
     if marker and latest and int(latest["treeSize"]) == int(marker["treeSize"]) and latest["rootHash"] != marker["rootHash"]:
         raise KeyMismatch("the database's newest tree head differs from the one this key signed at the same size")
+
+
+def checkpoint_mldsa44_seed(store, path: Path) -> tuple[bytes, int]:
+    """The seed of the log's ML-DSA-44 checkpoint key and the first tree size it signs.
+
+    Created once, on the first start with the setting on; from then on the database remembers
+    that the log has such a key (``meta.checkpoint_mldsa44_from_size``) and a start without the
+    file is refused, as for the issuer key: a fresh key under the same origin would be a second
+    verifier key for one log, and a reader pinned to the first would see its signatures stop.
+    Heads made before the key existed are not signed with it — the first size is the one after
+    the tree as it stood when the key was made."""
+    recorded = store.get_meta("checkpoint_mldsa44_from_size")
+    if recorded is None:
+        if path.exists():
+            raise KeyMismatch(
+                f"{path} exists but this database has no record of an ML-DSA-44 checkpoint key. "
+                "It belongs to another log; move it aside to make a new key for this one."
+            )
+        seed = load_or_create_seed(path, create=True)
+        first = store.tree_size() + 1
+        store.set_meta_value("checkpoint_mldsa44_from_size", str(first))
+        return seed, first
+    if not path.exists():
+        raise KeyMismatch(
+            f"the ML-DSA-44 checkpoint key {path} is missing but this log has signed checkpoints with one "
+            f"since tree size {recorded}. Restore the key file (see docs/operations.md, Backups)."
+        )
+    return load_or_create_seed(path, create=False), int(recorded)
