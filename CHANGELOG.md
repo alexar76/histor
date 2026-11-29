@@ -1,6 +1,37 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 — 2026-11-29
+
+- **`/check` says which sets the publisher declares, and whether yours is one of them.** `publisherDeclares` (`count`, `sets`, and `includesYours` when a set was sent) lists every set the server's publisher itself declares: registry entry, the file it points at, a statement signed with its registry key; never a server card. When the set sent is not among them, the note says so, and, when one set is declared with no condition (what `histor declare` writes), names the two causes: the server changed after the last declaration, or it serves something its publisher did not publish. Sets declared only for conditions leave room for others, such as a launcher without its runner. A client can ask by name alone and compare its own digest; WARDEN's `wrap --histor-declared` does that before a privileged call. The server page says whether what HISTOR reads is a set its publisher declares (`#declared`), in five languages. The publisher's word set against HISTOR's own reading; no label in the log.
+
+- **`histor declare`: the tool-set digest into server.json, in the publish step.** Reads the server (`--url`, `--stdio`, `--tools`, as `histor tool-cost`), computes its MTL/1 contract digest and writes `{"mtl": "1", "sets": [{"digest", "count", "when"?}]}` under `_meta["io.modelcontextprotocol.registry/publisher-provided"]["dev.modelmarket.histor/tool-sets"]` (`--write`; prints the block otherwise). Replaces the set under the same condition, keeps the others and `url`, keeps the file's order and indentation, and refuses a result `histor/declared.py` would not take. `--check` exits 1 when server.json does not declare what the server serves. It names the difference when the entry's own `tools` name list disagrees with the server, without touching it: on 2026-11-28 that was 80 of the 290 such lists HISTOR could compare (53 of them missing tools the server serves; `artifacts/registry-metadata-tools-2026-11-28/`). Checked live against crawlcheck.io: the same digest as HISTOR's reading, and `mcp-publisher validate` accepts the written file.
+
+- **A server's card next to what the server serves, tool by tool.** `GET /api/v1/servers/<id>/card` and a desk section a publisher can be linked to (`/s/<id>#card`). Until now the page said only which tool names one side lacked. `histor/card_compare.py` compares the card's tool list with the served one on HISTOR's canonical entries and names the first class that fits, in the order of the 2026-11-28 measurement (639 of 1,743 cards that list tools differed from their server; histor.modelmarket.dev/datasets/server-cards-vs-served-2026-11-28/): tool names, description text, parameters, cosmetic (whitespace, schema annotation keys, an output schema one side lacks). For tools both sides list it gives the two description texts, the parameters only one side has, the changed ones and the `required` lists. Both sides are the publisher's text; invisible characters are shown as on the rest of the page. Strings in five languages.
+
+- **Cross-checks: an older read of another observer is compared with the history around its own time.** The server
+  page returns the newest 400 reads (about eight days for a server read every half hour), and CrawlCheck's feed also
+  carries the list before each change, read up to weeks earlier. Such rows were judged against the newest reads
+  alone: from 7 to 28 November the daily comparison published 11 `disagree` and 172 `histor_no_digest` rows for reads
+  HISTOR had agreed with, and missed 3 real `disagree` rows (all 5,392 rows of those days were recomputed from the
+  database). `GET /api/v1/servers/<id>?at=<RFC 3339 time>` now returns the timeline around a moment, the comparison
+  asks for it when a full page does not reach the read, and against a HISTOR without that form the row gets the new
+  verdict `histor_out_of_reach` rather than a wrong one.
+- **Cross-checks: an earlier read is judged at the address the listing had then.** An event of CrawlCheck's feed
+  names the listing's address at the time of the event and also carries the digest before the change with the time of
+  that earlier read. When the registry listing moved to another address in between, the comparison set the earlier
+  read beside the new address: two of the `disagree` rows published from 7 to 28 November were such reads, and nine
+  reads in all appeared under two addresses. Such a row is now left out when the feed holds the same read as its own
+  event's "after"; otherwise, when it does not agree at the named address, it is judged at the listing's other
+  addresses and a match is reported with `endpoint_then`.
+- **Cross-checks: a request is tried again across a restart.** Connection failures and 502, 503 and 504 are retried
+  after 2, 10, 30 and 60 seconds. On 2026-11-28 a deploy during the daily run reset one connection and the whole
+  MCP Transparency Log comparison of that day was lost.
+- **Cross-checks: a stated rate limit is waited out.** Listing heldfast's feed takes three requests to GitHub's API,
+  which gives an address without a token 60 an hour; HISTOR's host shares its address with other readers, and on
+  2026-11-28 the listing was refused with 403. An answer that says when its limit ends (GitHub's `X-RateLimit-Reset`,
+  or `Retry-After` with 429) is now waited out, up to 65 minutes and twice at most.
+- **`histor-peers.service`: three hours, shortest check first.** With four observers a run takes about 55 minutes;
+  the unit's 30-minute limit stopped the run of 2026-11-28 in its second method and two observers got no result.
 
 - **`witness-submit`: a witness can be asked less often than the timer runs.** A witness that follows the log by
   itself has moved on when a push arrives: the first request is answered 409 with the size it holds and only the

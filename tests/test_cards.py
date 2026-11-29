@@ -157,6 +157,8 @@ def test_a_card_becomes_a_declared_set_shown_beside_what_is_served(world):
     answer = s.checker.check({"endpoint": "https://127.0.0.1/b", "tools": [tool("secret_tool", "Only with a key.")]},
                              allow_scan=False)
     assert answer["declared"]["source"] == "card" and "in its server card (https://127.0.0.1/b/server-card)" in answer["note"]
+    # A card is the operator's description, often behind the server: it is not a publisher's commitment.
+    assert "publisherDeclares" not in answer
     assert answer["target"]["serverCard"]["toolCount"] == 1
 
     clock.advance(hours=2)
@@ -423,3 +425,69 @@ def test_the_pass_finds_a_card_through_the_hosts_catalog(world):
     s.crawler.refresh_cards()
     assert s.store.declared_toolsets(a["id"])[0]["withdrawn_at"] is not None
     assert s.store.server_card(a["id"]) is None                       # no card: the page shows none
+
+
+# --- the card next to what is served, tool by tool (histor.card_compare) ------------------------------------
+
+def test_a_card_and_the_served_list_are_compared_in_the_measurements_order():
+    from histor.card_compare import compare
+
+    served = [tool("get_weather", "Return the weather.", city="string"), tool("list_cities", "List cities.")]
+    assert compare(served, served)["class"] == "same"
+
+    names = compare([served[0], tool("old_tool", "Gone.")], served)
+    assert names["class"] == "names" and names["onlyCard"] == ["old_tool"] and names["onlyServed"] == ["list_cities"]
+
+    wording = compare([tool("get_weather", "Weather (free).", city="string"), served[1]], served)
+    assert wording["class"] == "description"
+    [d] = wording["tools"]
+    assert d["description"] == {"card": "Weather (free).", "served": "Return the weather.", "whitespaceOnly": False}
+
+    spaces = compare([tool("get_weather", "Return  the weather. ", city="string"), served[1]], served)
+    assert spaces["class"] == "cosmetic" and spaces["tools"][0]["description"]["whitespaceOnly"] is True
+
+    params = compare([tool("get_weather", "Return the weather.", town="string", units="string"), served[1]], served)
+    assert params["class"] == "parameters"
+    assert params["tools"][0]["parameters"] == {"annotationsOnly": False, "onlyCard": ["town", "units"],
+                                                "onlyServed": ["city"], "changed": []}
+
+    generated = json.loads(json.dumps(served))
+    generated[0]["inputSchema"].update({"$schema": "http://json-schema.org/draft-07/schema#", "additionalProperties": False})
+    generated[0]["outputSchema"] = {"type": "object"}
+    cosmetic = compare(served, generated)
+    assert cosmetic["class"] == "cosmetic" and cosmetic["counts"]["outputSchemas"] == 1
+    assert cosmetic["tools"][0]["parameters"] == {"annotationsOnly": True}
+    assert cosmetic["tools"][0]["outputSchema"] == "served-only"
+
+    required = json.loads(json.dumps(served))
+    required[0]["inputSchema"]["required"] = ["city"]
+    assert compare(served, required)["tools"][0]["parameters"]["required"] == {"card": [], "served": ["city"]}
+
+
+def test_the_card_comparison_is_served_per_server(world):
+    s, mcp = world["services"], world["mcp"]
+    site = wire(world)
+    mcp.tools["/a"] = FULL
+    mcp.tools["/c"] = FULL
+    world["targets"] += [make_target("io.example/a", "/a"), make_target("io.example/b", "/b"),
+                         make_target("io.example/c", "/c")]
+    s.crawler.run()
+    site.answers["/a/server-card"] = httpx.Response(200, json=card(tools=[tool("get_weather", "Weather (free).", city="string"),
+                                                                       tool("old_tool", "Gone.")]))
+    site.answers["/c/server-card"] = httpx.Response(200, json=card())
+    s.crawler.refresh_cards()
+    from fastapi.testclient import TestClient
+
+    from histor.app import create_app
+    ids = {t["name"]: t["id"] for t in s.store.all_targets()}
+    with TestClient(create_app(s)) as client:
+        a = client.get(f"/api/v1/servers/{ids['io.example/a']}/card").json()
+        c = client.get(f"/api/v1/servers/{ids['io.example/c']}/card").json()
+        no_card = client.get(f"/api/v1/servers/{ids['io.example/b']}/card")
+        unknown = client.get("/api/v1/servers/0123456789abcdef/card")
+    assert a["comparison"]["class"] == "names"
+    assert a["comparison"]["onlyCard"] == ["old_tool"] and a["comparison"]["onlyServed"] == ["list_cities"]
+    assert a["comparison"]["tools"][0]["description"]["card"] == "Weather (free)."
+    assert a["card"]["toolSetDigest"] != a["served"]["toolSetDigest"] and a["study"].startswith("https://modelmarket.dev/blog/")
+    assert c["comparison"]["class"] == "same" and c["card"]["toolSetDigest"] == c["served"]["toolSetDigest"]
+    assert no_card.status_code == 404 and unknown.status_code == 404

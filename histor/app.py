@@ -29,6 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from histor import (
     __version__,
     badge,
+    card_compare,
     diffing,
     fingerprint_profiles,
     fingerprints,
@@ -65,6 +66,8 @@ from histor.untrusted import TooDeep, loads_cut, loads_limited
 _ID_MAX = 2**63 - 1
 
 PRODUCT_ID = "histor"
+#: How often server cards differ from what their servers serve, and where the card lives (2026-11-28).
+CARD_STUDY = "https://modelmarket.dev/blog/more-than-one-in-three-mcp-server-cards-disagrees-with-its-own-server/"
 MAX_CHECK_BYTES = 2 * 1024 * 1024
 
 
@@ -346,6 +349,31 @@ def _with_agreement(declaration_file: dict[str, Any] | None, target: dict[str, A
     return {**declaration_file, "agreesWithObserved": {
         "contract": stated.get("contract") == target["current_toolset"], "extras": extras,
         "observed": target.get("last_ok")}}
+
+
+def _timeline_runs(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Observations (newest first, as the store gives them) as runs of the same outcome, oldest first."""
+    runs: list[dict[str, Any]] = []
+    for h in reversed(history):
+        key = (h["status"], h["toolset"], h["subject"], h.get("package_version"), h.get("launch"), h.get("protocol"),
+               h["server_version"], h.get("registry_version"), h.get("instructions"))
+        if runs and runs[-1]["key"] == key:
+            runs[-1]["until"] = h["observed_at"]
+            runs[-1]["count"] += 1
+        else:
+            runs.append({"key": key, "from": h["observed_at"], "until": h["observed_at"], "count": 1,
+                         "status": h["status"], "detail": h["detail"], "toolSetDigest": h["toolset"],
+                         "subjectDigest": h["subject"], "toolCount": h["tool_count"],
+                         "serverName": h["server_name"], "serverVersion": h["server_version"],
+                         "packageVersion": h.get("package_version"),
+                         "registryVersion": h.get("registry_version"),
+                         "protocolVersion": h.get("protocol") or None,
+                         # NULL not read (older rows, failures), "" none sent, else the text's digest.
+                         "instructionsDigest": h.get("instructions"),
+                         "launch": _json_or_none(h.get("launch"))})
+    for r in runs:
+        r.pop("key")
+    return runs
 
 
 def create_app(services: Services) -> FastAPI:
@@ -839,7 +867,24 @@ def create_app(services: Services) -> FastAPI:
 
     @app.get("/api/v1/servers/{target_id}")
     def server(target_id: str, approval_relaxing: bool = False,
-               event: int | None = Query(None, ge=1, le=_ID_MAX)) -> Response:
+               event: int | None = Query(None, ge=1, le=_ID_MAX),
+               at: str | None = Query(None, max_length=40)) -> Response:
+        if at is not None:
+            # The timeline around a past moment instead of the newest reads: what an observer comparing an older
+            # read of its own needs (histor/digest_xcheck.py). Only the timeline; the rest of the page is "now".
+            try:
+                moment = datetime.fromisoformat(at.strip().replace("Z", "+00:00"))
+            except ValueError:
+                raise HTTPException(status_code=422, detail="at must be an RFC 3339 time") from None
+            if moment.tzinfo is None:
+                raise HTTPException(status_code=422, detail="at must carry a time zone")
+            watched = store.target(target_id)
+            if watched is None:
+                raise HTTPException(status_code=404, detail="unknown server")
+            stamp = moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            around = _timeline_runs(store.history_around(target_id, stamp))
+            return JSONResponse({"server": target_summary(watched), "timelineAt": stamp,
+                                 "timeline": list(reversed(around))})
         if approval_relaxing:
             watched = store.target(target_id)
             if watched is None:
@@ -853,26 +898,7 @@ def create_app(services: Services) -> FastAPI:
         # Runs of the same outcome collapse into one row: 300 identical "ok" days are one fact. Two
         # versions (package, server-reported or registry-listed) are two facts even when they served
         # the same list, so the versions are in the key.
-        runs: list[dict[str, Any]] = []
-        for h in reversed(history):
-            key = (h["status"], h["toolset"], h["subject"], h.get("package_version"), h.get("launch"), h.get("protocol"),
-                   h["server_version"], h.get("registry_version"), h.get("instructions"))
-            if runs and runs[-1]["key"] == key:
-                runs[-1]["until"] = h["observed_at"]
-                runs[-1]["count"] += 1
-            else:
-                runs.append({"key": key, "from": h["observed_at"], "until": h["observed_at"], "count": 1,
-                             "status": h["status"], "detail": h["detail"], "toolSetDigest": h["toolset"],
-                             "subjectDigest": h["subject"], "toolCount": h["tool_count"],
-                             "serverName": h["server_name"], "serverVersion": h["server_version"],
-                             "packageVersion": h.get("package_version"),
-                             "registryVersion": h.get("registry_version"),
-                             "protocolVersion": h.get("protocol") or None,
-                             # NULL not read (older rows, failures), "" none sent, else the text's digest.
-                             "instructionsDigest": h.get("instructions"),
-                             "launch": _json_or_none(h.get("launch"))})
-        for r in runs:
-            r.pop("key")
+        runs = _timeline_runs(history)
         # The server-level instructions of the latest observation that read them (histor.instructions).
         latest = next((h for h in history if h["status"] == "ok" and h.get("instructions") is not None), None)
         instructions_page = None
@@ -1107,6 +1133,31 @@ def create_app(services: Services) -> FastAPI:
                             "cost": f"/api/v1/changes/{row['id']}/cost"})
         return {"server": target_summary(t), "toolSetDigest": t["current_toolset"],
                 "current": current, "changes": history}
+
+    @app.get("/api/v1/servers/{target_id}/card")
+    def server_card_compare(target_id: str) -> dict[str, Any]:
+        """The server's card next to what the server serves, tool by tool (histor.card_compare): which tools
+        only one side lists, and for the tools both list, the description text, parameters and output schema
+        that differ. Both sides are the publisher's text; HISTOR shows them and judges neither."""
+        t = store.target(target_id)
+        if t is None:
+            raise HTTPException(status_code=404, detail="unknown server")
+        card = store.server_card(target_id)
+        if card is None:
+            raise HTTPException(status_code=404, detail="no server card found for this server")
+        served = t["current_toolset"]
+        comparison = None
+        if card.get("status") == "declared" and card.get("toolSetDigest") and served:
+            if card["toolSetDigest"] == served:
+                comparison = card_compare.compare([], [])
+            else:
+                comparison = card_compare.compare(store.get_blob(card["toolSetDigest"], "toolset"),
+                                                  store.get_blob(served, "toolset"))
+        return {"server": {"id": t["id"], "name": t["name"], "endpoint": t["endpoint"]},
+                "card": {k: v for k, v in card.items() if k != "toolNames"},
+                "served": {"toolSetDigest": served, "toolCount": t["current_count"], "lastObserved": t["last_ok"],
+                           "unchangedSince": t["unchanged_since"]},
+                "comparison": comparison, "study": CARD_STUDY}
 
     @app.get("/api/v1/servers/{target_id}/fingerprints")
     def server_fingerprints(target_id: str, format: str = Query("vercel-ai", max_length=20)) -> dict[str, Any]:

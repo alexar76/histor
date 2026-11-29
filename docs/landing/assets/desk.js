@@ -710,6 +710,19 @@ async function serverView(id, done) {
     // The publisher's word, from its registry entry or the file that entry points at, shown as such:
     // the condition is its text, not ours.
     root.append(el("h3", { class: "block-h", text: t("js_h_declared") }), el("p", { class: "faint", text: t("js_declared_note") }));
+    // Does what the server serves now match what its publisher names? Only the publisher's own commitments count
+    // (registry entry, its file, a signed statement), not a server card. HISTOR's observation set against the
+    // publisher's word; neither is a label in the log.
+    const explicit = (data.declaredToolSets || []).filter((d) => !d.withdrawn && d.source !== "card");
+    // Sets declared only under conditions ("the runner is installed") leave room for others, so a miss is a
+    // warning only when the publisher also declares a set with no condition.
+    const hit = s.toolSetDigest ? explicit.find((d) => d.toolSetDigest === s.toolSetDigest) : undefined;
+    if (hit) {
+      root.append(el("p", { id: "declared" }, el("span", { class: "ok-t",
+        text: t("js_declared_serving", { since: fmt(hit.firstDeclared).slice(0, 10), unchanged: fmt(s.unchangedSince).slice(0, 10) }) })));
+    } else if (s.toolSetDigest && explicit.some((d) => !d.when)) {
+      root.append(el("p", { id: "declared" }, el("span", { class: "warn-t", text: t("js_declared_not_serving", { n: explicit.length }) })));
+    }
     const f = data.declarationFile;
     if (f) {
       const read = f.lastError
@@ -727,11 +740,9 @@ async function serverView(id, done) {
         el("p", { class: "mono" }, `${t("js_card")}: `, ...visible(card.url || "").nodes, " · ", what, ` · ${fmt(card.checkedAt)}`));
       const served = Array.isArray(data.tools) ? data.tools.map((x) => x && x.name).filter((x) => typeof x === "string") : null;
       const said = Array.isArray(card.toolNames) ? card.toolNames.filter((x) => typeof x === "string") : null;
-      if (card.status === "declared" && served && said && card.toolSetDigest !== s.toolSetDigest) {
-        const onlyCard = said.filter((n) => !served.includes(n)), onlyServed = served.filter((n) => !said.includes(n));
-        root.append(el("p", { class: "warn-t", text: !onlyCard.length && !onlyServed.length ? t("js_card_same_names")
-          : [onlyCard.length ? t("js_card_only_card", { names: onlyCard.slice(0, 30).join(", ") }) : "",
-             onlyServed.length ? t("js_card_only_served", { names: onlyServed.slice(0, 30).join(", ") }) : ""].filter(Boolean).join(" · ") }));
+      if (card.status === "declared" && s.toolSetDigest && card.toolSetDigest) {
+        // Card vs server, tool by tool (GET /api/v1/servers/{id}/card): a section a publisher can be linked to (#card).
+        root.append(await cardComparison(s, card, served, said));
       } else if (card.status === "declared" && !s.toolSetDigest && said) {
         root.append(el("p", { class: "mono cond", text: said.slice(0, 60).join(", ") + (said.length > 60 ? " …" : "") }));
       }
@@ -765,6 +776,61 @@ async function serverView(id, done) {
   }
   root.append(table, el("p", { class: "faint", text: t("js_label_note") }));
   done(root);
+  if (root.isConnected && location.hash === "#card") document.getElementById("card")?.scrollIntoView();
+}
+
+/** The server card next to what the server serves (histor.card_compare): which tools only one side lists, and
+ * for the tools both list, the description text, parameters and output schema that differ. Both sides are the
+ * publisher's own text, shown with invisible characters made visible. */
+async function cardComparison(s, card, served, said) {
+  const box = el("div", { class: "card-compare", id: "card" }, el("h4", { class: "block-h", text: t("js_cc_h") }));
+  if (card.toolSetDigest === s.toolSetDigest) return box.append(el("p", { class: "ok-t", text: t("js_cc_same") })), box;
+  let data = null;
+  try { data = await api(`/api/v1/servers/${encodeURIComponent(s.id)}/card`); } catch { /* the names below still show */ }
+  const cmp = data?.comparison;
+  if (!cmp) {
+    if (served && said) {
+      const onlyCard = said.filter((n) => !served.includes(n)), onlyServed = served.filter((n) => !said.includes(n));
+      box.append(el("p", { class: "warn-t", text: !onlyCard.length && !onlyServed.length ? t("js_card_same_names")
+        : [onlyCard.length ? t("js_card_only_card", { names: onlyCard.slice(0, 30).join(", ") }) : "",
+           onlyServed.length ? t("js_card_only_served", { names: onlyServed.slice(0, 30).join(", ") }) : ""].filter(Boolean).join(" · ") }));
+    }
+    return box;
+  }
+  const k = cmp.counts;
+  const head = cmp.class === "names" ? t("js_cc_names", { card: cmp.cardTools, served: cmp.servedTools })
+    : cmp.class === "description" ? t("js_cc_description", { n: k.descriptions })
+    : cmp.class === "parameters" ? t("js_cc_parameters", { n: k.parameters })
+    : cmp.class === "cosmetic" ? t("js_cc_cosmetic") : t("js_cc_same");
+  box.append(el("p", { class: cmp.class === "cosmetic" ? "faint" : cmp.class === "same" ? "ok-t" : "warn-t", text: head }));
+  const more = (shown, total) => (total > shown.length ? " …" : "");
+  if (k.onlyCard) box.append(el("p", { class: "mono cond" }, `${t("js_cc_only_card")}: `, ...visible(cmp.onlyCard.join(", ")).nodes, more(cmp.onlyCard, k.onlyCard)));
+  if (k.onlyServed) box.append(el("p", { class: "mono cond" }, `${t("js_cc_only_served")}: `, ...visible(cmp.onlyServed.join(", ")).nodes, more(cmp.onlyServed, k.onlyServed)));
+  const list = el("ul", { class: "cc-tools" });
+  for (const d of cmp.tools) {
+    const li = el("li", {}, el("strong", { class: "mono" }, ...visible(d.name).nodes));
+    if (d.description?.whitespaceOnly) li.append(el("div", { class: "faint", text: t("js_cc_ws") }));
+    else if (d.description) li.append(
+      el("div", { class: "cc-line cond" }, el("span", { class: "faint", text: `${t("js_cc_card")}: ` }), ...visible(d.description.card ?? "—").nodes),
+      el("div", { class: "cc-line cond" }, el("span", { class: "faint", text: `${t("js_cc_served")}: ` }), ...visible(d.description.served ?? "—").nodes));
+    if (d.parameters) {
+      const p = d.parameters;
+      const bits = p.annotationsOnly ? [t("js_cc_annotations")] : [
+        p.onlyCard.length ? t("js_cc_p_card", { names: p.onlyCard.join(", ") }) : "",
+        p.onlyServed.length ? t("js_cc_p_served", { names: p.onlyServed.join(", ") }) : "",
+        p.changed.length ? t("js_cc_p_changed", { names: p.changed.join(", ") }) : "",
+        p.required ? t("js_cc_p_required") : ""].filter(Boolean);
+      li.append(el("div", { class: `cc-line cond${p.annotationsOnly ? " faint" : ""}` }, `${t("js_cc_params")}: `, ...visible(bits.join(" · ")).nodes));
+    }
+    if (d.outputSchema) li.append(el("div", { class: "cc-line faint",
+      text: t(d.outputSchema === "served-only" ? "js_cc_out_served" : d.outputSchema === "card-only" ? "js_cc_out_card" : "js_cc_out_differs") }));
+    list.append(li);
+  }
+  if (cmp.tools.length) box.append(list);
+  if (k.toolsDiffering > cmp.tools.length) box.append(el("p", { class: "faint", text: t("js_cc_more", { n: k.toolsDiffering - cmp.tools.length }) }));
+  box.append(el("p", { class: "mono faint cond", text: `${t("js_cc_digests")}: ${t("js_cc_card")} ${card.toolSetDigest} · ${t("js_cc_served")} ${s.toolSetDigest}` }),
+    el("p", { class: "faint" }, `${t("js_cc_fix")} `, el("a", { href: data.study, text: t("js_cc_study") })));
+  return box;
 }
 
 function changesHref(approvalRelaxing = false, before = null) {

@@ -156,3 +156,214 @@ def test_json_lines_with_a_raw_line_separator_inside_a_string_stay_one_row():
     rows = [{"name": "io.example/a", "note": "one two three\x85four"}, {"name": "io.example/b"}]
     text = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n"
     assert xc.read_rows(text) == rows
+
+
+def older_fetcher(pages):
+    """A HISTOR whose server page starts on the 4th; `pages` maps a `?at=` stamp to what that form returns."""
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if "?at=" in url:
+            stamp = url.split("?at=", 1)[1].replace("%3A", ":")
+            return pages(stamp)
+        return {"timeline": [{**TIMELINE[2], "count": xc.PAGE_READS}]}  # a full page: older reads exist
+
+    fetch.calls = calls
+    return fetch
+
+
+def test_a_read_older_than_the_newest_history_is_judged_around_its_own_time():
+    rows = [row(A, "2026-11-02T00:00:00Z"), row(B, "2026-11-02T00:00:00Z"), row(B, "2026-11-05T12:00:00Z")]
+    fetch = older_fetcher(lambda stamp: {"timelineAt": stamp, "timeline": TIMELINE[:2]})
+    report = xc.xcheck(rows, fetch, HISTOR)
+    # Against the newest history alone the first row would be "disagree" and the second "agree".
+    assert [r["verdict"] for r in report["rows"]] == ["agree", "disagree", "agree"]
+    assert [u.split("?")[1] for u in fetch.calls if "?" in u] == ["at=2026-11-02T00%3A00%3A00Z"], "asked once per read"
+
+
+def test_a_histor_without_the_older_form_leaves_the_read_uncompared():
+    fetch = older_fetcher(lambda stamp: {"timeline": TIMELINE[2:]})  # the parameter is ignored: the newest page again
+    report = xc.xcheck([row(A, "2026-11-02T00:00:00Z")], fetch, HISTOR)
+    assert report["rows"][0]["verdict"] == "histor_out_of_reach"
+    assert report["counts"]["histor_out_of_reach"] == 1 and report["counts"]["disagree"] == 0
+    assert "histor_out_of_reach" in xc.markdown(report)
+
+
+def test_a_whole_history_is_not_asked_for_again():
+    tid = xc.target_id(NAME, URL)
+    for timeline, verdict in (([], "histor_no_digest"), ([{**TIMELINE[2], "count": 5}], "histor_no_digest")):
+        fetch = fetcher({tid: {"timeline": timeline}})
+        report = xc.xcheck([row(A, "2026-11-02T00:00:00Z")], fetch, HISTOR)
+        assert report["rows"][0]["verdict"] == verdict and len(fetch.calls) == 1, "a server first read later"
+
+
+class _Body:
+    def __init__(self, data):
+        self.data = data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self.data
+
+
+def test_a_request_is_tried_again_across_a_restart(monkeypatch):
+    import urllib.error
+
+    answers = [ConnectionResetError(104, "Connection reset by peer"),
+               urllib.error.HTTPError("http://h/x", 503, "restarting", None, None), _Body(b'{"timeline": []}')]
+    slept = []
+
+    def urlopen(req, timeout):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(xc.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(xc.time, "sleep", slept.append)
+    assert xc.fetch_json("http://h/x") == {"timeline": []}
+    assert slept == list(xc.RETRY_PAUSES[:2])
+
+
+def test_other_errors_are_not_retried(monkeypatch):
+    import urllib.error
+
+    import pytest
+
+    calls = []
+
+    def urlopen(req, timeout):
+        calls.append(req.full_url)
+        raise urllib.error.HTTPError(req.full_url, 500 if len(calls) == 1 else 404, "no", None, None)
+
+    monkeypatch.setattr(xc.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(xc.time, "sleep", lambda s: None)
+    with pytest.raises(urllib.error.HTTPError):
+        xc.fetch_json("http://h/x")
+    with pytest.raises(xc.NotListed):
+        xc.fetch_json("http://h/x")
+    assert len(calls) == 2
+
+    def refused(req, timeout):
+        calls.append("refused")
+        raise ConnectionRefusedError(111, "Connection refused")
+
+    monkeypatch.setattr(xc.urllib.request, "urlopen", refused)
+    with pytest.raises(ConnectionRefusedError):
+        xc.fetch_json("http://h/x")
+    assert calls.count("refused") == len(xc.RETRY_PAUSES) + 1
+
+
+def test_a_stated_rate_limit_is_waited_out(monkeypatch):
+    import email.message
+    import urllib.error
+
+    import pytest
+
+    def refusal(code, **headers):
+        h = email.message.Message()
+        for k, v in headers.items():
+            h[k.replace("_", "-")] = v
+        return urllib.error.HTTPError("https://api.github.com/repos/o/r/commits/main", code, "rate limit exceeded", h, None)
+
+    assert xc.rate_limit_wait(refusal(403, X_RateLimit_Remaining="0", X_RateLimit_Reset="1000"), now=400) == 605
+    assert xc.rate_limit_wait(refusal(429, Retry_After="30")) == 35
+    assert xc.rate_limit_wait(refusal(403, X_RateLimit_Remaining="12", X_RateLimit_Reset="1000"), now=400) is None, "a plain 403"
+    assert xc.rate_limit_wait(refusal(403, X_RateLimit_Remaining="0", X_RateLimit_Reset="99999"), now=400) is None, "too long"
+    assert xc.rate_limit_wait(refusal(500, Retry_After="30")) is None
+    assert xc.rate_limit_wait(refusal(429, Retry_After="soon")) is None
+
+    answers = [refusal(403, X_RateLimit_Remaining="0", X_RateLimit_Reset="0"), _Body(b'{"sha": "abc"}')]
+    slept = []
+    monkeypatch.setattr(xc.urllib.request, "urlopen", lambda req, timeout: _raise_or_return(answers.pop(0)))
+    monkeypatch.setattr(xc.time, "sleep", slept.append)
+    assert xc.fetch_json("https://api.github.com/repos/o/r/commits/main") == {"sha": "abc"}
+    assert slept == [5.0]
+
+    always = [refusal(429, Retry_After="1") for _ in range(3)]
+    monkeypatch.setattr(xc.urllib.request, "urlopen", lambda req, timeout: _raise_or_return(always.pop(0)))
+    with pytest.raises(urllib.error.HTTPError):
+        xc.fetch_json("https://example.org/list.json")
+    assert not always, "waited twice, then gave up"
+
+
+def _raise_or_return(answer):
+    if isinstance(answer, Exception):
+        raise answer
+    return answer
+
+
+URL_NEW = URL + "/setup"
+MOVED = {"kind": "crawlcheck-mcp-tool-changes", "events": [
+    # The listing moved from URL to URL_NEW between the two reads; the later event names the new address only.
+    {"server": NAME, "url": URL_NEW, "event_id": "e2", "at": "2026-11-05T12:00:00Z", "tools_jcs_sha256_after": B,
+     "previous_read_at": "2026-11-02T00:00:00Z", "tools_jcs_sha256_before": A},
+]}
+EARLIER_EVENT = {"server": NAME, "url": URL, "event_id": "e1", "at": "2026-11-02T00:00:00Z", "tools_jcs_sha256_after": A,
+                 "previous_read_at": "2026-10-20T00:00:00Z", "tools_jcs_sha256_before": None}
+
+
+def moved_fetcher(registry_down=False):
+    old, new = xc.target_id(NAME, URL), xc.target_id(NAME, URL_NEW)
+    pages = {old: {"timeline": TIMELINE[:1]}, new: {"timeline": TIMELINE[2:]}}
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if "/servers?q=" in url:
+            # HISTOR's search: the listing's present address only, as for a listing that left its old one.
+            return {"servers": [{"name": NAME, "endpoint": URL_NEW},
+                                {"name": NAME + "-other", "endpoint": "https://elsewhere.example/mcp"},
+                                {"name": NAME, "endpoint": "npm:example"}]}
+        if url.startswith(xc.REGISTRY):
+            if registry_down:
+                raise OSError("registry unreachable")
+            return {"servers": [{"server": {"name": NAME, "version": "2", "remotes": [{"url": URL_NEW}]}},
+                                {"server": {"name": NAME, "version": "1", "remotes": [{"url": URL}]}}]}
+        tid = url.rsplit("/", 1)[-1]
+        if tid not in pages:
+            raise xc.NotListed(url)
+        return pages[tid]
+
+    fetch.calls = calls
+    return fetch
+
+
+def test_an_earlier_read_is_judged_at_the_address_the_listing_had_then():
+    rows = xc.crawlcheck_feed_rows(MOVED)
+    assert [(r["digest"], r.get("earlier", False)) for r in rows] == [(xc.normalise_digest(B) and B, False), (A, True)]
+    fetch = moved_fetcher()
+    report = xc.xcheck(rows, fetch, HISTOR)
+    after, before = report["rows"]
+    assert after["verdict"] == "agree" and "endpoint_then" not in after
+    assert before["verdict"] == "agree" and before["endpoint_then"] == URL and before["endpoint"] == URL_NEW
+    assert before["id"] == xc.target_id(NAME, URL)
+    assert sum("/servers?q=" in u for u in fetch.calls) == 1
+    assert sum(u.startswith(xc.REGISTRY) for u in fetch.calls) == 1
+    assert report["counts"]["disagree"] == 0
+    # Without the registry the earlier address is unknown: the row keeps the verdict of the address it names.
+    report = xc.xcheck(rows, moved_fetcher(registry_down=True), HISTOR)
+    assert [r["verdict"] for r in report["rows"]] == ["agree", "histor_no_digest"]
+
+
+def test_an_earlier_read_that_is_some_events_own_read_is_not_counted_twice():
+    feed = {**MOVED, "events": [*MOVED["events"], EARLIER_EVENT]}
+    rows = xc.crawlcheck_feed_rows(feed)
+    assert [(r["endpoint"], r["digest"], r["read_at"]) for r in rows] == [
+        (URL_NEW, B, "2026-11-05T12:00:00Z"), (URL, A, "2026-11-02T00:00:00Z")]
+    assert not any(r.get("earlier") for r in rows)
+
+
+def test_an_earlier_read_that_agrees_nowhere_keeps_the_verdict_of_its_own_address():
+    fetch = moved_fetcher()
+    rows = [{**r, "digest": C} if r.get("earlier") else r for r in xc.crawlcheck_feed_rows(MOVED)]
+    report = xc.xcheck(rows, fetch, HISTOR)
+    # At the address the row names HISTOR has no read near that time; at the other one it read A, not C.
+    assert [r["verdict"] for r in report["rows"]] == ["agree", "histor_no_digest"]
+    assert "endpoint_then" not in report["rows"][1] and report["rows"][1]["id"] == xc.target_id(NAME, URL_NEW)

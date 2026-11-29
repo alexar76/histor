@@ -197,11 +197,19 @@ def test_check_answers_a_declared_set_as_the_publishers_word(launcher):
     assert 'declares this set in its registry entry ("the runner is installed")' in answer["note"]
     assert verify_document(answer, world["services"].key.did, CHECK_TYPE), "the declared block is signed with the rest"
 
+    assert answer["publisherDeclares"]["includesYours"] is True and answer["publisherDeclares"]["count"] == 1
+    assert "not one it declares" not in answer["note"]
+
     observed = client.post("/api/v1/check", json={"endpoint": t.endpoint, "tools": LAUNCHER}).json()
     assert observed["match"] == "same" and "declared" not in observed
+    # The launcher's own set without its runner is not declared, and that is no alarm: the only declared set has
+    # a condition, which leaves room for others.
+    assert observed["publisherDeclares"]["includesYours"] is False
+    assert "for a condition, and the set you sent is not one it declares." in observed["note"]
+    assert "did not publish" not in observed["note"]
 
     other = client.post("/api/v1/check", json={"endpoint": t.endpoint, "tools": [tool("x", "y")]}).json()
-    assert other["match"] == "different" and "declared" not in other and "publisher" not in other["note"]
+    assert other["match"] == "different" and "declared" not in other and "declares this set" not in other["note"]
 
     page = client.get(f"/api/v1/servers/{t.id}").json()
     assert [d["toolSetDigest"] for d in page["declaredToolSets"]] == [RUNNER_DIGEST] and page["declarationFile"] is None
@@ -341,3 +349,42 @@ def test_an_explicit_empty_file_withdraws_its_sets(filed):
     world["clock"].advance(hours=1)
     assert world["services"].crawler.refresh_declarations()["withdrawn"] == 1
     assert "declared" not in client.post("/api/v1/check", json={"endpoint": t.endpoint, "tools": RUNNER}).json()
+
+
+def test_a_set_declared_without_a_condition_makes_any_other_set_undeclared(world):
+    """`histor declare` writes one set with no condition: the publisher's statement of what the server serves. A
+    client that gets anything else is told so, and one that asks by name alone gets the sets to compare itself."""
+    world["mcp"].tools["/u"] = RUNNER
+    t = dataclasses.replace(make_target("ai.example/units", "/u"), declared=({"digest": RUNNER_DIGEST, "count": 2},))
+    world["targets"].append(t)
+    world["services"].crawler.run()
+    with TestClient(create_app(world["services"])) as client:
+        same = client.post("/api/v1/check", json={"endpoint": t.endpoint, "tools": RUNNER}).json()
+        assert same["match"] == "same" and same["publisherDeclares"] == {
+            "count": 1, "includesYours": True, "sets": [same["publisherDeclares"]["sets"][0]]}
+        assert same["publisherDeclares"]["sets"][0]["toolSetDigest"] == RUNNER_DIGEST
+        assert same["publisherDeclares"]["sets"][0]["source"] == "registry"
+
+        swapped = client.post("/api/v1/check", json={"endpoint": t.endpoint, "tools": RUNNER_2}).json()
+        assert swapped["publisherDeclares"]["includesYours"] is False
+        assert ("Its publisher declares one tool set for this server (in its registry entry), with no condition, "
+                "and the set you sent is not one it declares: either the server changed after the publisher's last "
+                "declaration, or it serves something its publisher did not publish.") in swapped["note"]
+        assert verify_document(swapped, world["services"].key.did, CHECK_TYPE)
+
+        by_name = client.post("/api/v1/check", json={"name": "ai.example/units"}).json()
+        assert "includesYours" not in by_name["publisherDeclares"]
+        assert by_name["publisherDeclares"]["sets"][0]["toolSetDigest"] == RUNNER_DIGEST
+
+
+def test_a_withdrawn_set_is_no_longer_what_the_publisher_declares(world):
+    world["mcp"].tools["/u"] = RUNNER
+    t = dataclasses.replace(make_target("ai.example/units", "/u"), declared=({"digest": RUNNER_DIGEST},))
+    world["targets"].append(t)
+    world["services"].crawler.run()
+    world["targets"][:] = [dataclasses.replace(t, declared=())]
+    world["clock"].advance(days=1)
+    world["services"].crawler.run()
+    with TestClient(create_app(world["services"])) as client:
+        answer = client.post("/api/v1/check", json={"endpoint": t.endpoint, "tools": RUNNER_2}).json()
+        assert "publisherDeclares" not in answer and "not one it declares" not in answer["note"]

@@ -76,9 +76,28 @@ Chaque ligne publiée par l'observateur est comparée à l'historique de HISTOR 
 | `agree_nearby` | ce n'est pas celle qu'avait HISTOR à ce moment, mais HISTOR l'a vue dans la fenêtre : le serveur a changé entre les lectures |
 | `disagree` | HISTOR avait des empreintes dans la fenêtre et jamais celle-ci |
 | `histor_no_digest` | HISTOR n'a pas d'empreinte pour le serveur dans la fenêtre (pas lu, ou une liste que MTL/1 ne peut pas condenser) |
+| `histor_out_of_reach` | la lecture est plus ancienne que l'historique que HISTOR renvoie pour le serveur, elle n'a donc pas été comparée (seulement avec un HISTOR sans la forme `?at=`, voir plus bas) |
 | `not_listed` | HISTOR ne connaît pas ce nom et cette adresse |
 | `theirs_no_digest` | l'autre observateur n'a pas pu lire la liste (`digest` null, `outcome` dit pourquoi) |
 | `bad_row` | un champ manque ou est illisible |
+
+La page du serveur (`/api/v1/servers/<id>`) porte les 400 lectures les plus récentes ; pour un serveur lu toutes les
+demi-heures, cela fait environ huit jours. Le flux de CrawlCheck donne aussi la liste d'avant chaque changement, lue
+parfois des semaines plus tôt. Une ligne dont la fenêtre commence avant la plus ancienne lecture d'une page pleine est
+jugée avec `/api/v1/servers/<id>?at=<read_at>`, qui renvoie la chronologie autour de ce moment (jusqu'à 200 lectures de
+chaque côté). Jusqu'au 28/11/2026, ces lignes étaient jugées avec les seules lectures récentes : du 7 au 28 novembre,
+cela a publié 11 lignes `disagree` et 172 `histor_no_digest` pour des lectures avec lesquelles HISTOR était d'accord,
+et caché 3 vrais `disagree`. Une requête qui échoue sur la connexion ou avec 502, 503 ou 504 est retentée après 2, 10,
+30 et 60 secondes, pour qu'un redémarrage du service pendant une exécution ne la fasse pas échouer.
+
+Un événement du flux de CrawlCheck nomme une seule adresse, celle de la fiche au moment de l'événement, et porte
+aussi l'empreinte d'avant le changement avec l'heure de cette lecture antérieure. Si la fiche du registre a changé
+d'adresse entre les deux lectures, la lecture antérieure a été faite à l'ancienne. Une telle ligne est omise quand le
+flux contient la même lecture comme l'« après » de son propre événement ; sinon, si elle ne concorde pas à l'adresse
+que nomme l'événement, elle est jugée aussi aux autres adresses de la fiche, et une concordance est notée `agree` avec
+`endpoint_then`, qui nomme l'adresse. Jusqu'au 28/11/2026, la lecture antérieure était toujours placée à côté de la
+nouvelle adresse : deux des désaccords publiés du 7 au 28 novembre étaient de telles lectures
+(com.evidentagents/reviews et com.odilelabs/gate).
 
 La fenêtre, de 24 heures par défaut, est nécessaire car certains serveurs changent leur liste à chaque lecture : le
 7 novembre, quatre des sept serveurs essayés obtenaient une nouvelle empreinte environ toutes les 30 minutes. Deux

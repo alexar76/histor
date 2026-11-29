@@ -29,9 +29,16 @@ disagreement only when HISTOR did not see the other one at all in the window aro
     disagree          HISTOR had a digest in the window and never this one
     histor_no_digest  HISTOR lists the endpoint but has no digest in the window (not read, or a list MTL/1 cannot
                       digest)
+    histor_out_of_reach  the read is older than the history this HISTOR returns for the server, so it was not
+                      compared (a HISTOR without the `?at=` form of the server route)
     not_listed        HISTOR does not list this name and endpoint
     theirs_no_digest  the other observer could not read the list (digest null, with an `outcome` saying why)
     bad_row           a field is missing or unreadable
+
+HISTOR's server page carries the newest reads only (about eight days for a server read every half hour). A row whose
+window starts before the oldest of them is judged against `GET /api/v1/servers/<id>?at=<read_at>`, the timeline around
+that moment. Until 2026-11-28 such rows were judged against the newest reads alone, which gave `disagree` and
+`histor_no_digest` for reads HISTOR had agreed with.
 
 Exit status: 0 with no disagree row, 1 with at least one, 2 when THEIRS cannot be read. Standard library only, so the
 script runs from a checkout without installing HISTOR; histor/peers.py runs it for every peer in /etc/histor/peers.json.
@@ -43,6 +50,7 @@ import argparse
 import base64
 import csv
 import hashlib
+import http.client
 import io
 import json
 import re
@@ -56,7 +64,17 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 UA = "histor-xcheck/1 (+https://histor.modelmarket.dev/)"
-VERDICTS = ("agree", "agree_nearby", "disagree", "histor_no_digest", "not_listed", "theirs_no_digest", "bad_row")
+VERDICTS = ("agree", "agree_nearby", "disagree", "histor_no_digest", "histor_out_of_reach", "not_listed",
+            "theirs_no_digest", "bad_row")
+# Pauses before another try of a request that failed on the connection or with 502, 503 or 504: a restart of the
+# service during a run (a deploy) takes about half a minute and must not cost the run.
+RETRY_PAUSES = (2.0, 10.0, 30.0, 60.0)
+# The longest stated rate limit that is waited out, twice at most per request. GitHub's API gives an address without
+# a token 60 requests an hour and says when the hour ends; HISTOR's host shares its address with other readers, so
+# the three requests that list heldfast's feed can meet a used-up hour.
+RATE_LIMIT_WAIT_MAX = 3900.0
+# Where the versions of a listing are read from, for the addresses it had before (see xcheck).
+REGISTRY = "https://registry.modelcontextprotocol.io"
 FIELDS = {
     "name": ("name", "server", "registry_name", "serverName"),
     "endpoint": ("endpoint", "url", "remote"),
@@ -134,19 +152,25 @@ def read_rows(text: str) -> list[dict]:
 
 
 def crawlcheck_feed_rows(feed: dict) -> list[dict]:
-    """Rows from CrawlCheck's change feed: only events that carry the RFC 8785 digest (from 2026-11-07 on)."""
+    """Rows from CrawlCheck's change feed: only events that carry the RFC 8785 digest (from 2026-11-07 on).
+
+    An event gives the list after the change and the one before it, but one address: the listing's address at the
+    time of the event. The earlier read may have been made at another address (the registry listing moved in
+    between), so the "before" row is marked `"earlier": True` for xcheck, and it is left out altogether when the
+    feed also holds that read as the "after" of its own event, which names the address it was made at."""
     rows = []
     seen = set()
-    for ev in feed.get("events") or []:
-        if not isinstance(ev, dict):
-            continue
-        for digest_key, time_key in (("tools_jcs_sha256_after", "at"), ("tools_jcs_sha256_before", "previous_read_at")):
+    events = [ev for ev in feed.get("events") or [] if isinstance(ev, dict)]
+    for digest_key, time_key, earlier in (("tools_jcs_sha256_after", "at", False),
+                                          ("tools_jcs_sha256_before", "previous_read_at", True)):
+        for ev in events:
             digest, at = ev.get(digest_key), ev.get(time_key)
-            key = (ev.get("server"), ev.get("url"), digest, at)
+            key = (ev.get("server"), digest, at)
             if digest and at and key not in seen:
                 seen.add(key)
                 rows.append({"name": ev.get("server"), "endpoint": ev.get("url"), "digest": digest, "read_at": at,
-                             "source": "crawlcheck-change-feed", "event_id": ev.get("event_id")})
+                             "source": "crawlcheck-change-feed", "event_id": ev.get("event_id"),
+                             **({"earlier": True} if earlier else {})})
     return rows
 
 
@@ -182,15 +206,75 @@ def judge(digest: str, read_at: datetime, timeline: list[dict], window: timedelt
     return "disagree", histor_at_read, seen
 
 
+def rate_limit_wait(exc: urllib.error.HTTPError, now: float | None = None) -> float | None:
+    """Seconds until the rate limit this answer states is over (five more for the clocks), or None when it states
+    none or one longer than RATE_LIMIT_WAIT_MAX. 429 with Retry-After or X-RateLimit-Reset; 403 only with
+    X-RateLimit-Remaining: 0, which is how GitHub's API says it."""
+    headers = exc.headers
+    if exc.code not in (403, 429) or headers is None:
+        return None
+    if exc.code == 403 and headers.get("X-RateLimit-Remaining") != "0":
+        return None
+    try:
+        if headers.get("Retry-After"):
+            wait = float(headers["Retry-After"])
+        elif headers.get("X-RateLimit-Reset"):
+            wait = float(headers["X-RateLimit-Reset"]) - (time.time() if now is None else now)
+        else:
+            return None
+    except ValueError:
+        return None
+    wait = max(wait, 0.0) + 5.0
+    return wait if wait <= RATE_LIMIT_WAIT_MAX else None
+
+
+def open_retrying(req: urllib.request.Request, timeout: float, pauses: tuple[float, ...] | None = None) -> bytes:
+    """The body of a GET, tried again after each of `pauses` when the connection fails or the answer is 502, 503
+    or 504, and (twice at most) after a rate limit the answer states. Any other HTTP error is raised at once."""
+    pauses = RETRY_PAUSES if pauses is None else pauses
+    attempt = limits = 0
+    while True:
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - https or the loopback API
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            wait = rate_limit_wait(exc)
+            if wait is not None and limits < 2:
+                limits += 1
+                print(f"rate limit at {req.full_url.split('?')[0]}: waiting {wait:.0f} s", file=sys.stderr)
+                time.sleep(wait)
+                continue
+            if exc.code not in (502, 503, 504) or attempt == len(pauses):
+                raise
+        except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError):
+            if attempt == len(pauses):
+                raise
+        time.sleep(pauses[attempt])
+        attempt += 1
+
+
 def fetch_json(url: str, timeout: float = 30) -> Any:
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        return json.loads(open_retrying(req, timeout).decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             raise NotListed(url) from exc
         raise
+
+
+# What the server page holds at most: the newest PAGE_READS reads as PAGE_RUNS runs (histor/app.py, histor/store.py).
+PAGE_READS, PAGE_RUNS = 400, 100
+
+
+def reaches(timeline: list[dict], moment: datetime) -> bool:
+    """True when the page's timeline is enough to judge a read at `moment`: it has a read at or before it, or it is
+    the server's whole history (fewer reads and runs than a page holds), so nothing older exists."""
+    starts = [t for t in (parse_time(row.get("from")) for row in timeline) if t]
+    if not starts or min(starts) <= moment:
+        return True
+    reads = sum(int(row.get("count") or 0) for row in timeline)
+    return reads < PAGE_READS and len(timeline) < PAGE_RUNS
 
 
 def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_hours: float = 24,
@@ -198,6 +282,61 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
     window = timedelta(hours=window_hours)
     out = []
     records: dict[str, Any] = {}  # one HISTOR request per server, however many rows name it
+    older: dict[tuple[str, str], Any] = {}  # and one more per read the newest history does not reach
+    listings: dict[str, list[str]] = {}  # a listing's addresses, asked only for an earlier read that did not agree
+
+    def get(url: str) -> Any:
+        try:
+            return fetch(url)
+        except NotListed:
+            return None
+        finally:
+            if pause:
+                time.sleep(pause)
+
+    def at_address(tid: str, digest: str, read_at: datetime) -> dict:
+        if tid not in records:
+            records[tid] = get(f"{histor.rstrip('/')}/api/v1/servers/{tid}")
+        record = records[tid]
+        if record is None:
+            return {"id": tid, "verdict": "not_listed"}
+        timeline = record.get("timeline") or []
+        if not reaches(timeline, read_at - window):
+            stamp = read_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if (tid, stamp) not in older:
+                older[tid, stamp] = get(f"{histor.rstrip('/')}/api/v1/servers/{tid}?at={urllib.parse.quote(stamp)}")
+            page = older[tid, stamp]
+            if not isinstance(page, dict) or not page.get("timelineAt"):
+                # A HISTOR without the ?at= form answers with the page of the newest reads: nothing to judge with.
+                return {"id": tid, "verdict": "histor_out_of_reach",
+                        "note": "older than the history HISTOR returns for this server"}
+            timeline = page.get("timeline") or []
+        verdict, at_read, seen = judge(digest, read_at, timeline, window)
+        # Some servers change their list on every read (HISTOR reads a changing server about every 30 minutes),
+        # so keep the run that matched and the runs nearest to read_at, and count the rest.
+        near = sorted(seen, key=lambda s: abs((parse_time(s["from"]) - read_at).total_seconds()))
+        kept = [s for s in seen if s["digest"] == digest][:1] + [s for s in near if s["digest"] != digest][:4]
+        return {"id": tid, "verdict": verdict, "histor_at_read": at_read,
+                "histor_seen": sorted(kept, key=lambda s: s["from"]), "histor_digests_in_window": len({s["digest"] for s in seen})}
+
+    def other_addresses(name: str, endpoint: str) -> list[str]:
+        """The listing's other remote addresses: the ones HISTOR lists now, then the ones earlier versions of the
+        listing named in the registry (an address a listing has left is no longer in HISTOR's search)."""
+        if name not in listings:
+            found = get(f"{histor.rstrip('/')}/api/v1/servers?q={urllib.parse.quote(name)}&limit=50")
+            urls = [row.get("endpoint") for row in (found or {}).get("servers") or []
+                    if isinstance(row, dict) and row.get("name") == name]
+            try:
+                versions = get(f"{REGISTRY}/v0.1/servers/{urllib.parse.quote(name, safe='')}/versions")
+            except Exception:  # noqa: BLE001 - the registry not answering must not cost the comparison
+                versions = None
+            for item in (versions or {}).get("servers") or []:
+                server = item.get("server") if isinstance(item, dict) else None
+                if isinstance(server, dict) and server.get("name") == name:
+                    urls += [r.get("url") for r in server.get("remotes") or [] if isinstance(r, dict)]
+            listings[name] = list(dict.fromkeys(u for u in urls if isinstance(u, str) and u.startswith(("https://", "http://"))))
+        return [e for e in listings[name] if e != endpoint]
+
     for raw in rows:
         name, endpoint = _pick(raw, "name"), _pick(raw, "endpoint")
         digest, read_at = normalise_digest(_pick(raw, "digest")), parse_time(_pick(raw, "read_at"))
@@ -213,24 +352,16 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
             out.append({**entry, "verdict": "bad_row", "note": "missing or unreadable: " + ", ".join(missing)})
             continue
         tid = target_id(str(name), str(endpoint))
-        if tid not in records:
-            try:
-                records[tid] = fetch(f"{histor.rstrip('/')}/api/v1/servers/{tid}")
-            except NotListed:
-                records[tid] = None
-            if pause:
-                time.sleep(pause)
-        record = records[tid]
-        if record is None:
-            out.append({**entry, "id": tid, "verdict": "not_listed"})
-            continue
-        verdict, at_read, seen = judge(digest, read_at, record.get("timeline") or [], window)
-        # Some servers change their list on every read (HISTOR reads a changing server about every 30 minutes),
-        # so keep the run that matched and the runs nearest to read_at, and count the rest.
-        near = sorted(seen, key=lambda s: abs((parse_time(s["from"]) - read_at).total_seconds()))
-        kept = [s for s in seen if s["digest"] == digest][:1] + [s for s in near if s["digest"] != digest][:4]
-        out.append({**entry, "id": tid, "verdict": verdict, "histor_at_read": at_read,
-                    "histor_seen": sorted(kept, key=lambda s: s["from"]), "histor_digests_in_window": len({s["digest"] for s in seen})})
+        result = at_address(tid, digest, read_at)
+        if raw.get("earlier") and result["verdict"] not in ("agree", "agree_nearby"):
+            # The read may belong to another address of the same listing (see crawlcheck_feed_rows).
+            for other in other_addresses(str(name), str(endpoint)):
+                moved = at_address(target_id(str(name), other), digest, read_at)
+                if moved["verdict"] in ("agree", "agree_nearby"):
+                    result = {**moved, "endpoint_then": other,
+                              "note": "the listing had another address at the time of this read"}
+                    break
+        out.append({**entry, **result})
     counts = {v: sum(1 for r in out if r["verdict"] == v) for v in VERDICTS}
     return {
         "generated_at": datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),

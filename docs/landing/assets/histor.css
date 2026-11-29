@@ -253,3 +253,6 @@ footer a:hover{color:var(--ink)}
 .btn-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
 
 .cond { overflow-wrap: anywhere; }
+.card-compare .cc-tools{margin:8px 0 0;padding-left:18px}
+.card-compare .cc-tools li{margin:0 0 10px}
+.card-compare .cc-line{margin:2px 0 0 0}

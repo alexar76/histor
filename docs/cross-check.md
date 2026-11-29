@@ -73,9 +73,26 @@ Each row the observer published is compared with HISTOR's timeline for that serv
 | `agree_nearby` | not the digest HISTOR had at that time, but HISTOR saw it within the window: the server changed between the reads |
 | `disagree` | HISTOR had digests within the window and never this one |
 | `histor_no_digest` | HISTOR has no digest for the server within the window (not read, or a list MTL/1 cannot digest) |
+| `histor_out_of_reach` | the read is older than the history that HISTOR returns for the server, so it was not compared (only a HISTOR without the `?at=` form below) |
 | `not_listed` | HISTOR does not list this name and endpoint |
 | `theirs_no_digest` | the other observer could not read the list (`digest` null, with an `outcome` saying why) |
 | `bad_row` | a field is missing or unreadable |
+
+The server page (`/api/v1/servers/<id>`) carries the newest 400 reads, which for a server read every half hour is about
+eight days. CrawlCheck's feed also gives the list before each change, read up to weeks earlier. A row whose window
+starts before the oldest read on a full page is judged against `/api/v1/servers/<id>?at=<read_at>`, which returns the
+timeline around that moment (up to 200 reads on each side). Until 2026-11-28 such rows were judged against the newest
+reads alone: over 7 to 28 November that published 11 `disagree` and 172 `histor_no_digest` rows for reads HISTOR had
+agreed with, and hid 3 real `disagree` rows. A request that fails on the connection or with 502, 503 or 504 is tried
+again after 2, 10, 30 and 60 seconds, so a restart of the service during a run does not cost the run.
+
+A change event of CrawlCheck's feed names one address, the one the listing has at the time of the event, and also
+carries the digest before the change with the time of that earlier read. When the registry listing moved to another
+address between the two reads, that earlier read was made at the old one. Such a row is left out when the feed holds
+the same read as the "after" of its own event; otherwise, if it does not agree at the address the event names, it is
+judged at the listing's other addresses too, and a match is reported as `agree` with `endpoint_then` naming the
+address. Until 2026-11-28 the earlier read was always set beside the new address: two of the disagreements published
+from 7 to 28 November were such reads (com.evidentagents/reviews and com.odilelabs/gate).
 
 The window, 24 hours by default, is needed because some servers change their list on every read: on 2026-11-07,
 four of seven servers tried got a new digest about every 30 minutes. Two observers then agree only "nearby".

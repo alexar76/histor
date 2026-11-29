@@ -36,6 +36,12 @@ def main(argv: list[str] | None = None) -> int:
 
         return tool_cost(args[1:])
 
+    if command == "declare":
+        # Runs where a publisher runs mcp-publisher: no settings, no database, no keys.
+        from histor.declare_cli import main as declare
+
+        return declare(args[1:])
+
     if command == "revision":
         # Runs in a publisher's CI (build, envelope, record) or a client's check (verify):
         # no settings, no database, no HISTOR keys. The signature is Sigstore's, made by the CI.

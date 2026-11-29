@@ -78,7 +78,9 @@ publish() {
 }
 
 status=0
-for method in digest fingerprints field-diff; do
+# Shortest first (the field-level check takes about a minute, the fingerprints about half an hour), so a run
+# that is stopped early has published as many observers as it could.
+for method in field-diff digest fingerprints; do
   [[ " $methods " == *" $method "* ]] || continue
   stage="$DIR/.staging/peer-checks-$method-$day"
   rm -rf "$stage"

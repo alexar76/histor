@@ -125,6 +125,17 @@ NOTE_DECLARED = (
     " The publisher declares this set {where}{when}. That is the publisher's word, not an observation: HISTOR "
     "has not seen this set served."
 )
+# A set declared without a condition is the publisher's statement of what the server serves; sets declared only
+# under conditions ("the runner is installed") leave room for others, such as a launcher's set without its runner.
+NOTE_UNDECLARED = (
+    " Its publisher declares {n} for this server ({where}), {cond}, and the set you sent is not one it declares: "
+    "either the server changed after the publisher's last declaration, or it serves something its publisher did "
+    "not publish."
+)
+NOTE_UNDECLARED_CONDITIONAL = (
+    " Its publisher declares {n} for this server ({where}), {cond}, and the set you sent is not one it declares."
+)
+MAX_PUBLISHER_SETS = 80        # every set the entry (8), its file (64) and a signed statement can carry
 NOTE_SIGNED_REVISION = (
     " The publisher signed revision {revision} of this server's tool manifest (Rekor log index {log_index})."
 )
@@ -317,6 +328,18 @@ class Checker:
                 row = self.store.declared_toolset(target["id"], client_digest)
                 if row:
                     result["declared"] = declared_public(row)
+            # Every set the publisher itself names for this server, in its registry entry, the file the entry
+            # points at or a statement signed with its registry key. A server card is left out: it is often a
+            # hand-written copy that has fallen behind (639 of 1,743 on 2026-11-28), not a commitment. A client
+            # that sent a set learns whether it is among them; one that did not can compare its own digest.
+            explicit = [r for r in self.store.declared_toolsets(target["id"])
+                        if not r.get("withdrawn_at") and (r.get("source") or "registry") != "card"]
+            if explicit:
+                result["publisherDeclares"] = {
+                    "count": len(explicit),
+                    "sets": [declared_public(r) for r in explicit[:MAX_PUBLISHER_SETS]],
+                    **({"includesYours": any(r["toolset"] == client_digest for r in explicit)} if client_digest else {}),
+                }
             # Publisher-signed SUPP-06 revision (histor.signed_revisions), when HISTOR has ingested one.
             signed_row = signed_revisions.latest_for_target(self.store, target["id"])
             if signed_row is None and target.get("name"):
@@ -371,6 +394,18 @@ class Checker:
                      else f"in its server card ({declared['url']})" if declared.get("source") == "card" and declared.get("url")
                      else "in its registry entry")
             note += NOTE_DECLARED.format(where=where, when=f' ("{declared["when"]}")' if declared.get("when") else "")
+        pd = result.get("publisherDeclares")
+        if pd and pd.get("includesYours") is False:
+            sources = {s.get("source") for s in pd["sets"]}
+            where = " and ".join(w for s, w in (("registry", "in its registry entry"),
+                                                ("url", "in the file its registry entry points at"),
+                                                ("signed", "in a statement signed with its registry key")) if s in sources)
+            unconditional = any(not s.get("when") for s in pd["sets"])
+            one = pd["count"] == 1
+            cond = (("with no condition" if one else "at least one with no condition") if unconditional
+                    else ("for a condition" if one else "each for a condition"))
+            note += (NOTE_UNDECLARED if unconditional else NOTE_UNDECLARED_CONDITIONAL).format(
+                n="one tool set" if one else f"{pd['count']} tool sets", where=where or "in its registry entry", cond=cond)
         if result.get("signedRevision"):
             sr = result["signedRevision"]
             note += NOTE_SIGNED_REVISION.format(revision=sr["revision"], log_index=sr["logIndex"])

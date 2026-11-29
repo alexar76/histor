@@ -70,8 +70,7 @@ def fetch_json(url: str, timeout: float = 30) -> Any:
     """GET a JSON document. 404 becomes NotListed, or NoToolSet when HISTOR says it lists the server."""
     req = urllib.request.Request(url, headers={"User-Agent": dx.UA, "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        return json.loads(dx.open_retrying(req, timeout).decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             try:

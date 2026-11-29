@@ -262,6 +262,21 @@ class Store:
                 (target_id, limit),
             )
 
+    def history_around(self, target_id: str, at: str, each: int = 200) -> list[dict[str, Any]]:
+        """The observations nearest to `at` (the stored form, 2026-11-07T19:34:55Z): up to `each` at or before it and
+        up to `each` after it, newest first, as history() gives them. history() returns the newest rows only, which for
+        a server read every half hour is about eight days; a read made before that needs this."""
+        cols = ("observed_at, status, detail, subject, toolset, tool_count, server_name, server_version, "
+                "package_version, launch, protocol, registry_version, instructions")
+        with self.db.read() as tx:
+            before = tx.execute(
+                f"SELECT {cols} FROM observations WHERE target_id=? AND observed_at<=? "  # noqa: S608 - fixed column list
+                "ORDER BY observed_at DESC, id DESC LIMIT ?", (target_id, at, each))
+            after = tx.execute(
+                f"SELECT {cols} FROM observations WHERE target_id=? AND observed_at>? "  # noqa: S608 - fixed column list
+                "ORDER BY observed_at ASC, id ASC LIMIT ?", (target_id, at, each))
+        return list(reversed(list(after))) + list(before)
+
     def toolset_seen(self, target_id: str, toolset: str) -> dict[str, Any] | None:
         with self.db.read() as tx:
             row = tx.one(

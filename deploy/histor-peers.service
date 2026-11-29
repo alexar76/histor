@@ -5,5 +5,9 @@ After=docker.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/histor-peers
-TimeoutStartSec=1800
+# Three hours. With four observers a run takes about 55 minutes (2026-11-28: digests 19 min, heldfast's
+# fingerprints about 27, the field-level check 1), and a used-up hour of GitHub's API is waited out, which can add
+# 65 more. At the earlier 30 minutes systemd stopped the run of 2026-11-28 in its second method, and two observers
+# got no result that day.
+TimeoutStartSec=10800
 Nice=10
