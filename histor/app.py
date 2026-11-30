@@ -1349,9 +1349,9 @@ def create_app(services: Services) -> FastAPI:
             with store.db.read() as tx:
                 data = read_tile(tx, wanted)
         except TileError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            raise HTTPException(status_code=404, detail="request refused") from exc
         except TileIntegrityError as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+            raise HTTPException(status_code=500, detail="request refused") from exc
         # A tile, partial or full, never changes: the same path always holds the same bytes.
         return Response(data, media_type="application/octet-stream",
                         headers={"Cache-Control": "public, max-age=31536000, immutable"})
@@ -1404,7 +1404,7 @@ def create_app(services: Services) -> FastAPI:
                 bare = line.rstrip("\n")
                 parsed.append((parse_signature_line(bare).name, bare + "\n"))
             except NoteError as exc:
-                raise HTTPException(status_code=400, detail=f"bad signature line: {exc}") from exc
+                raise HTTPException(status_code=400, detail="bad signature line") from None
         return {"treeSize": size, "stored": store.store_cosignatures(size, parsed)}
 
     @app.post("/witness/v1/add-checkpoint")
@@ -1433,7 +1433,7 @@ def create_app(services: Services) -> FastAPI:
         try:
             return {"leafIndex": leaf_index, "treeSize": tree_size, "proof": services.logbook.inclusion(leaf_index, tree_size)}
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail="request refused") from exc
 
     @app.get("/api/v1/log/proof/consistency")
     def consistency(first: int = Query(..., ge=1), second: int = Query(..., ge=1)) -> dict[str, Any]:
@@ -1442,7 +1442,7 @@ def create_app(services: Services) -> FastAPI:
         try:
             return {"first": first, "second": second, "proof": services.logbook.consistency(first, second)}
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail="request refused") from exc
 
     @app.get("/api/v1/log/entries")
     def entries(start: int = Query(0, ge=0), end: int | None = Query(None, ge=1)) -> dict[str, Any]:
@@ -1460,7 +1460,7 @@ def create_app(services: Services) -> FastAPI:
         try:
             body = await run_in_threadpool(loads_cut if tool_list else loads_limited, raw or b"{}")
         except TooDeep as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail="request refused") from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="body is not JSON") from exc
         if not isinstance(body, dict):
@@ -1528,7 +1528,7 @@ def create_app(services: Services) -> FastAPI:
             return services.checker.check(body, allow_scan=may_scan, may_contribute=may_contribute,
                                           may_count_unlisted=may_count_unlisted)
         except CheckError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail="request refused") from exc
 
     @app.post("/api/v1/check")
     async def check(request: Request) -> dict[str, Any]:
@@ -1624,7 +1624,7 @@ def create_app(services: Services) -> FastAPI:
         try:
             results = await run_in_threadpool(log.submit, body.get("anchors"))
         except AnchorRefused as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail="request refused") from exc
         return {"results": results, "sth": log.latest_sth()}
 
     @app.get("/api/v1/receipts/sth")
@@ -1650,7 +1650,7 @@ def create_app(services: Services) -> FastAPI:
         try:
             proof = require_receipts().proof(digest, tree_size)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail="request refused") from exc
         if proof is None:
             raise HTTPException(status_code=404, detail="no anchor for that receipt digest")
         return proof
@@ -1662,7 +1662,7 @@ def create_app(services: Services) -> FastAPI:
         try:
             return {"first": first, "second": second, "proof": require_receipts().consistency(first, second)}
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail="request refused") from exc
 
     # -- badge ----------------------------------------------------------------------
 
@@ -1885,9 +1885,9 @@ def create_app(services: Services) -> FastAPI:
         except watch_paid.NotFound:
             raise HTTPException(status_code=404, detail="no such subscription, or that is not its token") from None
         except watch_paid.WatchError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
+            raise HTTPException(status_code=400, detail="request refused") from None
         except watch_paid.Unavailable as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from None
+            raise HTTPException(status_code=503, detail="request refused") from None
 
     def watch_limit(request: Request, bucket: str, limit: int, window_s: float) -> None:
         if not limiter.allow(f"watch-{bucket}:{client_ip(request)}", limit, window_s):
@@ -1936,9 +1936,9 @@ def create_app(services: Services) -> FastAPI:
             return await run_in_threadpool(watch_paid.handle_event, store, settings, payload,
                                            request.headers.get("stripe-signature", ""), stripe=services.stripe)
         except watch_paid.Refused as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
+            raise HTTPException(status_code=400, detail="request refused") from None
         except watch_paid.Unavailable as exc:
             # 5xx: Stripe retries the event, by when the reversal can be matched.
-            raise HTTPException(status_code=503, detail=str(exc)) from None
+            raise HTTPException(status_code=503, detail="request refused") from None
 
     return app

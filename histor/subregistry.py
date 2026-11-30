@@ -525,8 +525,8 @@ def mount(app: Any, services: Any, *, allowed: Callable[[Any], bool]) -> None:
                              search=(q.get("search") or "").replace("\x00", "")[:200] or None,
                              updated_since=q.get("updated_since") or None, version=q.get("version") or None,
                              include_deleted=flag(request, "include_deleted"))
-        except BadRequest as exc:
-            return problem(400, "Bad Request", str(exc))
+        except BadRequest:
+            return problem(400, "Bad Request", "invalid subregistry query")
         return answer(page)
 
     @app.api_route("/v0.1/servers/{rest:path}", methods=["GET", "HEAD"])

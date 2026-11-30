@@ -334,6 +334,8 @@ class Certificates:
                 cert,
             )
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            if hasattr(ssl, "TLSVersion"):
+                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             ctx.load_cert_chain(cert, key)
             self.cache[host] = ctx
             for suffix in (".key", ".csr", ".pem", ".ext"):
