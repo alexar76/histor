@@ -22,10 +22,36 @@ from urllib.parse import quote
 from html import escape as html_escape
 from xml.sax.saxutils import escape as xml_escape
 
+import bleach
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+
+# Prerender cards are intentional HTML; bleach.clean is the sanitizer CodeQL py/reflective-xss models.
+_VIEW_TAGS = frozenset({
+    "div", "h2", "h3", "p", "a", "ul", "li", "time", "dl", "dt", "dd",
+    "code", "strong", "article", "span",
+})
+_VIEW_ATTRS = {
+    "a": ["href", "class", "data-journey", "type"],
+    "div": ["class", "id", "aria-live"],
+    "h2": ["class"], "h3": ["class"], "p": ["class"],
+    "ul": ["class"], "li": [], "time": ["class", "datetime"],
+    "dl": ["class"], "dt": ["class"], "dd": ["class"],
+    "code": [], "strong": [], "article": ["class", "id"], "span": ["class"],
+}
+
+
+def _safe_view_html(fragment: str) -> str:
+    """Allowlist-clean prerender HTML before it enters the desk shell (CodeQL py/reflective-xss)."""
+    return bleach.clean(
+        fragment,
+        tags=_VIEW_TAGS,
+        attributes=_VIEW_ATTRS,
+        protocols={"http", "https", "mailto"},
+        strip=True,
+    )
 
 from histor import (
     __version__,
@@ -583,7 +609,7 @@ def create_app(services: Services) -> FastAPI:
             page = re.sub(r'<link rel="canonical" href="[^"]*"/>',
                           lambda _: f'<link rel="canonical" href="{xml_escape(alternates[lang])}"/>', page, count=1)
         page = page.replace('<div id="view" aria-live="polite"></div>',
-                            f'<div id="view" aria-live="polite">{record}</div>', 1)
+                            f'<div id="view" aria-live="polite">{_safe_view_html(record)}</div>', 1)
         return Response(page, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
     mongodb_guide = settings.landing_dir / MONGODB_GUIDE.lstrip("/")
@@ -647,7 +673,7 @@ def create_app(services: Services) -> FastAPI:
             latest = store.changes(limit=1, target_id=target_id) if t["changes"] else []
             record = _server_prerender(t, tools, lang, latest[0] if latest else None)
         html = html.replace('<div id="view" aria-live="polite"></div>',
-                            f'<div id="view" aria-live="polite">{record}</div>', 1)
+                            f'<div id="view" aria-live="polite">{_safe_view_html(record)}</div>', 1)
         return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
     SITEMAP_PAGE = 40_000
