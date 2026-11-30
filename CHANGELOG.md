@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Cross-checks: two causes that are not disagreements get their own answer.** The comparison of 29 November with
+  CrawlCheck's feed gave 25 `disagree` rows; 21 were timing (HISTOR read these servers every 10 to 25 hours and the
+  feed records a change when it happens), and 3 of the other 4 had a cause the comparison could have named.
+  `agree_other_revision`: the other observer's digest is exactly the set HISTOR read from the server after
+  `initialize`, which the server record now carries as `otherRevision` (the members `/check` gives; null when there is
+  no such reading or it equals the log's). com.scentverdict/fragrances lists one set to a handshake client and another
+  to 2026-07-28. `histor_no_digest` now also covers a read made while HISTOR's own attempt gave no digest and no
+  later one is in the window: family.polypad/polypad began to disallow its endpoint in robots.txt on 28 November
+  15:24 UTC, and two lists CrawlCheck read that night were set against HISTOR's last digest from before. A failed
+  attempt between two successful ones changes nothing. The fourth row stays `disagree`: a digest of 17 November equal
+  to what HISTOR read by handshake until 29 October, which nothing HISTOR holds for that day confirms.
+
 ## 0.13.0 — 2026-11-29
 
 - **`/check` says which sets the publisher declares, and whether yours is one of them.** `publisherDeclares` (`count`, `sets`, and `includesYours` when a set was sent) lists every set the server's publisher itself declares: registry entry, the file it points at, a statement signed with its registry key; never a server card. When the set sent is not among them, the note says so, and, when one set is declared with no condition (what `histor declare` writes), names the two causes: the server changed after the last declaration, or it serves something its publisher did not publish. Sets declared only for conditions leave room for others, such as a launcher without its runner. A client can ask by name alone and compare its own digest; WARDEN's `wrap --histor-declared` does that before a privileged call. The server page says whether what HISTOR reads is a set its publisher declares (`#declared`), in five languages. The publisher's word set against HISTOR's own reading; no label in the log.

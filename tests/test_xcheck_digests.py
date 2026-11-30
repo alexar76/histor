@@ -72,6 +72,44 @@ def test_verdicts():
     assert all(s["digest"] for r in report["rows"] for s in r.get("histor_seen", []))
 
 
+def test_a_read_while_histor_could_not_read_the_server_is_not_a_disagreement():
+    """family.polypad/polypad, 2026-11-28: its robots.txt began to disallow the endpoint at 15:24Z, CrawlCheck read
+    two new lists that night, and the comparison of the 29th set them against HISTOR's last digest from before."""
+    tid = xc.target_id(NAME, URL)
+    timeline = [
+        {"from": "2026-11-28T04:17:43Z", "until": "2026-11-28T14:54:46Z", "toolSetDigest": A, "status": "ok"},
+        {"from": "2026-11-28T15:24:51Z", "until": "2026-11-29T06:57:27Z", "toolSetDigest": None, "status": "robots-disallowed"},
+    ]
+    report = run([row(B, "2026-11-28T23:25:34Z"), row(A, "2026-11-28T23:25:34Z"), row(B, "2026-11-28T15:00:00Z")],
+                 {tid: {"timeline": timeline}})
+    blind, same, earlier = report["rows"]
+    assert blind["verdict"] == "histor_no_digest" and "robots-disallowed" in blind["note"]
+    assert blind["histor_at_read"] == A                      # still shown: it is what HISTOR holds, from before
+    assert same["verdict"] == "agree"                        # HISTOR's last digest, 8.5 h earlier: the neighbour
+    assert earlier["verdict"] == "disagree"                  # read after HISTOR's last digest, before its first refusal
+    # A failed attempt between two successful ones is no excuse: the later digest is in the window.
+    gap = run([row(C, "2026-11-03T19:00:00Z")])
+    assert gap["rows"][0]["verdict"] == "disagree"
+    # The server came back with another list inside the window: compared with it.
+    back = [*timeline, {"from": "2026-11-29T08:00:00Z", "until": "2026-11-29T09:00:00Z", "toolSetDigest": C, "status": "ok"}]
+    assert run([row(B, "2026-11-28T23:25:34Z")], {tid: {"timeline": back}})["rows"][0]["verdict"] == "disagree"
+    assert run([row(C, "2026-11-28T23:25:34Z")], {tid: {"timeline": back}})["rows"][0]["verdict"] == "agree"
+
+
+def test_the_set_read_after_initialize_is_its_own_verdict():
+    tid = xc.target_id(NAME, URL)
+    record = {"timeline": TIMELINE, "otherRevision": {"protocolVersion": "2025-06-18", "toolSetDigest": C,
+                                                      "readAt": "2026-11-05T06:00:00Z", "besideToolSetDigest": B}}
+    report = run([row(C, "2026-11-05T00:00:00Z"), row(B, "2026-11-05T00:00:00Z")], {tid: record})
+    assert [r["verdict"] for r in report["rows"]] == ["agree_other_revision", "agree"]
+    assert report["rows"][0]["other_revision"] == {"protocolVersion": "2025-06-18", "readAt": "2026-11-05T06:00:00Z"}
+    assert report["counts"]["agree_other_revision"] == 1 and report["counts"]["disagree"] == 0
+    assert "| agree_other_revision | 1 |" in xc.markdown(report)
+    assert f"| agree_other_revision | {NAME} |" in xc.markdown(report)      # listed with the rows worth a look
+    # A HISTOR whose record has no otherRevision judges as before.
+    assert run([row(C, "2026-11-05T00:00:00Z")])["rows"][0]["verdict"] == "disagree"
+
+
 def test_wider_window_turns_changes_into_nearby():
     report = run([row(A, "2026-11-04T13:00:00Z"), row(B, "2026-11-03T00:00:00Z")], window=48)
     assert [r["verdict"] for r in report["rows"]] == ["agree_nearby", "agree_nearby"]

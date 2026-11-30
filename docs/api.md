@@ -28,7 +28,7 @@ flowchart LR
 | Method | Path | Returns |
 |---|---|---|
 | GET | `/api/v1/servers?q=&state=&limit=&offset=` | index entries for remote endpoints and packages, with `total` before pagination; `state` ∈ `all`, `pinned`, `changed`, `flagged`, `unobserved` (no tool list read), `undigested` (a list read, no digest); `q` matches name, endpoint, title |
-| GET | `/api/v1/servers/<id>` | one target: current tool set, WARDEN matches with spans, labels, collapsed timeline, changes, 30-day client reports, tool sets the publisher declares (`declaredToolSets`, from the registry entry, a declaration file or the server card) and the server card (`serverCard`) |
+| GET | `/api/v1/servers/<id>` | one target: current tool set, WARDEN matches with spans, labels, collapsed timeline, changes, 30-day client reports, tool sets the publisher declares (`declaredToolSets`, from the registry entry, a declaration file or the server card) the server card (`serverCard`), and the set the server listed after `initialize` when that is another one than the log's (`otherRevision`, the same members as in `/check`; null otherwise) |
 | GET | `/api/v1/fingerprints?endpoint=…&profile=ai-sdk` | the digests a client library computes for the recorded tools (below: a baseline for client-side fingerprints) |
 | GET | `/badge/<id>.svg` | README badge: `pinned ‹date›`, `unchanged Nd`, `changed ‹date›`, `not observed`, `not listed` |
 

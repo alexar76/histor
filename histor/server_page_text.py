@@ -11,6 +11,9 @@ APPROVAL_GLOBAL_TEXT = {
 CARD_TEXT = {
     "en": {
         "remote": "MCP server record",
+        "title_remote": "{name} MCP server: tools and change history · HISTOR",
+        "title_package": "{name} MCP package: tools and change history · HISTOR",
+        "summary": "{tools} as last observed on {last}. {changes} on record since {first}; unchanged since {since}.",
         "package": "npm/PyPI package record",
         "description": "HISTOR’s signed observations of the tool definitions advertised by {endpoint}.",
         "sandbox": "Includes observations from the HISTOR sandbox.",
@@ -32,6 +35,9 @@ CARD_TEXT = {
     },
     "ru": {
         "remote": "карточка MCP-сервера",
+        "title_remote": "{name} — MCP-сервер: инструменты и история изменений · HISTOR",
+        "title_package": "{name} — MCP-пакет: инструменты и история изменений · HISTOR",
+        "summary": "Инструментов при последнем наблюдении {last}: {tools_n}. Изменений в журнале с {first}: {changes_n}; без изменений с {since}.",
         "package": "карточка пакета npm/PyPI",
         "description": "Подписанные наблюдения HISTOR за определениями инструментов, объявленными {endpoint}.",
         "sandbox": "Включены наблюдения из песочницы HISTOR.",
@@ -53,6 +59,9 @@ CARD_TEXT = {
     },
     "es": {
         "remote": "registro del servidor MCP",
+        "title_remote": "{name} — servidor MCP: herramientas e historial de cambios · HISTOR",
+        "title_package": "{name} — paquete MCP: herramientas e historial de cambios · HISTOR",
+        "summary": "Herramientas en la última observación ({last}): {tools_n}. Cambios registrados desde {first}: {changes_n}; sin cambios desde {since}.",
         "package": "registro del paquete npm/PyPI",
         "description": "Observaciones firmadas de HISTOR sobre las definiciones de herramientas anunciadas por {endpoint}.",
         "sandbox": "Incluye observaciones del entorno aislado de HISTOR.",
@@ -74,6 +83,9 @@ CARD_TEXT = {
     },
     "fr": {
         "remote": "fiche du serveur MCP",
+        "title_remote": "{name} — serveur MCP : outils et historique des modifications · HISTOR",
+        "title_package": "{name} — paquet MCP : outils et historique des modifications · HISTOR",
+        "summary": "Outils lors de la dernière observation ({last}) : {tools_n}. Modifications enregistrées depuis le {first} : {changes_n} ; inchangé depuis le {since}.",
         "package": "fiche du paquet npm/PyPI",
         "description": "Observations signées par HISTOR des définitions d’outils annoncées par {endpoint}.",
         "sandbox": "Comprend les observations du bac à sable HISTOR.",
@@ -95,6 +107,9 @@ CARD_TEXT = {
     },
     "zh": {
         "remote": "MCP 服务器记录",
+        "title_remote": "{name} MCP 服务器：工具与变更历史 · HISTOR",
+        "title_package": "{name} MCP 软件包：工具与变更历史 · HISTOR",
+        "summary": "最近一次观测（{last}）的工具数：{tools_n}。自 {first} 起记录的变更：{changes_n}；自 {since} 起未变。",
         "package": "npm/PyPI 软件包记录",
         "description": "HISTOR 对 {endpoint} 公布的工具定义所作的签名观测。",
         "sandbox": "包含 HISTOR 沙箱中的观测。",

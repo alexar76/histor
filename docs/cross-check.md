@@ -71,8 +71,9 @@ Each row the observer published is compared with HISTOR's timeline for that serv
 |---|---|
 | `agree` | HISTOR's digest at the time of the other read is the same (between two of HISTOR's reads, either one counts) |
 | `agree_nearby` | not the digest HISTOR had at that time, but HISTOR saw it within the window: the server changed between the reads |
+| `agree_other_revision` | not a digest of HISTOR's log within the window, but exactly the set HISTOR read from the server after `initialize` (`otherRevision` in the server record): the server lists other definitions to a client that opens with a handshake than to one that sends 2026-07-28, and the two observers asked differently. HISTOR keeps the latest such reading, not one made at the time of the other read |
 | `disagree` | HISTOR had digests within the window and never this one |
-| `histor_no_digest` | HISTOR has no digest for the server within the window (not read, or a list MTL/1 cannot digest) |
+| `histor_no_digest` | HISTOR has no digest for the server within the window (not read, or a list MTL/1 cannot digest), or its attempt at the time of the other read gave none (robots.txt disallows the endpoint, an error) and it has no later digest within the window: the digest it holds is from before |
 | `histor_out_of_reach` | the read is older than the history that HISTOR returns for the server, so it was not compared (only a HISTOR without the `?at=` form below) |
 | `not_listed` | HISTOR does not list this name and endpoint |
 | `theirs_no_digest` | the other observer could not read the list (`digest` null, with an `outcome` saying why) |

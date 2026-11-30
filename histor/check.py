@@ -172,6 +172,23 @@ NOTE_LAST_FAILED = (
 )
 
 
+def other_revision_public(reading: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The reading made after ``initialize`` as /check and the server record give it, or None when there is none,
+    it failed, or it is the same set as the log's."""
+    if not (reading and reading["status"] == "ok" and reading["toolset"]
+            and reading["toolset"] != reading["beside_toolset"]):
+        return None
+    return {
+        k: v for k, v in (
+            ("protocolVersion", reading["protocol"]),
+            ("toolSetDigest", reading["toolset"]),
+            ("toolCount", reading["tool_count"]),
+            ("readAt", reading["read_at"]),
+            ("besideToolSetDigest", reading["beside_toolset"]),
+        ) if v not in (None, "")
+    }
+
+
 class CheckError(ValueError):
     pass
 
@@ -291,20 +308,9 @@ class Checker:
                 }
             # What the endpoint listed after ``initialize``, when that is another set than the log's.
             handshake_reading = self.store.revision_reading(target["id"])
-            other_revision = handshake_reading
-            if not (other_revision and other_revision["status"] == "ok" and other_revision["toolset"]
-                    and other_revision["toolset"] != other_revision["beside_toolset"]):
-                other_revision = None
+            other_revision = handshake_reading if other_revision_public(handshake_reading) else None
             if other_revision:
-                result["otherRevision"] = {
-                    k: v for k, v in (
-                        ("protocolVersion", other_revision["protocol"]),
-                        ("toolSetDigest", other_revision["toolset"]),
-                        ("toolCount", other_revision["tool_count"]),
-                        ("readAt", other_revision["read_at"]),
-                        ("besideToolSetDigest", other_revision["beside_toolset"]),
-                    ) if v not in (None, "")
-                }
+                result["otherRevision"] = other_revision_public(other_revision)
             if not target["current_subject"]:
                 state = "not-observed"
             elif digest_error:

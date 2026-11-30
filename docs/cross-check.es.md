@@ -74,8 +74,9 @@ Cada fila publicada por el observador se compara con el historial de HISTOR para
 |---|---|
 | `agree` | el resumen de HISTOR en el momento de la otra lectura es el mismo (entre dos lecturas de HISTOR, vale cualquiera de las dos) |
 | `agree_nearby` | no es el que HISTOR tenía en ese momento, pero HISTOR lo vio dentro de la ventana: el servidor cambió entre las lecturas |
+| `agree_other_revision` | no es un resumen del registro de HISTOR dentro de la ventana, pero es exactamente el conjunto que HISTOR leyó del servidor tras `initialize` (`otherRevision` en el registro del servidor): el servidor da otras definiciones a un cliente que abre con el saludo que a uno que envía 2026-07-28, y los dos observadores preguntaron de forma distinta. HISTOR guarda la última lectura de ese tipo, no una hecha en el momento de la otra lectura |
 | `disagree` | HISTOR tenía resúmenes dentro de la ventana y nunca este |
-| `histor_no_digest` | HISTOR no tiene resumen del servidor dentro de la ventana (no lo leyó, o una lista que MTL/1 no puede resumir) |
+| `histor_no_digest` | HISTOR no tiene resumen del servidor dentro de la ventana (no lo leyó, o una lista que MTL/1 no puede resumir), o su intento en el momento de la otra lectura no dio ninguno (robots.txt prohíbe la dirección, un error) y no tiene uno posterior dentro de la ventana: el que guarda es anterior |
 | `histor_out_of_reach` | la lectura es anterior al historial que HISTOR devuelve para el servidor, así que no se comparó (solo en un HISTOR sin la forma `?at=`, véase abajo) |
 | `not_listed` | HISTOR no registra este nombre y esta dirección |
 | `theirs_no_digest` | el otro observador no pudo leer la lista (`digest` es null y `outcome` dice por qué) |

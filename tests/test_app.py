@@ -693,12 +693,21 @@ def test_server_pages_carry_their_own_title_and_the_sitemap_lists_them(api):
     client, world = api
     tid = target_id(world, "io.example/weather")
     page = client.get(f"/s/{tid}").text
-    assert "<title>weather — MCP server record · HISTOR</title>" in page
+    assert "<title>weather MCP server: tools and change history · HISTOR</title>" in page
+    desc = page.split('<meta name="description" content="')[1].split('"')[0]
+    assert desc.startswith("2 tools as last observed on ") and "changes on record since" in desc or "change on record since" in desc, desc
     assert f'<link rel="canonical" href="http://testserver/s/{tid}"/>' in page or f"/s/{tid}" in page
     assert "safe" not in page.split("<title>")[1].split("</title>")[0].lower()
     assert "<title>HISTOR" in client.get("/s/0000000000000000").text, "unknown id: the plain desk"
     robots = client.get("/robots.txt").text
     assert "Sitemap:" in robots and "Disallow: /api/v1/admin/" in robots
+    for closed in ("/api/v1/labels/", "/api/v1/journey/", "/badge/"):
+        assert f"Disallow: {closed}" in robots
+    # The desk renders server pages from these; a crawler blocked from them would render "unreachable".
+    for kept in ("/api/v1/servers", "/api/v1/issuer", "/api/v1/changes", "/api/v1/log"):
+        assert f"Disallow: {kept}" not in robots
+    assert client.get(f"/api/v1/servers/{tid}").headers["x-robots-tag"] == "noindex"
+    assert "x-robots-tag" not in client.get(f"/s/{tid}").headers
     index = client.get("/sitemap.xml").text
     assert "sitemap-site.xml" in index and "sitemap-0.xml" in index
     assert f"/s/{tid}</loc>" in client.get("/sitemap-0.xml").text
@@ -708,11 +717,11 @@ def test_server_pages_carry_their_own_title_and_the_sitemap_lists_them(api):
 
 
 @pytest.mark.parametrize(("lang", "title", "fact", "heading"), [
-    ("en", "MCP server record", "First observed", "Tool definitions as last observed (2)"),
-    ("ru", "карточка MCP-сервера", "Первое наблюдение", "Определения инструментов по последнему наблюдению (2)"),
-    ("es", "registro del servidor MCP", "Primera observación", "Definiciones de herramientas en la última observación (2)"),
-    ("fr", "fiche du serveur MCP", "Première observation", "Définitions d’outils lors de la dernière observation (2)"),
-    ("zh", "MCP 服务器记录", "首次观测", "最近观测到的工具定义（2）"),
+    ("en", "weather MCP server: tools and change history", "First observed", "Tool definitions as last observed (2)"),
+    ("ru", "weather — MCP-сервер: инструменты и история изменений", "Первое наблюдение", "Определения инструментов по последнему наблюдению (2)"),
+    ("es", "weather — servidor MCP: herramientas e historial de cambios", "Primera observación", "Definiciones de herramientas en la última observación (2)"),
+    ("fr", "weather — serveur MCP : outils et historique des modifications", "Première observation", "Définitions d’outils lors de la dernière observation (2)"),
+    ("zh", "weather MCP 服务器：工具与变更历史", "首次观测", "最近观测到的工具定义（2）"),
 ])
 def test_server_card_language_variants(api, lang, title, fact, heading):
     client, world = api
@@ -724,7 +733,7 @@ def test_server_card_language_variants(api, lang, title, fact, heading):
     assert response.status_code == 200
     page = response.text
     assert f'<html lang="{lang}">' in page
-    assert f"<title>weather — {title} · HISTOR</title>" in page
+    assert f"<title>{title} · HISTOR</title>" in page
     assert f'<link rel="canonical" href="{variants[lang]}"/>' in page
     assert f'<meta property="og:url" content="{variants[lang]}"/>' in page
     assert page.count('hreflang=') == len(variants)

@@ -74,8 +74,9 @@ Chaque ligne publiée par l'observateur est comparée à l'historique de HISTOR 
 |---|---|
 | `agree` | l'empreinte de HISTOR au moment de l'autre lecture est la même (entre deux lectures de HISTOR, l'une ou l'autre compte) |
 | `agree_nearby` | ce n'est pas celle qu'avait HISTOR à ce moment, mais HISTOR l'a vue dans la fenêtre : le serveur a changé entre les lectures |
+| `agree_other_revision` | ce n'est pas une empreinte du journal de HISTOR dans la fenêtre, mais exactement l'ensemble que HISTOR a lu du serveur après `initialize` (`otherRevision` dans la fiche du serveur) : le serveur donne d'autres définitions à un client qui ouvre par la poignée de main qu'à un client qui envoie 2026-07-28, et les deux observateurs n'ont pas demandé de la même façon. HISTOR garde la dernière lecture de ce type, pas une lecture faite au moment de l'autre |
 | `disagree` | HISTOR avait des empreintes dans la fenêtre et jamais celle-ci |
-| `histor_no_digest` | HISTOR n'a pas d'empreinte pour le serveur dans la fenêtre (pas lu, ou une liste que MTL/1 ne peut pas condenser) |
+| `histor_no_digest` | HISTOR n'a pas d'empreinte pour le serveur dans la fenêtre (pas lu, ou une liste que MTL/1 ne peut pas condenser), ou sa tentative au moment de l'autre lecture n'en a donné aucune (robots.txt interdit l'adresse, une erreur) et il n'en a pas de plus récente dans la fenêtre : celle qu'il détient date d'avant |
 | `histor_out_of_reach` | la lecture est plus ancienne que l'historique que HISTOR renvoie pour le serveur, elle n'a donc pas été comparée (seulement avec un HISTOR sans la forme `?at=`, voir plus bas) |
 | `not_listed` | HISTOR ne connaît pas ce nom et cette adresse |
 | `theirs_no_digest` | l'autre observateur n'a pas pu lire la liste (`digest` null, `outcome` dit pourquoi) |

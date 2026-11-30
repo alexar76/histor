@@ -97,6 +97,29 @@ def test_check_recognises_what_a_handshake_client_was_listed(dual):
     assert both["match"] == "same" and "otherRevision" not in both
 
 
+def test_the_server_record_carries_the_handshake_reading_and_a_cross_check_reads_it(dual):
+    """An observer that opens with initialize holds the handshake set: the record names it, and the daily
+    comparison (histor/digest_xcheck.py) calls that read agree_other_revision, not disagree."""
+    from histor import digest_xcheck as xc
+
+    client, world = dual
+    tid = target_id(world, "io.example/dual")
+    record = client.get(f"/api/v1/servers/{tid}").json()
+    assert record["otherRevision"] == {"protocolVersion": "2025-06-18", "toolSetDigest": HANDSHAKE_DIGEST, "toolCount": 1,
+                                       "readAt": record["otherRevision"]["readAt"], "besideToolSetDigest": MODERN_DIGEST}
+    assert client.get(f"/api/v1/servers/{target_id(world, 'io.example/both')}").json()["otherRevision"] is None
+    assert client.get(f"/api/v1/servers/{target_id(world, 'io.example/old')}").json()["otherRevision"] is None
+    endpoint = make_target("io.example/dual", "/dual").endpoint
+    assert xc.target_id("io.example/dual", endpoint) == tid
+    at = record["server"]["lastObserved"]
+    rows = [{"name": "io.example/dual", "endpoint": endpoint, "digest": d, "read_at": at}
+            for d in (HANDSHAKE_DIGEST, MODERN_DIGEST, tool_set_digest(PLAIN)[0])]
+    report = xc.xcheck(rows, lambda url: client.get(url.removeprefix("http://histor.test")).json(), "http://histor.test")
+    assert [r["verdict"] for r in report["rows"]] == ["agree_other_revision", "agree", "disagree"]
+    assert report["rows"][0]["other_revision"]["protocolVersion"] == "2025-06-18"
+    assert report["rows"][0]["histor_at_read"] == MODERN_DIGEST
+
+
 def test_a_second_reading_is_taken_again_only_when_due(dual):
     _, world = dual
     mcp, crawler, clock = world["mcp"], world["services"].crawler, world["clock"]

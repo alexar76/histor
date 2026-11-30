@@ -39,7 +39,7 @@ from histor import (
 )
 from histor import instructions as instructions_mod
 from histor import signed_revisions as signed_revisions_mod
-from histor.check import MAX_MATCHES, CheckError
+from histor.check import MAX_MATCHES, CheckError, other_revision_public
 from histor.checkpoint import (
     COSIGNATURE_V1_TYPE,
     LOG_KEY_TYPE,
@@ -232,6 +232,21 @@ def _approval_prerender(t: dict[str, Any], lang: str, changes: list[dict[str, An
     return "".join(out)
 
 
+def _server_summary(t: dict[str, Any], copy: dict[str, Any]) -> str:
+    """The facts a search result can show for one server: how many tools, how many recorded changes,
+    since when. Empty until HISTOR has a tool set for it (then the page has nothing to summarize)."""
+    if t.get("current_count") is None or not t.get("last_ok") or not t.get("first_pinned"):
+        return ""
+    day = lambda value: str(value or "")[:10]
+    tools, changes = int(t["current_count"]), int(t.get("changes") or 0)
+    return copy["summary"].format(
+        tools=f"{tools} tool{'' if tools == 1 else 's'}", tools_n=tools,
+        changes=f"{changes} change{'' if changes == 1 else 's'}", changes_n=changes,
+        last=day(t["last_ok"]), first=day(t["first_pinned"]),
+        since=day(t.get("unchanged_since") or t["first_pinned"]),
+    )
+
+
 def _server_prerender(t: dict[str, Any], tools_json: str | None, lang: str, change: dict[str, Any] | None) -> str:
     """What the desk shows for one server, as plain HTML inside #view.
 
@@ -415,6 +430,9 @@ def create_app(services: Services) -> FastAPI:
             # week's desk against this week's API; fonts and the pinned three.js never change.
             immutable = path.startswith(("/assets/fonts/", "/assets/vendor/"))
             response.headers["Cache-Control"] = "public, max-age=604800" if immutable else "no-cache"
+        if path.startswith(("/api/", "/badge/")):
+            # Data, not pages: a crawler may read it (the desk renders from it) but should not list it.
+            response.headers.setdefault("X-Robots-Tag", "noindex")
         if path.startswith(("/api/", "/badge/", "/.well-known/", "/ai-market/", "/feed.xml")) and not path.startswith(("/api/v1/watch/", "/api/v1/journey/")):
             # Public, unauthenticated, read-only data: any origin may read it (the GitHub Pages
             # landing reads the live counters from here). Watch and browser events stay same-origin:
@@ -545,7 +563,7 @@ def create_app(services: Services) -> FastAPI:
         lang = lang if lang in CARD_TEXT else "en"
         label = CARD_TEXT[lang]["approval_filter"]
         page = _desk_shell(request, desk_first=approval_relaxing).body.decode("utf-8")
-        page = page.replace('<html lang="en">', f'<html lang="{lang}">', 1)
+        page = page.replace('<html lang="en">', f'<html lang="{xml_escape(lang)}">', 1)
         lang_query = "" if lang == "en" else f"&amp;lang={lang}"
         record = f'<a class="btn btn-ghost" href="{APPROVAL_CHANGES_PATH}{lang_query}">{label}</a>'
         if approval_relaxing:
@@ -588,9 +606,11 @@ def create_app(services: Services) -> FastAPI:
         lang = lang if lang in CARD_TEXT else "en"
         copy = CARD_TEXT[lang]
         package = t["transport"] == "stdio"
-        kind = copy["package" if package else "remote"]
-        title = f"{t['title'] or t['name']} — {kind} · HISTOR"
+        title = copy["title_package" if package else "title_remote"].format(name=t["title"] or t["name"])
         desc = copy["description"].format(endpoint=t["endpoint"])
+        summary = _server_summary(t, copy)
+        if summary:
+            desc = summary + " " + desc
         if package:
             desc += " " + copy["sandbox"]
 
@@ -598,11 +618,11 @@ def create_app(services: Services) -> FastAPI:
         variants = {code: base_url if code == "en" else f"{base_url}?lang={code}" for code in CARD_TEXT}
         alternates = {**variants, "x-default": base_url}
         url = variants[lang]
-        html = page.body.decode("utf-8").replace('<html lang="en">', f'<html lang="{lang}">', 1)
+        html = page.body.decode("utf-8").replace('<html lang="en">', f'<html lang="{xml_escape(lang)}">', 1)
         html = re.sub(r"<title>.*?</title>", lambda _: f"<title>{xml_escape(title)}</title>", html, count=1, flags=re.S)
         html = re.sub(
             r'<link rel="alternate" hreflang="([^"]+)" href="[^"]*"/>',
-            lambda m: f'<link rel="alternate" hreflang="{m[1]}" href="{alternates[m[1]]}"/>',
+            lambda m: f'<link rel="alternate" hreflang="{xml_escape(m[1])}" href="{xml_escape(alternates[m[1]])}"/>',
             html,
         )
         html = re.sub(r'<link rel="canonical" href="[^"]*"/>', f'<link rel="canonical" href="{xml_escape(url)}"/>', html, count=1)
@@ -611,7 +631,7 @@ def create_app(services: Services) -> FastAPI:
             ("property", "og:description", desc), ("property", "og:url", url),
         ):
             escaped = xml_escape(value, {'"': "&quot;"})
-            tag = f'<meta {attribute}="{key}" content="{escaped}"/>'
+            tag = f'<meta {attribute}="{xml_escape(key)}" content="{escaped}"/>'
             html = re.sub(
                 rf'<meta {attribute}="{key}" content="[^"]*"/>',
                 lambda _, tag=tag: tag,
@@ -632,7 +652,12 @@ def create_app(services: Services) -> FastAPI:
 
     @app.get("/robots.txt", include_in_schema=False)
     def robots() -> Response:
-        return Response(f"User-agent: *\nDisallow: /api/v1/admin/\nSitemap: {settings.public_base}/sitemap.xml\n",
+        # Label documents, browser events and badge images are not pages: they took over half of the
+        # crawl budget the server pages need. /api/v1/servers/, /issuer, /changes, /stats and /log stay
+        # open, because the desk renders the pages from them and a blocked fetch would render "unreachable".
+        return Response("User-agent: *\nDisallow: /api/v1/admin/\nDisallow: /api/v1/labels/\n"
+                        "Disallow: /api/v1/journey/\nDisallow: /badge/\n"
+                        f"Sitemap: {settings.public_base}/sitemap.xml\n",
                         media_type="text/plain")
 
     @app.get("/sitemap.xml", include_in_schema=False)
@@ -942,6 +967,9 @@ def create_app(services: Services) -> FastAPI:
             "declarationFile": _with_agreement(store.declaration_file(target_id), t, extras_scheme),
             # The operator's server card, read where robots.txt allows (histor.cards): its word, not an observation.
             "serverCard": store.server_card(target_id),
+            # What the server listed after `initialize`, when that is another set than the log's (as /check gives
+            # it); null otherwise. An observer that opens with a handshake reads this set (histor/digest_xcheck.py).
+            "otherRevision": other_revision_public(store.revision_reading(target_id)),
             # Latest publisher-signed SUPP-06 revision HISTOR has verified (histor.signed_revisions).
             "signedRevision": (
                 signed_revisions_mod.public(sr) if (

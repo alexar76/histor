@@ -64,8 +64,9 @@ HISTOR API 的一次请求，因此每天的份额有上限。
 |---|---|
 | `agree` | 在对方读取的时刻，HISTOR 的摘要与之相同（落在 HISTOR 两次读取之间时，两次中任一次都算） |
 | `agree_nearby` | 不是 HISTOR 当时的摘要，但 HISTOR 在窗口内见过它：服务器在两次读取之间发生了变化 |
+| `agree_other_revision` | 不是 HISTOR 日志在窗口内的摘要，但与 HISTOR 在 `initialize` 之后从该服务器读到的工具集完全相同（服务器记录中的 `otherRevision`）：服务器对以握手开始的客户端和发送 2026-07-28 的客户端给出不同的定义，两个观察者的询问方式不同。HISTOR 保存的是最近一次这样的读取，而不是对方读取时刻的读取 |
 | `disagree` | HISTOR 在窗口内有摘要，但从未见过这一个 |
-| `histor_no_digest` | HISTOR 在窗口内没有该服务器的摘要（未读取，或 MTL/1 无法计算摘要的列表） |
+| `histor_no_digest` | HISTOR 在窗口内没有该服务器的摘要（未读取，或 MTL/1 无法计算摘要的列表），或者在对方读取的时刻 HISTOR 的尝试没有得到摘要（robots.txt 禁止该地址，或出错），且窗口内没有更晚的摘要：它持有的摘要是此前的 |
 | `histor_out_of_reach` | 该次读取早于 HISTOR 为该服务器返回的历史，因此未作比较（仅见于没有下文 `?at=` 形式的 HISTOR） |
 | `not_listed` | HISTOR 未收录这个名称和地址 |
 | `theirs_no_digest` | 对方观察者未能读取该列表（`digest` 为 null，原因见 `outcome`） |

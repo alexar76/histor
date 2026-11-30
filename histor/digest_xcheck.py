@@ -26,9 +26,14 @@ disagreement only when HISTOR did not see the other one at all in the window aro
     agree             HISTOR's digest in force at read_at is the same (between two of HISTOR's reads, either
                       neighbour counts)
     agree_nearby      not the one in force at read_at, but HISTOR saw that digest within the window
+    agree_other_revision  not a digest of HISTOR's log in the window, but exactly the set HISTOR read from the server
+                      after `initialize` (the record's `otherRevision`): the server lists other definitions to a
+                      client that opens with a handshake than to one that sends 2026-07-28, and the two observers
+                      asked differently. That reading is the latest one, not one made at read_at
     disagree          HISTOR had a digest in the window and never this one
     histor_no_digest  HISTOR lists the endpoint but has no digest in the window (not read, or a list MTL/1 cannot
-                      digest)
+                      digest), or its attempt in force at read_at gave none (robots.txt disallows the endpoint, an
+                      error) and it has no later digest in the window: the digest it holds is from before
     histor_out_of_reach  the read is older than the history this HISTOR returns for the server, so it was not
                       compared (a HISTOR without the `?at=` form of the server route)
     not_listed        HISTOR does not list this name and endpoint
@@ -64,8 +69,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 UA = "histor-xcheck/1 (+https://histor.modelmarket.dev/)"
-VERDICTS = ("agree", "agree_nearby", "disagree", "histor_no_digest", "histor_out_of_reach", "not_listed",
-            "theirs_no_digest", "bad_row")
+VERDICTS = ("agree", "agree_nearby", "agree_other_revision", "disagree", "histor_no_digest", "histor_out_of_reach",
+            "not_listed", "theirs_no_digest", "bad_row")
+AGREE = ("agree", "agree_nearby", "agree_other_revision")
 # Pauses before another try of a request that failed on the connection or with 502, 503 or 504: a restart of the
 # service during a run (a deploy) takes about half a minute and must not cost the run.
 RETRY_PAUSES = (2.0, 10.0, 30.0, 60.0)
@@ -206,6 +212,26 @@ def judge(digest: str, read_at: datetime, timeline: list[dict], window: timedelt
     return "disagree", histor_at_read, seen
 
 
+def unread_at(read_at: datetime, timeline: list[dict], window: timedelta) -> str | None:
+    """The status of HISTOR's attempt in force at read_at when that attempt gave no digest and HISTOR has no digest
+    later in the window either (robots.txt began to disallow the endpoint, the server stopped answering); else None.
+    Then the digest HISTOR holds is from before it lost sight of the server, and a different one read by somebody
+    else in the meantime is not a disagreement. A failed attempt between two successful ones does not count: the
+    later digest is in the window and is compared."""
+    runs = []
+    for row in timeline:
+        start, end = parse_time(row.get("from")), parse_time(row.get("until"))
+        if start and end:
+            runs.append((start, end, row.get("toolSetDigest"), str(row.get("status") or "no digest")))
+    runs.sort(key=lambda r: r[:2])
+    before = [r for r in runs if r[0] <= read_at]
+    if not before or before[-1][2]:
+        return None
+    if any(d for s, _e, d, _st in runs if read_at < s <= read_at + window):
+        return None
+    return before[-1][3]
+
+
 def rate_limit_wait(exc: urllib.error.HTTPError, now: float | None = None) -> float | None:
     """Seconds until the rate limit this answer states is over (five more for the clocks), or None when it states
     none or one longer than RATE_LIMIT_WAIT_MAX. 429 with Retry-After or X-RateLimit-Reset; 403 only with
@@ -312,12 +338,25 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
                         "note": "older than the history HISTOR returns for this server"}
             timeline = page.get("timeline") or []
         verdict, at_read, seen = judge(digest, read_at, timeline, window)
+        extra: dict[str, Any] = {}
+        if verdict == "disagree":
+            other = record.get("otherRevision") if isinstance(record.get("otherRevision"), dict) else {}
+            unread = unread_at(read_at, timeline, window)
+            if other.get("toolSetDigest") == digest:
+                verdict = "agree_other_revision"
+                extra = {"other_revision": {k: other[k] for k in ("protocolVersion", "readAt") if other.get(k)},
+                         "note": "the set HISTOR read after initialize"
+                                 + (f" ({other['protocolVersion']})" if other.get("protocolVersion") else "")}
+            elif unread:
+                verdict = "histor_no_digest"
+                extra = {"note": f"HISTOR's attempt at that time gave no digest ({unread}); the one shown is from before"}
         # Some servers change their list on every read (HISTOR reads a changing server about every 30 minutes),
         # so keep the run that matched and the runs nearest to read_at, and count the rest.
         near = sorted(seen, key=lambda s: abs((parse_time(s["from"]) - read_at).total_seconds()))
         kept = [s for s in seen if s["digest"] == digest][:1] + [s for s in near if s["digest"] != digest][:4]
         return {"id": tid, "verdict": verdict, "histor_at_read": at_read,
-                "histor_seen": sorted(kept, key=lambda s: s["from"]), "histor_digests_in_window": len({s["digest"] for s in seen})}
+                "histor_seen": sorted(kept, key=lambda s: s["from"]), "histor_digests_in_window": len({s["digest"] for s in seen}),
+                **extra}
 
     def other_addresses(name: str, endpoint: str) -> list[str]:
         """The listing's other remote addresses: the ones HISTOR lists now, then the ones earlier versions of the
@@ -353,11 +392,11 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
             continue
         tid = target_id(str(name), str(endpoint))
         result = at_address(tid, digest, read_at)
-        if raw.get("earlier") and result["verdict"] not in ("agree", "agree_nearby"):
+        if raw.get("earlier") and result["verdict"] not in AGREE:
             # The read may belong to another address of the same listing (see crawlcheck_feed_rows).
             for other in other_addresses(str(name), str(endpoint)):
                 moved = at_address(target_id(str(name), other), digest, read_at)
-                if moved["verdict"] in ("agree", "agree_nearby"):
+                if moved["verdict"] in AGREE:
                     result = {**moved, "endpoint_then": other,
                               "note": "the listing had another address at the time of this read"}
                     break
@@ -378,7 +417,7 @@ def markdown(report: dict) -> str:
                if report.get("sample") else []),
              "| verdict | servers |", "|---|---|"]
     lines += [f"| {v} | {c[v]} |" for v in VERDICTS]
-    odd = [r for r in report["rows"] if r["verdict"] not in ("agree", "agree_nearby")]
+    odd = [r for r in report["rows"] if r["verdict"] not in ("agree", "agree_nearby")]  # the other revision is listed
     if odd:
         lines += ["", "| verdict | server | endpoint | theirs | HISTOR at read |", "|---|---|---|---|---|"]
         for r in odd:
