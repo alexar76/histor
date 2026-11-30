@@ -334,8 +334,10 @@ class Certificates:
                 cert,
             )
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            if hasattr(ssl, "TLSVersion"):
-                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.maximum_version = ssl.TLSVersion.TLSv1_3
+            # Explicitly disable legacy protocols (CodeQL py/insecure-protocol).
+            ctx.options |= ssl.OP_NO_TLSv1 | ssl.OP_NO_TLSv1_1
             ctx.load_cert_chain(cert, key)
             self.cache[host] = ctx
             for suffix in (".key", ".csr", ".pem", ".ext"):

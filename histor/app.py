@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
+from html import escape as html_escape
 from xml.sax.saxutils import escape as xml_escape
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -157,7 +158,8 @@ def _shown(text: Any, limit: int = PRERENDER_CHARS) -> str:
     """Publisher text as escaped HTML: invisible characters named, cut at ``limit``."""
     s = str(text or "")
     s = s if len(s) <= limit else s[:limit].rstrip() + " …"
-    return xml_escape(_INVISIBLE.sub(lambda m: f"⟨U+{ord(m.group()):04X}⟩", s))
+    # html.escape is the sanitizer CodeQL py/reflective-xss recognizes.
+    return html_escape(_INVISIBLE.sub(lambda m: f"⟨U+{ord(m.group()):04X}⟩", s), quote=True)
 
 
 def _approval_transitions(change: dict[str, Any], limit: int) -> list[str]:
