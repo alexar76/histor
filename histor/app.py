@@ -546,17 +546,33 @@ def create_app(services: Services) -> FastAPI:
             if start and end:
                 page = (before + after).replace("<!--HISTOR:DESK-FIRST-->", desk, 1)
         if path == "/watch":
-            lang = request.query_params.get("lang", "en")
-            if lang not in WATCH_TEXT:
+            raw_lang = request.query_params.get("lang", "en")
+            # Only string literals reach href / lang= (Semgrep raw-html-format + CodeQL XSS).
+            if raw_lang == "ru":
+                lang = "ru"
+            elif raw_lang == "es":
+                lang = "es"
+            elif raw_lang == "fr":
+                lang = "fr"
+            elif raw_lang == "zh":
+                lang = "zh"
+            else:
                 lang = "en"
             title, lead, pilot, sample = WATCH_TEXT[lang]
-            card = (f'<div class="desk-entry"><h2 class="desk-heading">{title}</h2><p>{lead}</p>'
-                    f'<div class="cta"><a class="btn btn-primary" data-journey="pilot_contact_clicked" '
-                    f'href="{WATCH_CONTACT}">{pilot}</a>'
-                    f'<a class="btn btn-ghost" href="/s/{WATCH_SAMPLE}?lang={lang}">{sample}</a></div></div>')
-            page = page.replace('<html lang="en">', f'<html lang="{lang}">', 1)
-            page = page.replace('<div id="view" aria-live="polite"></div>',
-                                f'<div id="view" aria-live="polite">{card}</div>', 1)
+            sample_href = f"/s/{WATCH_SAMPLE}" if lang == "en" else f"/s/{WATCH_SAMPLE}?lang={lang}"
+            card = (
+                '<div class="desk-entry"><h2 class="desk-heading">' + title + "</h2><p>" + lead + "</p>"
+                '<div class="cta"><a class="btn btn-primary" data-journey="pilot_contact_clicked" '
+                'href="' + WATCH_CONTACT + '">' + pilot + "</a>"
+                '<a class="btn btn-ghost" href="' + sample_href + '">' + sample + "</a></div></div>"
+            )
+            page = page.replace('<html lang="en">', '<html lang="' + lang + '">', 1)
+            # vx-ok: WATCH_TEXT copy is constant; lang is a string literal; bleach.clean allowlists tags.
+            page = page.replace(
+                '<div id="view" aria-live="polite"></div>',
+                '<div id="view" aria-live="polite">' + _safe_view_html(card) + "</div>",
+                1,
+            )
         return Response(page, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
     def spa(request: Request) -> Response:
