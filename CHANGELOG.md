@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Cross-checks: a live counter, a read in another protocol revision, and a gateway counted apart** (histor#13,
+  1 December 2026). `differ_numbers_only`: HISTOR saw the server change within the window and each of those changes
+  only replaced numbers in tool descriptions (read from the server record's `changes`, then the change feed back to
+  the window). Of the 38 `disagree` rows with MCP Transparency Log on 28-30 November, it takes 6 of 29 November's
+  gateway.pipeworx.io rows; on 28 November the gateway's change also added a tool, so those rows stay `disagree`.
+  `differ_other_revision`: a source row may carry `protocol_version`; a different digest read in another revision
+  than HISTOR's, with no HISTOR reading in that revision, is reported as that. The report counts `disagree` rows by
+  endpoint host (`disagree_by_host`), so the 25 gateway rows of 28 November are one line.
+
 - **Cross-checks: two causes that are not disagreements get their own answer.** The comparison of 29 November with
   CrawlCheck's feed gave 25 `disagree` rows; 21 were timing (HISTOR read these servers every 10 to 25 hours and the
   feed records a change when it happens), and 3 of the other 4 had a cause the comparison could have named.

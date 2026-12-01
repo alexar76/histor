@@ -75,12 +75,16 @@ Cada fila publicada por el observador se compara con el historial de HISTOR para
 | `agree` | el resumen de HISTOR en el momento de la otra lectura es el mismo (entre dos lecturas de HISTOR, vale cualquiera de las dos) |
 | `agree_nearby` | no es el que HISTOR tenía en ese momento, pero HISTOR lo vio dentro de la ventana: el servidor cambió entre las lecturas |
 | `agree_other_revision` | no es un resumen del registro de HISTOR dentro de la ventana, pero es exactamente el conjunto que HISTOR leyó del servidor tras `initialize` (`otherRevision` en el registro del servidor): el servidor da otras definiciones a un cliente que abre con el saludo que a uno que envía 2026-07-28, y los dos observadores preguntaron de forma distinta. HISTOR guarda la última lectura de ese tipo, no una hecha en el momento de la otra lectura |
+| `differ_numbers_only` | distintos, pero cada cambio de este servidor que HISTOR vio dentro de la ventana solo sustituyó números en las descripciones de herramientas: un contador vivo, como el tamaño del catálogo de una pasarela, y las dos lecturas cayeron entre dos de sus pasos. Se juzga con los cambios registrados por HISTOR; si falta un cambio de la ventana o sustituyó otra cosa, la fila queda `disagree` |
+| `differ_other_revision` | distintos, y la fila nombra la revisión del protocolo en la que se leyó (`protocol_version`), que no es la de la lectura de HISTOR en ese momento; HISTOR no tiene una lectura en la revisión de la fila con la que compararla. El servidor puede dar otras definiciones según la revisión, y nada aquí distingue eso de una diferencia real, así que la fila no cuenta como desacuerdo |
 | `disagree` | HISTOR tenía resúmenes dentro de la ventana y nunca este |
 | `histor_no_digest` | HISTOR no tiene resumen del servidor dentro de la ventana (no lo leyó, o una lista que MTL/1 no puede resumir), o su intento en el momento de la otra lectura no dio ninguno (robots.txt prohíbe la dirección, un error) y no tiene uno posterior dentro de la ventana: el que guarda es anterior |
 | `histor_out_of_reach` | la lectura es anterior al historial que HISTOR devuelve para el servidor, así que no se comparó (solo en un HISTOR sin la forma `?at=`, véase abajo) |
 | `not_listed` | HISTOR no registra este nombre y esta dirección |
 | `theirs_no_digest` | el otro observador no pudo leer la lista (`digest` es null y `outcome` dice por qué) |
 | `bad_row` | falta un campo o no se puede leer |
+
+Dos añadidos del 1 de diciembre de 2026, de la conversación en [histor#13](https://github.com/alexar76/histor/issues/13). Una fuente puede dar a cada fila `protocol_version`, la revisión de MCP que el servidor eligió para esa lectura (MCP Transparency Log lo hace desde el 2 de diciembre); el informe lleva entonces `protocol` con ambas revisiones. Y el informe cuenta las filas `disagree` por host de la dirección (`disagree_by_host`, hosts con dos o más): una pasarela que sirve muchas entradas desde un mismo host y las cambia todas a la vez queda en una línea, no en decenas de servidores sin relación.
 
 La página del servidor (`/api/v1/servers/<id>`) lleva las 400 lecturas más recientes; para un servidor leído cada media
 hora son unos ocho días. El feed de CrawlCheck da también la lista anterior a cada cambio, leída a veces semanas antes.

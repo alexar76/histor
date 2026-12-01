@@ -10,6 +10,7 @@ per server read:
     digest    tool-set digest, SRI (sha256-<base64>) or hex   also: tool_set_digest, toolSetDigest,
                                                                     tools_jcs_sha256, jcs_tools_sha256
     read_at   when it was read, RFC 3339                     also: observed_at, checked_at, at
+    protocol_version  optional: the MCP revision the server chose for that read   also: protocolVersion
 
 CrawlCheck's public change feed (https://crawlcheck.io/api/v1/mcp/changes, kind crawlcheck-mcp-tool-changes) is read
 as it is: each event with an RFC 8785 digest gives a row for the list after the change (tools_jcs_sha256_after at
@@ -30,6 +31,17 @@ disagreement only when HISTOR did not see the other one at all in the window aro
                       after `initialize` (the record's `otherRevision`): the server lists other definitions to a
                       client that opens with a handshake than to one that sends 2026-07-28, and the two observers
                       asked differently. That reading is the latest one, not one made at read_at
+    differ_numbers_only  HISTOR had a digest in the window and never this one, but HISTOR saw the server change in
+                      the window and every one of those changes only replaced numbers inside tool descriptions (a live
+                      counter, such as a gateway's "one of 7,865 tools": the two reads most likely fell between two
+                      ticks). Judged from HISTOR's change records (the server record's recent `changes`, then
+                      `/api/v1/changes?watch=<id>` back to the window); when a change in the window is not found, or
+                      replaced anything else, the row stays `disagree`
+    differ_other_revision  HISTOR had a digest in the window and never this one, but the row names the protocol
+                      revision it was read in and HISTOR's read at read_at was made in another one, with no reading
+                      of HISTOR's in the row's revision to set against it. Not counted as a disagreement: the server
+                      may list other definitions per revision (com.stackerscan/stackerscan does), and nothing here
+                      can tell that apart from a real difference
     disagree          HISTOR had a digest in the window and never this one
     histor_no_digest  HISTOR lists the endpoint but has no digest in the window (not read, or a list MTL/1 cannot
                       digest), or its attempt in force at read_at gave none (robots.txt disallows the endpoint, an
@@ -69,8 +81,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 UA = "histor-xcheck/1 (+https://histor.modelmarket.dev/)"
-VERDICTS = ("agree", "agree_nearby", "agree_other_revision", "disagree", "histor_no_digest", "histor_out_of_reach",
-            "not_listed", "theirs_no_digest", "bad_row")
+VERDICTS = ("agree", "agree_nearby", "agree_other_revision", "differ_numbers_only", "differ_other_revision", "disagree",
+            "histor_no_digest", "histor_out_of_reach", "not_listed", "theirs_no_digest", "bad_row")
 AGREE = ("agree", "agree_nearby", "agree_other_revision")
 # Pauses before another try of a request that failed on the connection or with 502, 503 or 504: a restart of the
 # service during a run (a deploy) takes about half a minute and must not cost the run.
@@ -86,7 +98,9 @@ FIELDS = {
     "endpoint": ("endpoint", "url", "remote"),
     "digest": ("digest", "tool_set_digest", "toolSetDigest", "tools_jcs_sha256", "jcs_tools_sha256"),
     "read_at": ("read_at", "observed_at", "checked_at", "at"),
+    "protocol": ("protocol_version", "protocolVersion"),
 }
+NUMBER = re.compile(r"[0-9][0-9.,\u00a0\u202f ]*")
 SRI = re.compile(r"^sha256-[A-Za-z0-9+/]{43}=$")
 HEX = re.compile(r"^(?:sha256:)?([0-9a-fA-F]{64})$")
 
@@ -212,6 +226,64 @@ def judge(digest: str, read_at: datetime, timeline: list[dict], window: timedelt
     return "disagree", histor_at_read, seen
 
 
+def protocol_at(read_at: datetime, timeline: list[dict]) -> str | None:
+    """The MCP revision of HISTOR's read in force at read_at (the run covering it, else the last one before), or None."""
+    runs = []
+    for row in timeline:
+        start, end = parse_time(row.get("from")), parse_time(row.get("until"))
+        if start and end and row.get("toolSetDigest"):
+            runs.append((start, end, row.get("protocolVersion")))
+    runs.sort(key=lambda r: r[:2])
+    covering = [p for s, e, p in runs if s <= read_at <= e]
+    before = [p for s, e, p in runs if e < read_at]
+    found = (covering or before[-1:] or [None])[-1]
+    return found if isinstance(found, str) and found else None
+
+
+def numbers_only(change: Any) -> bool:
+    """Whether one of HISTOR's changes (its `summary`, diffing.tool_set_diff) only replaced numbers inside tool
+    descriptions: no tool added or removed, no schema touched, no new address, every removed and inserted run of the
+    word diff a number. A description too long for a word diff (whole texts on both sides) does not count."""
+    summary = change.get("summary") if isinstance(change, dict) else None
+    if not isinstance(summary, dict) or summary.get("detail") != "full":
+        return False
+    if summary.get("added") or summary.get("removed") or summary.get("newAddresses") or not summary.get("modified"):
+        return False
+    edits = 0
+    for mod in summary["modified"]:
+        fields = mod.get("fields") if isinstance(mod, dict) else None
+        if not isinstance(fields, dict) or set(fields) != {"description"} or not isinstance(fields["description"], list):
+            return False
+        for op in fields["description"]:
+            if not (isinstance(op, list) and len(op) == 2 and isinstance(op[1], str)):
+                return False
+            if op[0] in ("-", "+"):
+                if not NUMBER.fullmatch(op[1].strip()):
+                    return False
+                edits += 1
+            elif op[0] != "=":
+                return False
+    return edits > 0
+
+
+def numbers_only_between(seen: list[dict], changes: Any) -> bool:
+    """Every change between HISTOR's consecutive digests in the window is among `changes` and numbers_only."""
+    pairs = [(a["digest"], b["digest"]) for a, b in zip(seen, seen[1:]) if a["digest"] != b["digest"]]
+    known = {(c.get("from_toolset"), c.get("to_toolset")): c for c in changes or [] if isinstance(c, dict)}
+    return bool(pairs) and all(p in known and numbers_only(known[p]) for p in pairs)
+
+
+def disagreements_by_host(rows: list[dict]) -> dict[str, int]:
+    """Hosts with two or more `disagree` rows, most first: a gateway that serves many listings from one host (and
+    changes them all at once) shows as one line instead of as many unrelated servers."""
+    hosts: dict[str, int] = {}
+    for r in rows:
+        if r.get("verdict") == "disagree":
+            host = urllib.parse.urlsplit(str(r.get("endpoint") or "")).hostname or ""
+            hosts[host] = hosts.get(host, 0) + 1
+    return dict(sorted(((h, n) for h, n in hosts.items() if n >= 2), key=lambda x: (-x[1], x[0])))
+
+
 def unread_at(read_at: datetime, timeline: list[dict], window: timedelta) -> str | None:
     """The status of HISTOR's attempt in force at read_at when that attempt gave no digest and HISTOR has no digest
     later in the window either (robots.txt began to disallow the endpoint, the server stopped answering); else None.
@@ -310,6 +382,8 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
     records: dict[str, Any] = {}  # one HISTOR request per server, however many rows name it
     older: dict[tuple[str, str], Any] = {}  # and one more per read the newest history does not reach
     listings: dict[str, list[str]] = {}  # a listing's addresses, asked only for an earlier read that did not agree
+    history: dict[str, list[dict]] = {}  # a server's change records back to the oldest window asked for
+    history_ends: set[str] = set()  # servers whose change feed was read to its end
 
     def get(url: str) -> Any:
         try:
@@ -320,7 +394,31 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
             if pause:
                 time.sleep(pause)
 
-    def at_address(tid: str, digest: str, read_at: datetime) -> dict:
+    def changes_back_to(tid: str, record: dict, since: datetime) -> list[dict]:
+        """The server's change records, newest first, reaching back to `since` when HISTOR has them (at most five
+        pages of 200); the record's own recent `changes` first, the change feed only when they do not reach."""
+        found = history.get(tid) or [c for c in record.get("changes") or [] if isinstance(c, dict)]
+
+        def reaches_since(rows: list[dict]) -> bool:
+            oldest = parse_time(rows[-1].get("observed_at")) if rows else None
+            return oldest is not None and oldest <= since
+
+        for _ in range(5):
+            if reaches_since(found) or tid in history_ends:
+                break
+            before = f"&before={found[-1]['id']}" if found and isinstance(found[-1].get("id"), int) else ""
+            page = get(f"{histor.rstrip('/')}/api/v1/changes?watch={tid}&limit=200{before}")
+            rows = [c for c in (page or {}).get("changes") or [] if isinstance(c, dict)]
+            known = {c.get("id") for c in found}
+            rows = [c for c in rows if c.get("id") not in known]
+            if not rows:
+                history_ends.add(tid)
+                break
+            found = sorted(found + rows, key=lambda c: c.get("id") or 0, reverse=True)
+        history[tid] = found
+        return found
+
+    def at_address(tid: str, digest: str, read_at: datetime, their_protocol: str | None = None) -> dict:
         if tid not in records:
             records[tid] = get(f"{histor.rstrip('/')}/api/v1/servers/{tid}")
         record = records[tid]
@@ -350,6 +448,15 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
             elif unread:
                 verdict = "histor_no_digest"
                 extra = {"note": f"HISTOR's attempt at that time gave no digest ({unread}); the one shown is from before"}
+            elif (len({x["digest"] for x in seen}) > 1 and numbers_only_between(
+                    sorted(seen, key=lambda x: x["from"]), changes_back_to(tid, record, read_at - window))):
+                verdict = "differ_numbers_only"
+                extra = {"note": "every change HISTOR saw in the window only replaced numbers in tool descriptions"}
+            elif their_protocol and (ours := protocol_at(read_at, timeline)) and ours != their_protocol:
+                verdict = "differ_other_revision"
+                extra = {"note": f"read in {their_protocol}; HISTOR's read at that time was in {ours}"}
+        if their_protocol:
+            extra = {"protocol": {"theirs": their_protocol, "histor": protocol_at(read_at, timeline)}, **extra}
         # Some servers change their list on every read (HISTOR reads a changing server about every 30 minutes),
         # so keep the run that matched and the runs nearest to read_at, and count the rest.
         near = sorted(seen, key=lambda s: abs((parse_time(s["from"]) - read_at).total_seconds()))
@@ -379,6 +486,8 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
     for raw in rows:
         name, endpoint = _pick(raw, "name"), _pick(raw, "endpoint")
         digest, read_at = normalise_digest(_pick(raw, "digest")), parse_time(_pick(raw, "read_at"))
+        protocol = _pick(raw, "protocol")
+        protocol = protocol.strip()[:32] if isinstance(protocol, str) and protocol.strip() else None
         entry = {"name": name, "endpoint": endpoint, "digest": digest, "read_at": _pick(raw, "read_at")}
         if raw.get("event_id"):
             entry["event_id"] = raw["event_id"]
@@ -391,11 +500,11 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
             out.append({**entry, "verdict": "bad_row", "note": "missing or unreadable: " + ", ".join(missing)})
             continue
         tid = target_id(str(name), str(endpoint))
-        result = at_address(tid, digest, read_at)
+        result = at_address(tid, digest, read_at, protocol)
         if raw.get("earlier") and result["verdict"] not in AGREE:
             # The read may belong to another address of the same listing (see crawlcheck_feed_rows).
             for other in other_addresses(str(name), str(endpoint)):
-                moved = at_address(target_id(str(name), other), digest, read_at)
+                moved = at_address(target_id(str(name), other), digest, read_at, protocol)
                 if moved["verdict"] in AGREE:
                     result = {**moved, "endpoint_then": other,
                               "note": "the listing had another address at the time of this read"}
@@ -404,7 +513,8 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
     counts = {v: sum(1 for r in out if r["verdict"] == v) for v in VERDICTS}
     return {
         "generated_at": datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-        "histor": histor, "window_hours": window_hours, "rows_in": len(rows), "counts": counts, "rows": out,
+        "histor": histor, "window_hours": window_hours, "rows_in": len(rows), "counts": counts,
+        "disagree_by_host": disagreements_by_host(out), "rows": out,
     }
 
 
@@ -416,7 +526,11 @@ def markdown(report: dict) -> str:
                 f"({report['rows_in']} of {report['sample']['rows_in_source']} rows; rule: {report['sample']['rule']}).", ""]
                if report.get("sample") else []),
              "| verdict | servers |", "|---|---|"]
-    lines += [f"| {v} | {c[v]} |" for v in VERDICTS]
+    lines += [f"| {v} | {c.get(v, 0)} |" for v in VERDICTS]
+    by_host = report.get("disagree_by_host") or {}
+    if by_host:
+        lines += ["", "Disagreements by endpoint host (a gateway that serves many listings from one host is one line):",
+                  "", "| host | disagree |", "|---|---|"] + [f"| {h} | {n} |" for h, n in by_host.items()]
     odd = [r for r in report["rows"] if r["verdict"] not in ("agree", "agree_nearby")]  # the other revision is listed
     if odd:
         lines += ["", "| verdict | server | endpoint | theirs | HISTOR at read |", "|---|---|---|---|---|"]

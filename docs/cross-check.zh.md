@@ -65,12 +65,16 @@ HISTOR API 的一次请求，因此每天的份额有上限。
 | `agree` | 在对方读取的时刻，HISTOR 的摘要与之相同（落在 HISTOR 两次读取之间时，两次中任一次都算） |
 | `agree_nearby` | 不是 HISTOR 当时的摘要，但 HISTOR 在窗口内见过它：服务器在两次读取之间发生了变化 |
 | `agree_other_revision` | 不是 HISTOR 日志在窗口内的摘要，但与 HISTOR 在 `initialize` 之后从该服务器读到的工具集完全相同（服务器记录中的 `otherRevision`）：服务器对以握手开始的客户端和发送 2026-07-28 的客户端给出不同的定义，两个观察者的询问方式不同。HISTOR 保存的是最近一次这样的读取，而不是对方读取时刻的读取 |
+| `differ_numbers_only` | 不同，但 HISTOR 在窗口内看到的该服务器的每一次变更都只替换了工具描述中的数字：这是一个实时计数器（例如网关的目录规模），两次读取恰好落在它的两次跳动之间。依据 HISTOR 的变更记录判断；若窗口内的某次变更不在其中，或替换了别的内容，该行仍为 `disagree` |
+| `differ_other_revision` | 不同，且该行给出了读取时的协议修订版（`protocol_version`），与 HISTOR 当时那次读取的修订版不同；HISTOR 没有该行修订版下的读取可供比较。服务器可能按修订版给出不同的定义，这里无法把它与真正的差异区分开，因此该行不计为分歧 |
 | `disagree` | HISTOR 在窗口内有摘要，但从未见过这一个 |
 | `histor_no_digest` | HISTOR 在窗口内没有该服务器的摘要（未读取，或 MTL/1 无法计算摘要的列表），或者在对方读取的时刻 HISTOR 的尝试没有得到摘要（robots.txt 禁止该地址，或出错），且窗口内没有更晚的摘要：它持有的摘要是此前的 |
 | `histor_out_of_reach` | 该次读取早于 HISTOR 为该服务器返回的历史，因此未作比较（仅见于没有下文 `?at=` 形式的 HISTOR） |
 | `not_listed` | HISTOR 未收录这个名称和地址 |
 | `theirs_no_digest` | 对方观察者未能读取该列表（`digest` 为 null，原因见 `outcome`） |
 | `bad_row` | 字段缺失或无法读取 |
+
+2026 年 12 月 1 日的两项补充，来自 [histor#13](https://github.com/alexar76/histor/issues/13) 中的讨论。来源可以为每一行提供 `protocol_version`，即服务器为该次读取选择的 MCP 修订版（MCP Transparency Log 自 12 月 2 日起提供）；报告中随之带有记录双方修订版的 `protocol`。报告还按端点主机统计 `disagree` 行（`disagree_by_host`，两行及以上的主机）：一个从同一主机提供大量注册项并同时更改它们的网关只占一行，而不是几十个互不相关的服务器。
 
 服务器页面（`/api/v1/servers/<id>`）只带最近 400 次读取；对每半小时读取一次的服务器来说，大约是八天。CrawlCheck
 的变更流还给出每次变更之前的列表，有时是几周前读取的。如果某一行的窗口早于满页上最早的一次读取，就改用

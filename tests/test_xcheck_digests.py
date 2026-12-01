@@ -405,3 +405,96 @@ def test_an_earlier_read_that_agrees_nowhere_keeps_the_verdict_of_its_own_addres
     # At the address the row names HISTOR has no read near that time; at the other one it read A, not C.
     assert [r["verdict"] for r in report["rows"]] == ["agree", "histor_no_digest"]
     assert "endpoint_then" not in report["rows"][1] and report["rows"][1]["id"] == xc.target_id(NAME, URL_NEW)
+
+
+def test_a_read_in_another_protocol_revision_is_named_not_counted_as_disagreement():
+    # MCP Transparency Log rows carry protocol_version from 2 December 2026 (histor#13).
+    tid = xc.target_id(NAME, URL)
+    timeline = [{**r, "protocolVersion": "2026-07-28"} for r in TIMELINE]
+    theirs = {**row(C, "2026-11-05T00:00:00Z"), "protocol_version": "2025-06-18"}
+    report = run([theirs], {tid: {"timeline": timeline}})
+    got = report["rows"][0]
+    assert got["verdict"] == "differ_other_revision"
+    assert got["protocol"] == {"theirs": "2025-06-18", "histor": "2026-07-28"}
+    assert got["note"] == "read in 2025-06-18; HISTOR's read at that time was in 2026-07-28"
+    assert report["counts"]["disagree"] == 0 and report["counts"]["differ_other_revision"] == 1
+    assert f"| differ_other_revision | {NAME} |" in xc.markdown(report)
+    # The same revision on both sides: still a disagreement, with the revisions recorded.
+    same = run([{**theirs, "protocol_version": "2026-07-28"}], {tid: {"timeline": timeline}})["rows"][0]
+    assert same["verdict"] == "disagree" and same["protocol"] == {"theirs": "2026-07-28", "histor": "2026-07-28"}
+    # HISTOR's record without protocolVersion, or a row without one: judged as before.
+    assert run([theirs])["rows"][0]["verdict"] == "disagree"
+    assert run([row(C, "2026-11-05T00:00:00Z")], {tid: {"timeline": timeline}})["rows"][0]["verdict"] == "disagree"
+    # The set HISTOR read after initialize still wins: it is an agreement, not just a different revision.
+    record = {"timeline": timeline, "otherRevision": {"protocolVersion": "2025-06-18", "toolSetDigest": C,
+                                                      "readAt": "2026-11-05T06:00:00Z", "besideToolSetDigest": B}}
+    assert run([theirs], {tid: record})["rows"][0]["verdict"] == "agree_other_revision"
+    # Agreement is unaffected by the field.
+    assert run([{**row(B, "2026-11-05T00:00:00Z"), "protocolVersion": "2025-06-18"}],
+               {tid: {"timeline": timeline}})["rows"][0]["verdict"] == "agree"
+
+
+def test_disagreements_are_also_counted_by_endpoint_host():
+    gateway = [(f"io.example/gw-{i}", f"https://gateway.example/s{i}/mcp") for i in range(3)]
+    records = {xc.target_id(n, u): {"timeline": TIMELINE} for n, u in [*gateway, (NAME, URL)]}
+    rows = [row(C, "2026-11-05T00:00:00Z", n, u) for n, u in gateway] + [row(C, "2026-11-05T00:00:00Z")]
+    report = xc.xcheck(rows, fetcher(records), HISTOR, 24)
+    assert report["counts"]["disagree"] == 4
+    assert report["disagree_by_host"] == {"gateway.example": 3}      # a host with one disagreement is not listed
+    assert "| gateway.example | 3 |" in xc.markdown(report)
+    assert "endpoint host" not in xc.markdown(run([row(B, "2026-11-05T00:00:00Z")]))
+
+
+def _counter_change(old, new, frm, to, extra=None):
+    desc = [["=", "Routes the question to the right one of "], ["-", old], ["+", new], ["=", " tools across 2062 sources"]]
+    return {"from_toolset": frm, "to_toolset": to, "observed_at": "2026-11-04T12:00:00Z",
+            "summary": {"added": [], "removed": [], "detail": "full", "newAddresses": [], "newAddressesTotal": 0,
+                        "modified": [{"tool": "ask", "fields": {"description": desc, **(extra or {})}}]}}
+
+
+def test_a_server_whose_descriptions_carry_a_live_counter_is_set_apart():
+    # gateway.pipeworx.io, 28 November 2026: "one of 7,865 tools" moved twice a day on every server of the gateway.
+    tid = xc.target_id(NAME, URL)
+    counter = _counter_change("7,865", "7,867", A, B)
+    report = run([row(C, "2026-11-04T00:00:00Z")], {tid: {"timeline": TIMELINE, "changes": [counter]}})
+    got = report["rows"][0]
+    assert got["verdict"] == "differ_numbers_only" and report["counts"]["disagree"] == 0
+    assert got["note"] == "every change HISTOR saw in the window only replaced numbers in tool descriptions"
+    # Anything else in the change, or a change in the window HISTOR's record does not hold: still a disagreement.
+    for changes in ([_counter_change("7,865", "seven thousand", A, B)],
+                    [_counter_change("7,865", "7,867", A, B, {"inputSchema": [{"path": "/x"}]})],
+                    [{**counter, "summary": {**counter["summary"], "added": ["new_tool"]}}],
+                    [{**counter, "summary": {**counter["summary"], "detail": "names-only"}}],
+                    [_counter_change("7,865", "7,867", B, A)], []):
+        assert run([row(C, "2026-11-04T00:00:00Z")], {tid: {"timeline": TIMELINE, "changes": changes}}
+                   )["rows"][0]["verdict"] == "disagree", changes
+    # No change in the window at all (HISTOR saw one digest): nothing says it was a counter.
+    assert run([row(C, "2026-11-02T00:00:00Z")], {tid: {"timeline": TIMELINE, "changes": [counter]}}
+               )["rows"][0]["verdict"] == "disagree"
+
+
+def test_numbers_only_reads_histor_change_summaries():
+    assert xc.numbers_only(_counter_change("1", "2", A, B))
+    assert xc.numbers_only(_counter_change("7 865", "7 867", A, B))
+    assert not xc.numbers_only(_counter_change("v1", "v2", A, B))
+    assert not xc.numbers_only({"summary": {"added": [], "removed": [], "detail": "full", "modified": []}})
+    assert not xc.numbers_only(None)
+
+
+def test_a_counter_change_older_than_the_record_is_read_from_the_change_feed():
+    tid = xc.target_id(NAME, URL)
+    newer = [{"id": 900 - i, "from_toolset": B, "to_toolset": B, "observed_at": "2026-11-10T00:00:00Z", "summary": {}}
+             for i in range(20)]
+    older = {**_counter_change("7,865", "7,867", A, B), "id": 500}
+    asked = []
+
+    def fetch(url):
+        asked.append(url)
+        if "/api/v1/changes?" in url:
+            assert f"watch={tid}" in url
+            return {"changes": [older]} if "before=881" in url else {"changes": []}
+        return {"timeline": TIMELINE, "changes": newer}
+
+    report = xc.xcheck([row(C, "2026-11-04T00:00:00Z"), row(C, "2026-11-04T01:00:00Z")], fetch, HISTOR, 24)
+    assert [r["verdict"] for r in report["rows"]] == ["differ_numbers_only", "differ_numbers_only"]
+    assert sum("/api/v1/changes?" in u for u in asked) == 2      # one page and the empty end, kept for the next row
