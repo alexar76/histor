@@ -17,9 +17,9 @@ import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from html import escape as html_escape
 from typing import Any
 from urllib.parse import quote
-from html import escape as html_escape
 from xml.sax.saxutils import escape as xml_escape
 
 import bleach
@@ -27,31 +27,6 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
-
-# Prerender cards are intentional HTML; bleach.clean is the sanitizer CodeQL py/reflective-xss models.
-_VIEW_TAGS = frozenset({
-    "div", "h2", "h3", "p", "a", "ul", "li", "time", "dl", "dt", "dd",
-    "code", "strong", "article", "span",
-})
-_VIEW_ATTRS = {
-    "a": ["href", "class", "data-journey", "type"],
-    "div": ["class", "id", "aria-live"],
-    "h2": ["class"], "h3": ["class"], "p": ["class"],
-    "ul": ["class"], "li": [], "time": ["class", "datetime"],
-    "dl": ["class"], "dt": ["class"], "dd": ["class"],
-    "code": [], "strong": [], "article": ["class", "id"], "span": ["class"],
-}
-
-
-def _safe_view_html(fragment: str) -> str:
-    """Allowlist-clean prerender HTML before it enters the desk shell (CodeQL py/reflective-xss)."""
-    return bleach.clean(
-        fragment,
-        tags=_VIEW_TAGS,
-        attributes=_VIEW_ATTRS,
-        protocols={"http", "https", "mailto"},
-        strip=True,
-    )
 
 from histor import (
     __version__,
@@ -87,6 +62,55 @@ from histor.server_page_text import APPROVAL_GLOBAL_TEXT, CARD_TEXT, WATCH_TEXT
 from histor.service import Services, crawl_in_background, scheduler
 from histor.tiles import TileError, TileIntegrityError, parse_tile_path, read_tile
 from histor.untrusted import TooDeep, loads_cut, loads_limited
+
+# Prerender cards are intentional HTML; bleach.clean is the sanitizer CodeQL py/reflective-xss models.
+_VIEW_TAGS = frozenset({
+    "div", "h2", "h3", "p", "a", "ul", "li", "time", "dl", "dt", "dd",
+    "code", "strong", "article", "span",
+})
+_VIEW_ATTRS = {
+    "a": ["href", "class", "data-journey", "type"],
+    "div": ["class", "id", "aria-live"],
+    "h2": ["class"], "h3": ["class"], "p": ["class"],
+    "ul": ["class"], "li": [], "time": ["class", "datetime"],
+    "dl": ["class"], "dt": ["class"], "dd": ["class"],
+    "code": [], "strong": [], "article": ["class", "id"], "span": ["class"],
+}
+
+
+def _safe_view_html(fragment: str) -> str:
+    """Allowlist-clean prerender HTML before it enters the desk shell (CodeQL py/reflective-xss)."""
+    return bleach.clean(
+        fragment,
+        tags=_VIEW_TAGS,
+        attributes=_VIEW_ATTRS,
+        protocols={"http", "https", "mailto"},
+        strip=True,
+    )
+
+
+def _client_detail(exc: BaseException) -> str:
+    """HTTP detail for histor domain refusals (author-written client messages).
+
+    Only the exception types histor raises with intentional API copy. Library
+    ValueError and unexpected Exception stay ``request refused`` so stack-ish
+    text is not reflected (CodeQL py/stack-trace-exposure).
+    """
+    if isinstance(exc, (
+        CheckError,
+        TileError,
+        TileIntegrityError,
+        TooDeep,
+        AnchorRefused,
+        watch_paid.WatchError,
+        watch_paid.Unavailable,
+        watch_paid.Refused,
+    )):
+        detail = exc.args[0] if exc.args else ""
+        if isinstance(detail, str) and detail:
+            return detail
+    return "request refused"
+
 
 #: Largest id the store can be asked for: SQLite and Postgres both keep ids in a signed 64-bit
 #: integer, and a bigger value in a query parameter overflowed the SQLite driver (a 500).
@@ -265,7 +289,9 @@ def _server_summary(t: dict[str, Any], copy: dict[str, Any]) -> str:
     since when. Empty until HISTOR has a tool set for it (then the page has nothing to summarize)."""
     if t.get("current_count") is None or not t.get("last_ok") or not t.get("first_pinned"):
         return ""
-    day = lambda value: str(value or "")[:10]
+    def day(value: Any) -> str:
+        return str(value or "")[:10]
+
     tools, changes = int(t["current_count"]), int(t.get("changes") or 0)
     return copy["summary"].format(
         tools=f"{tools} tool{'' if tools == 1 else 's'}", tools_n=tools,
@@ -1393,9 +1419,9 @@ def create_app(services: Services) -> FastAPI:
             with store.db.read() as tx:
                 data = read_tile(tx, wanted)
         except TileError as exc:
-            raise HTTPException(status_code=404, detail="request refused") from exc
+            raise HTTPException(status_code=404, detail=_client_detail(exc)) from exc
         except TileIntegrityError as exc:
-            raise HTTPException(status_code=500, detail="request refused") from exc
+            raise HTTPException(status_code=500, detail=_client_detail(exc)) from exc
         # A tile, partial or full, never changes: the same path always holds the same bytes.
         return Response(data, media_type="application/octet-stream",
                         headers={"Cache-Control": "public, max-age=31536000, immutable"})
@@ -1447,7 +1473,7 @@ def create_app(services: Services) -> FastAPI:
             try:
                 bare = line.rstrip("\n")
                 parsed.append((parse_signature_line(bare).name, bare + "\n"))
-            except NoteError as exc:
+            except NoteError:
                 raise HTTPException(status_code=400, detail="bad signature line") from None
         return {"treeSize": size, "stored": store.store_cosignatures(size, parsed)}
 
@@ -1504,7 +1530,7 @@ def create_app(services: Services) -> FastAPI:
         try:
             body = await run_in_threadpool(loads_cut if tool_list else loads_limited, raw or b"{}")
         except TooDeep as exc:
-            raise HTTPException(status_code=400, detail="request refused") from exc
+            raise HTTPException(status_code=400, detail=_client_detail(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="body is not JSON") from exc
         if not isinstance(body, dict):
@@ -1572,7 +1598,7 @@ def create_app(services: Services) -> FastAPI:
             return services.checker.check(body, allow_scan=may_scan, may_contribute=may_contribute,
                                           may_count_unlisted=may_count_unlisted)
         except CheckError as exc:
-            raise HTTPException(status_code=400, detail="request refused") from exc
+            raise HTTPException(status_code=400, detail=_client_detail(exc)) from exc
 
     @app.post("/api/v1/check")
     async def check(request: Request) -> dict[str, Any]:
@@ -1668,7 +1694,7 @@ def create_app(services: Services) -> FastAPI:
         try:
             results = await run_in_threadpool(log.submit, body.get("anchors"))
         except AnchorRefused as exc:
-            raise HTTPException(status_code=400, detail="request refused") from exc
+            raise HTTPException(status_code=400, detail=_client_detail(exc)) from exc
         return {"results": results, "sth": log.latest_sth()}
 
     @app.get("/api/v1/receipts/sth")
@@ -1929,9 +1955,9 @@ def create_app(services: Services) -> FastAPI:
         except watch_paid.NotFound:
             raise HTTPException(status_code=404, detail="no such subscription, or that is not its token") from None
         except watch_paid.WatchError as exc:
-            raise HTTPException(status_code=400, detail="request refused") from None
+            raise HTTPException(status_code=400, detail=_client_detail(exc)) from None
         except watch_paid.Unavailable as exc:
-            raise HTTPException(status_code=503, detail="request refused") from None
+            raise HTTPException(status_code=503, detail=_client_detail(exc)) from None
 
     def watch_limit(request: Request, bucket: str, limit: int, window_s: float) -> None:
         if not limiter.allow(f"watch-{bucket}:{client_ip(request)}", limit, window_s):
@@ -1980,9 +2006,9 @@ def create_app(services: Services) -> FastAPI:
             return await run_in_threadpool(watch_paid.handle_event, store, settings, payload,
                                            request.headers.get("stripe-signature", ""), stripe=services.stripe)
         except watch_paid.Refused as exc:
-            raise HTTPException(status_code=400, detail="request refused") from None
+            raise HTTPException(status_code=400, detail=_client_detail(exc)) from None
         except watch_paid.Unavailable as exc:
             # 5xx: Stripe retries the event, by when the reversal can be matched.
-            raise HTTPException(status_code=503, detail="request refused") from None
+            raise HTTPException(status_code=503, detail=_client_detail(exc)) from None
 
     return app

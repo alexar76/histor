@@ -268,7 +268,7 @@ def numbers_only(change: Any) -> bool:
 
 def numbers_only_between(seen: list[dict], changes: Any) -> bool:
     """Every change between HISTOR's consecutive digests in the window is among `changes` and numbers_only."""
-    pairs = [(a["digest"], b["digest"]) for a, b in zip(seen, seen[1:]) if a["digest"] != b["digest"]]
+    pairs = [(a["digest"], b["digest"]) for a, b in zip(seen, seen[1:], strict=False) if a["digest"] != b["digest"]]
     known = {(c.get("from_toolset"), c.get("to_toolset")): c for c in changes or [] if isinstance(c, dict)}
     return bool(pairs) and all(p in known and numbers_only(known[p]) for p in pairs)
 

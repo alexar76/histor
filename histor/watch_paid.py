@@ -246,8 +246,9 @@ def validate_url(url: Any, settings, *, resolver=None) -> str:
         raise WatchError("the endpoint must be an https:// URL without credentials in it")
     try:
         resolve_public(url, allow_private=settings.allow_private_targets, resolver=resolver or socket.getaddrinfo)
-    except ValueError as exc:
-        raise WatchError(f"the endpoint is not reachable as a public HTTPS address: {exc}") from None
+    except ValueError:
+        # Fixed copy only — do not embed resolver/library text (CodeQL py/stack-trace-exposure).
+        raise WatchError("the endpoint is not reachable as a public HTTPS address") from None
     return url
 
 
