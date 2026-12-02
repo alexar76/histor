@@ -9,7 +9,7 @@ import dataclasses
 import hashlib
 import json
 import socket
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -409,3 +409,63 @@ def test_a_signed_set_is_recorded_with_its_check_and_compared_with_what_was_obse
         answer = client.post("/api/v1/check", json={"endpoint": t.endpoint, "toolSetDigest": OTHER}).json()
         assert answer["declared"]["source"] == "signed"
         assert f"in a statement signed with its registry key ({listing['url']})" in answer["note"]
+
+
+def test_a_version_published_after_the_daily_harvest_is_taken_within_the_hour(world):
+    """2026-12-01: a publisher published new versions with signed statements 11 minutes after the daily
+    harvest and was shown the old versions, with no statement, until the next one."""
+    from histor import subregistry
+
+    crawler = world["services"].crawler
+    files = SignedFiles()
+    crawler.declarations = files
+    world["mcp"].tools["/pdf"] = TOOLS
+    t = make_target(NAME, "/pdf")
+    world["targets"].append(t)
+    crawler.run()
+    assert crawler.refresh_declarations() == {"files": 0, "unread": 0, "targetsWithNewSets": 0, "withdrawn": 0}
+
+    digest = "sha256:" + "d" * 64
+    remotes = [{"type": "streamable-http", "url": t.endpoint}]
+    entry = {"name": NAME, "version": "1.1.0", "title": "PDF", "remotes": remotes,
+             "_meta": {PUBLISHER_PROVIDED: {POINTER: {"hash": digest, "url": by_hash(digest)},
+                                            FIELD: {"mtl": "1", "sets": [{"digest": CONTRACT, "count": 1}]}}}}
+    listing = {"url": by_hash(digest), "hash": digest, "name": NAME, "version": "1.1.0", "remotes": remotes}
+    statement = {"state": "verified", "named": {"hash": digest, "format": ad.FORMAT_02, "state": "valid"},
+                 "inForce": {"source": "pointer", "hash": digest, "format": ad.FORMAT_02,
+                             "toolSetDigest": {"contract": CONTRACT, "extras": None}}}
+    files.files[listing["url"]] = ([{"digest": CONTRACT, "source": "signed"}], statement)
+
+    def mirror(version: str, updated: str, body: dict) -> None:
+        official = {"status": "active", "isLatest": True, "publishedAt": updated, "updatedAt": updated}
+        stats = dict.fromkeys(("read", "stored", "skipped", "filtered"), 0)
+        with world["services"].store.db.transaction() as tx:
+            subregistry._store_page(tx, [{"server": {**body, "version": version}, "_meta": {subregistry.OFFICIAL_KEY: official}}],
+                                    allow=None, seen_at=subregistry.time_key(updated), stats=stats)
+        assert stats["stored"] == 1
+
+    # What the mirror held before the harvest is not put back over what the harvest listed.
+    listed_at = world["clock"]()
+    before = (datetime.fromisoformat(listed_at.replace("Z", "+00:00")) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    mirror("0.9.0", before, {"name": NAME, "remotes": remotes})
+    world["clock"].advance(minutes=20)
+    published = world["clock"]()
+    world["clock"].advance(minutes=40)
+    assert "registryUpdates" not in crawler.refresh_declarations()
+    with TestClient(create_app(world["services"])) as client:
+        assert client.get(f"/api/v1/servers/{t.id}").json()["server"]["version"] == "1.0.0"
+
+        mirror("1.1.0", published, entry)
+        world["clock"].advance(hours=1)
+        result = crawler.refresh_declarations()
+        assert result["registryUpdates"] == 1 and result["files"] == 1 and result["unread"] == 0
+        assert listing in files.asked
+        page = client.get(f"/api/v1/servers/{t.id}").json()
+        assert page["server"]["version"] == "1.1.0"
+        assert page["declarationFile"]["kind"] == "signed" and page["declarationFile"]["pointerHash"] == digest
+        assert {(d["toolSetDigest"], d["source"]) for d in page["declaredToolSets"]} == {(CONTRACT, "registry")}
+
+        # The next look reads the same entry again (the overlap) and changes nothing.
+        world["clock"].advance(hours=1)
+        assert "registryUpdates" not in crawler.refresh_declarations()
+        assert client.get(f"/api/v1/servers/{t.id}").json()["server"]["version"] == "1.1.0"

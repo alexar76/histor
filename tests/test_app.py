@@ -52,6 +52,27 @@ def test_stats_name_their_windows(api):
     assert stats["crawl"]["running"] is False and stats["crawl"]["progress"] is None
 
 
+def test_health_and_stats_expose_only_the_failure_state(api):
+    client, world = api
+    services = world["services"]
+    detail = "RuntimeError: internal worker fixture"
+    saved = json.dumps({"error": detail, "attempted": 3})
+    for kind in ("crawl", "remote"):
+        with services.store.db.transaction() as tx:
+            tx.execute("INSERT INTO runs(kind, started_at, finished_at, stats) VALUES(?, ?, ?, ?)",
+                       (kind, "2026-09-10T00:00:00Z", "2026-09-10T00:00:01Z", saved))
+    services.remote_error = detail
+    assert client.get("/health").json()["last_crawl_error"] == "failed"
+    services.last_error = detail
+    assert client.get("/health").json()["last_crawl_error"] == "failed"
+    stats = client.get("/api/v1/stats").json()
+    assert stats["crawl"]["lastError"] == stats["lastRun"]["error"] == "failed"
+    assert stats["remotePolling"]["lastError"] == "failed"
+    assert stats["remotePolling"]["lastRun"]["stats"] == {"error": "failed", "attempted": 3}
+    assert detail not in json.dumps(stats)
+    assert services.store.last_run(kind="remote")["stats"]["error"] == detail
+
+
 def test_stats_show_how_far_a_running_crawl_has_got(api):
     client, world = api
     crawler = world["services"].crawler
@@ -262,6 +283,11 @@ def test_cors_is_open_for_public_reads_only(api):
     client, _ = api
     assert client.get("/api/v1/stats").headers["access-control-allow-origin"] == "*"
     assert "access-control-allow-origin" not in client.get("/").headers
+    for headers in ({}, {"x-histor-operator": "t" * 32}):
+        private = client.get("/api/v1/admin/unlisted", headers=headers)
+        assert private.status_code == (200 if headers else 401)
+        assert private.headers["cache-control"] == "no-store"
+        assert "access-control-allow-origin" not in private.headers
 
 
 def test_operator_route_needs_the_token(api):

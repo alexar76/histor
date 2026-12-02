@@ -312,6 +312,18 @@ def walk_catalog(url: str, read: Callable[[str], Read]) -> Listed:
     return Listed("ok", tuple(urls), tuple(inline), "; ".join(notes)[:300])
 
 
+def tool_names(doc: dict[str, Any]) -> frozenset[str] | None:
+    """The names of the tools a card lists, whether or not it gives their schemas; None when it lists none
+    or the list cannot be read as names."""
+    tools = doc.get("tools")
+    if not isinstance(tools, list) or not tools or len(tools) > MAX_TOOLS:
+        return None
+    names = [t if isinstance(t, str) else t.get("name") if isinstance(t, dict) else None for t in tools]
+    if not all(isinstance(n, str) and n for n in names):
+        return None
+    return frozenset(names)
+
+
 def _no_tools_detail(doc: dict[str, Any]) -> str:
     schema = doc.get("$schema")
     if isinstance(schema, str) and schema.startswith(SERVER_CARD_SCHEMA_PREFIX) and "server-card" in schema:
@@ -324,9 +336,14 @@ def judge(endpoint: str, reads: dict[str, Read], hosts_endpoints: int, listed: t
     the cards the host's AI Catalog lists (their keys in *reads*), looked at after the endpoint's own path
     and before the host-wide cards. The first card with a full tool list for this endpoint decides; without
     one, a card that describes this endpoint (and lists no tools) is reported before a card that describes
-    another."""
+    another.
+
+    The endpoint's own card may name its tools without their schemas. A card looked at after it that lists
+    other tool names is then not this endpoint's list, even if it names this endpoint among several (a
+    host's main card listing every endpoint of the site, with the tools of one of them)."""
     target = normalise(endpoint)
     about_this = elsewhere = None     # a card that describes this endpoint outranks one that describes another
+    own_names: frozenset[str] | None = None   # the tool names the endpoint's own card lists without schemas
     origin = origin_of(endpoint)
     path = (urlsplit(endpoint).path or "/").rstrip("/")
     own = f"{origin}{path}/server-card" if path else None
@@ -349,6 +366,11 @@ def judge(endpoint: str, reads: dict[str, Read], hosts_endpoints: int, listed: t
         tools = full_tools(r.doc)
         if tools is None:
             about_this = about_this or Verdict(NO_TOOLS, url, detail=_no_tools_detail(r.doc))
+            if url == own:
+                own_names = tool_names(r.doc)
+            continue
+        if own_names is not None and frozenset(t["name"] for t in tools) != own_names:
+            elsewhere = elsewhere or Verdict(OTHER_ENDPOINT, url, detail="its tools are not the ones this endpoint's own card names")
             continue
         return Verdict(DECLARED, url, tools)
     seen_card = about_this or elsewhere

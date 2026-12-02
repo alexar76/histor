@@ -64,6 +64,7 @@ from histor.registry import (
     harvest,
     load_opt_out,
     opted_out,
+    targets_from_servers,
     with_curated,
 )
 from histor.remote_schedule import RemoteSchedule
@@ -80,6 +81,7 @@ from histor.subject import (
     fallback_subject,
     tool_set_digest,
 )
+from histor.subregistry import time_key
 from histor.untrusted import clean_text
 
 CONTINUITY_MIN_INTERVAL_S = 20 * 3600
@@ -308,6 +310,17 @@ class _Tally:
     classified: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
     classify_lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+REGISTRY_UPDATES_META = "declarations.registry_updates_checkpoint"
+REGISTRY_UPDATES_FIRST_S = 2 * 86400     # the first look goes this far back
+REGISTRY_UPDATES_OVERLAP_S = 2 * 3600    # each look reads this much again: the mirror stores an entry after its update time
+
+
+def _key_before(key: str, seconds: int) -> str:
+    """The time key (histor.subregistry.time_key) *seconds* before *key*."""
+    moved = datetime.strptime(key, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC) - timedelta(seconds=seconds)
+    return moved.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 class Crawler:
@@ -679,13 +692,61 @@ class Crawler:
     def refresh_declarations(self) -> dict[str, Any]:
         """Read every declaration file again, between crawls: a publisher who ships a runner adds its
         set to the file, and HISTOR should know within the hour, not the next day."""
+        taken = self._take_registry_updates()
         rows = self.store.declaration_files()
         pointing: dict[str, dict[str, Any] | None] = {}
         for r in rows:
             pointing.setdefault(r["url"], json.loads(r["pointer"]) if r.get("pointer") else None)
         files = self._read_declaration_files(pointing)
         with self._declarations_lock:
-            return self.store.refresh_declarations(rows, files, self.clock())
+            result = self.store.refresh_declarations(rows, files, self.clock())
+        return {**result, "registryUpdates": taken} if taken else result
+
+    def _take_registry_updates(self) -> int:
+        """Apply the registry entries the mirror (histor.subregistry) stored since the last look to the
+        targets HISTOR already lists: the new version, what the entry declares, and the declaration it
+        points at. The harvest that lists targets runs once a day; a publisher who publishes a version
+        with a signed statement minutes after it was shown the old version for a day (2026-12-01).
+
+        Only an entry updated after the harvest that last listed its target is applied, so an entry the
+        mirror has not caught up on never puts an older version back. Nothing is listed or delisted here.
+        Returns how many targets got another version."""
+        now = self.clock()
+        now_key = time_key(now)
+        if now_key is None:
+            return 0
+        checkpoint = self.store.get_meta(REGISTRY_UPDATES_META) or _key_before(now_key, REGISTRY_UPDATES_FIRST_S)
+        rows = self.store.registry_updates(_key_before(checkpoint, REGISTRY_UPDATES_OVERLAP_S))
+        if not rows:
+            return 0
+        updated = {r["name"]: r["updated_key"] for r in rows}
+        servers = []
+        for r in rows:
+            try:
+                servers.append({"server": json.loads(r["body"]), "_meta": json.loads(r["meta"])})
+            except ValueError:
+                continue
+        listed = targets_from_servers(
+            servers, allow_cleartext=self.settings.allow_private_targets,
+            opt_out=load_opt_out(self.settings.opt_out, self.settings.opt_out_path),
+            observe_packages=self.packages is not None)
+        known = self.store.listed_targets([t.id for t in listed])
+        targets = [t for t in listed if t.id in known
+                   and updated.get(t.name, "") > (time_key(known[t.id]["last_listed"]) or "9")]
+        changed = sum(1 for t in targets if known[t.id]["version"] != t.version)
+        pointing: dict[str, dict[str, Any] | None] = {}
+        for t in targets:
+            if t.declared_url:
+                pointing.setdefault(t.declared_url, t.declared_pointer)
+        files = self._read_declaration_files(pointing)
+        with self._declarations_lock, self.store.db.transaction() as tx:
+            for t in targets:
+                tx.execute("UPDATE targets SET title=?, description=?, version=?, repository=?, website=? WHERE id=?",
+                           (t.title, t.description, t.version, t.repository, t.website, t.id))
+            if targets:
+                Store.sync_declarations(tx, targets, now, files)
+            Store.set_meta(tx, REGISTRY_UPDATES_META, max(checkpoint, rows[-1]["updated_key"]))
+        return changed
 
     def _sync_targets(self, targets: list[Target], now: str,
                       files: dict[str, tuple[list[dict[str, Any]] | None, str | None]] | None = None) -> dict[str, Any]:

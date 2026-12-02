@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.13.1 — 2026-12-01
+
+- **Hardening of the web pages.** The prerendered server page and card pass through an allowlist sanitiser
+  (`bleach`, new dependency) before they enter the page shell; the `/watch` page takes its language only from fixed
+  literals; the remaining CodeQL findings in `app.py` and `subregistry.py` are closed. No change for API clients.
+- **For search engines.** Server pages are titled "<name> MCP server: tools and change history" with the facts of the
+  record first in the description (five languages); `robots.txt` keeps crawlers off labels, journeys and badges, and
+  JSON under `/api/` and `/badge/` answers with `X-Robots-Tag: noindex`.
 
 - **Cross-checks: a live counter, a read in another protocol revision, and a gateway counted apart** (histor#13,
   1 December 2026). `differ_numbers_only`: HISTOR saw the server change within the window and each of those changes

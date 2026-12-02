@@ -86,6 +86,7 @@ def opened(client, world, **body):
     body = {"watch": [target_id(world, "io.example/weather")], "url": HOOK, **body}
     res = client.post("/api/v1/watch/subscriptions", json=body)
     assert res.status_code == 201, res.text
+    assert res.headers["cache-control"] == "no-store"
     return res.json()
 
 
@@ -117,6 +118,14 @@ def test_closed_instance_opens_no_checkout(world):
         assert client.post("/api/v1/watch/stripe", content=b"{}").status_code == 404
 
 
+def test_signature_uses_ascii_timestamp_and_accepts_a_valid_rotated_key():
+    body, signature = signed({}, at=123)
+    stamp, digest = signature.split(",")
+    assert watch_paid.verify_signature(body, f"{stamp},v1=invalid,{digest}", WHSEC, now=123)
+    assert not watch_paid.verify_signature(body, f"{stamp},v1=é", WHSEC, now=123)
+    assert not watch_paid.verify_signature(body, f"t=²,{digest}", WHSEC, now=123)
+
+
 def test_input_is_checked_before_stripe_is_asked(shop):
     client, world = shop
     known = target_id(world, "io.example/weather")
@@ -124,8 +133,10 @@ def test_input_is_checked_before_stripe_is_asked(shop):
         ({"watch": [], "url": HOOK}, "1 to 100"),
         ({"watch": ["nope"], "url": HOOK}, "not a server id"),
         ({"watch": ["0" * 16], "url": HOOK}, "no server with id"),
+        ({"watch": [f"{i:016x}" for i in range(watch_paid.MAX_SERVERS + 1)], "url": HOOK}, "1 to 100"),
         ({"watch": [known], "url": "http://hooks.team.example/x"}, "https://"),
         ({"watch": [known], "url": "https://user:pw@hooks.team.example/x"}, "https://"),
+        ({"watch": [known], "url": "https://[example"}, "https://"),
     ]
     for body, message in bad:
         res = client.post("/api/v1/watch/subscriptions", json=body)
@@ -144,8 +155,6 @@ def test_paid_checkout_activates_from_the_newest_change_and_delivers_signed_chan
     assert client.get(f"/api/v1/watch/subscriptions/{sub['id']}", headers=auth("wrong")).status_code == 404
     pending = client.get(f"/api/v1/watch/subscriptions/{sub['id']}", headers=auth(sub["manageToken"])).json()
     assert pending["state"] == "pending" and pending["payments"][0]["status"] == "open"
-    assert "access-control-allow-origin" not in client.get(
-        f"/api/v1/watch/subscriptions/{sub['id']}", headers=auth(sub["manageToken"])).headers
 
     # A change recorded BEFORE payment is not sent: the team paid from now on.
     world["mcp"].tools["/a"] = [tool("get_weather", "before payment")]
@@ -155,7 +164,9 @@ def test_paid_checkout_activates_from_the_newest_change_and_delivers_signed_chan
     body, sig = signed(paid_event(stripe.pay(sid)))
     res = client.post("/api/v1/watch/stripe", content=body, headers={"Stripe-Signature": sig})
     assert res.json() == {"outcome": "paid", "payment": stripe.sessions[sid]["client_reference_id"]}
-    view = client.get(f"/api/v1/watch/subscriptions/{sub['id']}", headers=auth(sub["manageToken"])).json()
+    response = client.get(f"/api/v1/watch/subscriptions/{sub['id']}", headers=auth(sub["manageToken"]))
+    assert response.headers["cache-control"] == "no-store" and "access-control-allow-origin" not in response.headers
+    view = response.json()
     assert view["state"] == "active" and view["payments"][0]["status"] == "paid" and len(view["secret"]) == 48
 
     calls = []

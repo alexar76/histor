@@ -203,9 +203,9 @@ def verify_signature(payload: bytes, header: str, secret: str, *, now: float | N
         key, _, value = item.strip().partition("=")
         if key == "t":
             stamp = value
-        elif key == "v1" and value:
+        elif key == "v1" and re.fullmatch(r"[0-9a-f]{64}", value):
             signatures.append(value)
-    if not stamp.isdigit() or not signatures:
+    if not re.fullmatch(r"[0-9]{1,19}", stamp) or not signatures:
         return False
     now = time.time() if now is None else now
     if abs(now - int(stamp)) > tolerance_s:
@@ -231,6 +231,8 @@ def validate_servers(store, ids: Any) -> list[str]:
             raise WatchError(f"{value[:40]!r} is not a server id (16 hex characters, from the server's page)")
         if value not in seen:
             seen.append(value)
+            if len(seen) > MAX_SERVERS:
+                break
     if not seen or len(seen) > MAX_SERVERS:
         raise WatchError(f"follow 1 to {MAX_SERVERS} servers")
     unknown = [i for i in seen if store.target(i) is None]
@@ -241,9 +243,15 @@ def validate_servers(store, ids: Any) -> list[str]:
 
 def validate_url(url: Any, settings, *, resolver=None) -> str:
     url = str(url or "").strip()
-    parts = urlsplit(url)
-    if len(url) > 500 or parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
-        raise WatchError("the endpoint must be an https:// URL without credentials in it")
+    message = "the endpoint must be an https:// URL without credentials in it"
+    if len(url) > 500:
+        raise WatchError(message)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        raise WatchError(message) from None
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise WatchError(message)
     try:
         resolve_public(url, allow_private=settings.allow_private_targets, resolver=resolver or socket.getaddrinfo)
     except ValueError:

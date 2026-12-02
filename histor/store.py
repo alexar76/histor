@@ -691,6 +691,26 @@ class Store:
                 **({"files": len(urls)} if urls else {}), **({"unread": unread} if unread else {}),
                 **({"ignored": ignored} if ignored else {})}
 
+    def registry_updates(self, after: str, limit: int = 5000) -> list[dict[str, Any]]:
+        """The current registry entries the mirror (histor.subregistry) holds with an update time after
+        *after* (a time key), oldest first."""
+        with self.db.read() as tx:
+            return [dict(r) for r in tx.execute(
+                "SELECT name, body, meta, updated_key FROM registry_entries WHERE is_latest=1 AND status<>'deleted' "
+                "AND updated_key > ? ORDER BY updated_key LIMIT ?", (after, limit))]
+
+    def listed_targets(self, ids: list[str]) -> dict[str, dict[str, Any]]:
+        """id → {version, last_listed} for those of *ids* that are listed registry targets now."""
+        found: dict[str, dict[str, Any]] = {}
+        with self.db.read() as tx:
+            for start in range(0, len(ids), 500):
+                chunk = ids[start:start + 500]
+                marks = ", ".join("?" for _ in chunk)
+                for r in tx.execute(f"SELECT id, version, last_listed FROM targets WHERE delisted=0 AND id IN ({marks})",  # noqa: S608 - only placeholders
+                                    tuple(chunk)):
+                    found[r["id"]] = {"version": r["version"], "last_listed": r["last_listed"]}
+        return found
+
     def declaration_files(self) -> list[dict[str, Any]]:
         """Every listed target whose registry entry points at a declaration file."""
         with self.db.read() as tx:

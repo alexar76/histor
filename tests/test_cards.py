@@ -491,3 +491,22 @@ def test_the_card_comparison_is_served_per_server(world):
     assert a["card"]["toolSetDigest"] != a["served"]["toolSetDigest"] and a["study"].startswith("https://modelmarket.dev/blog/")
     assert c["comparison"]["class"] == "same" and c["card"]["toolSetDigest"] == c["served"]["toolSetDigest"]
     assert no_card.status_code == 404 and unknown.status_code == 404
+
+
+def test_a_main_card_naming_every_endpoint_is_not_the_list_of_an_endpoint_whose_own_card_names_other_tools():
+    """homouniversalis.ai, 2026-12-02: /mcp/diamond's own card names its 13 tools without schemas; the site's
+    main card lists the 4 tools of /mcp and names both endpoints. The 4 were recorded as what /mcp/diamond declares."""
+    ep, own = "https://h.example/mcp/diamond", "https://h.example/mcp/diamond/server-card"
+    wide = "https://h.example/.well-known/mcp/server-card.json"
+    main = ok(card(endpoints={"streamable_http": "https://h.example/mcp", "streamable_http_diamond": ep}))
+    names_only = ok({"name": "x", "remotes": [{"type": "streamable-http", "url": ep}], "tools": ["verify_a", "verify_b"]})
+    v = cards.judge(ep, {own: names_only, wide: main}, hosts_endpoints=14)
+    assert v.status == cards.NO_TOOLS and v.url == own
+    # The same tools under both: the main card gives the schemas the own card leaves out.
+    same = ok({"name": "x", "remotes": [{"url": ep}], "tools": ["get_weather", {"name": "list_cities"}]})
+    v = cards.judge(ep, {own: same, wide: main}, hosts_endpoints=14)
+    assert v.status == cards.DECLARED and v.url == wide
+    # An own card that lists no tools at all says nothing about which they are.
+    assert cards.judge(ep, {own: ok({"name": "x", "remotes": [{"url": ep}]}), wide: main}, 14).status == cards.DECLARED
+    # The main card is still the list of the endpoint it was written for.
+    assert cards.judge("https://h.example/mcp", {"https://h.example/mcp/server-card": main, wide: main}, 14).status == cards.DECLARED

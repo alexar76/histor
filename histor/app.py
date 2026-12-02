@@ -112,6 +112,13 @@ def _client_detail(exc: BaseException) -> str:
     return "request refused"
 
 
+def _public_run_error(error: str | None) -> str | None:
+    """Keep the monitoring signal while leaving exception details in the operator's logs and store."""
+    if not error:
+        return None
+    return "interrupted" if error.startswith("interrupted:") else "failed"
+
+
 #: Largest id the store can be asked for: SQLite and Postgres both keep ids in a signed 64-bit
 #: integer, and a bigger value in a query parameter overflowed the SQLite driver (a 500).
 _ID_MAX = 2**63 - 1
@@ -487,7 +494,11 @@ def create_app(services: Services) -> FastAPI:
         if path.startswith(("/api/", "/badge/")):
             # Data, not pages: a crawler may read it (the desk renders from it) but should not list it.
             response.headers.setdefault("X-Robots-Tag", "noindex")
-        if path.startswith(("/api/", "/badge/", "/.well-known/", "/ai-market/", "/feed.xml")) and not path.startswith(("/api/v1/watch/", "/api/v1/journey/")):
+        if path.startswith(("/api/v1/admin/", "/api/v1/watch/")):
+            # Watch can return a bearer token, webhook secret or checkout URL. The operator
+            # authenticates with a custom header that shared caches do not recognize.
+            response.headers["Cache-Control"] = "no-store"
+        elif path.startswith(("/api/", "/badge/", "/.well-known/", "/ai-market/", "/feed.xml")) and not path.startswith("/api/v1/journey/"):
             # Public, unauthenticated, read-only data: any origin may read it (the GitHub Pages
             # landing reads the live counters from here). Watch and browser events stay same-origin:
             # Watch has a private subscription token and event attribution is local to this desk.
@@ -543,9 +554,9 @@ def create_app(services: Services) -> FastAPI:
         polling /health never saw it (audit F24).
         """
         if services.last_error:
-            return services.last_error
+            return _public_run_error(services.last_error)
         last = store.last_run(finished_only=True)
-        return (last or {}).get("stats", {}).get("error") if last else None
+        return _public_run_error(last["stats"].get("error")) if last else None
 
     def operator(request: Request) -> None:
         token = settings.operator_token
@@ -844,12 +855,14 @@ def create_app(services: Services) -> FastAPI:
                 "changedIntervalSeconds": min(settings.remote_interval_s, settings.remote_changed_interval_s),
                 "changeWindowSeconds": settings.remote_change_window_s,
                 "minimumChanges": 2,
-                "lastError": services.remote_error,
+                "lastError": _public_run_error(services.remote_error),
                 **services.crawler.remote_schedule.stats(datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")),
             },
         }
         remote_run = store.last_run(kind="remote")
         if remote_run:
+            if "error" in remote_run["stats"]:
+                remote_run["stats"]["error"] = _public_run_error(remote_run["stats"]["error"])
             out["remotePolling"]["lastRun"] = remote_run
         if run:
             s = run["stats"]
@@ -873,7 +886,7 @@ def create_app(services: Services) -> FastAPI:
                 "sandboxHosts": s.get("sandbox_hosts"),
                 # Servers whose registry entry declares tool sets, and entries skipped with the reason.
                 "declaredToolSets": s.get("declared_tool_sets"),
-                "error": s.get("error"),
+                "error": _public_run_error(s.get("error")),
             }
         return out
 
