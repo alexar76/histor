@@ -6,7 +6,7 @@ import json
 
 from awr import canonical_sri
 
-from histor import revision, signed_revisions
+from histor import revision, revision_monitor, signed_revisions
 from histor.logbook import verify_document
 from histor.signed_revisions import RevisionIngest
 
@@ -92,3 +92,51 @@ def test_parse_sources_default_and_dash():
     )
     assert pairs == (("io.github.alexar76/warden",
                       "https://raw.githubusercontent.com/alexar76/warden/manifest-revisions/index.json"),)
+
+
+def test_a_publisher_index_is_pulled_whole_and_a_forked_tip_is_recorded(world):
+    """``sync`` over an index, by HTTP, to its end. The step after the last envelope (the fork check) was a
+    call to a function removed on 2026-12-02; no test went through it, and production ran without it for
+    minutes."""
+    import httpx
+
+    from histor.security_events import events
+
+    services = world["services"]
+    with services.store.db.transaction() as tx:
+        tx.execute(
+            "INSERT INTO targets(id, name, endpoint, transport, registry, first_listed, last_listed) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?)",
+            ("abcd1234abcd1234", "io.github.alexar76/histor", "pypi:aimarket-histor",
+             "stdio", "official", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+        )
+    first = _envelope()
+    other = [{"name": "search", "description": "Another first revision.",
+              "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}}}]
+    files = {"/rev/1.json": first}
+
+    def index(entries):
+        return {"format": revision.INDEX_FORMAT, "server": "io.github.alexar76/histor", "revisions": entries}
+
+    entry = {"revision": 1, "manifestDigest": first["manifestDigest"], "envelope": "1.json"}
+    files["/rev/index.json"] = index([entry])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        doc = files.get(request.url.path)
+        return httpx.Response(200, json=doc) if doc is not None else httpx.Response(404)
+
+    ingest = RevisionIngest(
+        services.store, services.key, (("io.github.alexar76/histor", "https://127.0.0.1/rev/index.json"),),
+        allow_private=True, transport=httpx.MockTransport(handler), verify_signatures=False,
+    )
+    stats = ingest.sync()
+    assert (stats["accepted"], stats["duplicate"], stats["failed"], stats["errors"]) == (1, 0, 0, [])
+    assert events(services.store, after=0, limit=50) == []
+
+    # A second "revision 1" with another digest in the same index is a forked tip: one event, kind (e).
+    files["/rev/index.json"] = index([entry, {"revision": 1, "manifestDigest": revision.digests(other)[0],
+                                              "envelope": "1.json"}])
+    stats = ingest.sync()
+    assert stats["duplicate"] == 1
+    kinds = [r["event"]["kind"] for r in events(services.store, after=0, limit=50)]
+    assert kinds == [revision_monitor.KIND_FORKED]

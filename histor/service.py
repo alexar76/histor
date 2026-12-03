@@ -258,6 +258,18 @@ def scheduler(services: Services, *, first_wait: float = 15.0, tick: float = 300
                     log.warning("subregistry sync: %s", result)
             except Exception:  # noqa: BLE001 - an upstream that is down must not end the schedule
                 log.exception("subregistry sync failed")
+                return
+            if not result.get("stored") or not refresh:
+                return
+            # New entries reach the listed targets now, not at the next hourly declaration read; the lock keeps
+            # this and that read from applying the same entries side by side.
+            try:
+                with refreshing:
+                    taken = services.crawler.take_registry_updates()
+                if taken:
+                    log.warning("registry updates taken after the sync: %s", taken)
+            except Exception:  # noqa: BLE001 - one bad entry must not end the schedule
+                log.exception("registry updates after the sync failed")
 
     if services.stop.wait(first_wait):
         return

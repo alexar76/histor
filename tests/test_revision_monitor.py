@@ -33,7 +33,7 @@ def test_forked_tips_detects_siblings():
     ]) == []
 
 
-def test_check_records_unsigned_digest_alert(world):
+def test_check_reports_an_unsigned_digest_and_signs_no_event(world):
     services = world["services"]
     store = services.store
     with store.db.transaction() as tx:
@@ -60,7 +60,14 @@ def test_check_records_unsigned_digest_alert(world):
     )
     assert answer["signedRevision"]["match"] == "different"
     assert "unsigned_digest" in answer["signedRevision"]["alerts"]
+    # A list a caller sends is not an observation: no event is signed for it, however often it is sent.
+    services.checker.check({"name": "io.github.alexar76/histor", "tools": other}, allow_scan=False)
     from histor.security_events import events
-    rows = events(store, after=0, limit=50)
-    kinds = [r["event"]["kind"] for r in rows]
-    assert revision_monitor.KIND_UNSIGNED in kinds
+    assert events(store, after=0, limit=50) == []
+
+    # What HISTOR itself read and no revision signs is recorded.
+    known = revision_monitor.signed_digests(store, "io.github.alexar76/histor")
+    revision_monitor.record_unsigned_digest(store, services.key, server="io.github.alexar76/histor",
+                                            target_id="abcd1234abcd1234", served="sha256:" + "0" * 64, known=known)
+    kinds = [r["event"]["kind"] for r in events(store, after=0, limit=50)]
+    assert kinds == [revision_monitor.KIND_UNSIGNED]

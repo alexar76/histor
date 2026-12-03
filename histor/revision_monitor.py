@@ -1,10 +1,13 @@
 """SUPP-06 monitor events (e) and (f) for publisher-signed revisions.
 
 (e) ``forked_current`` — an index (or the store) shows two tip revisions for one name.
-(f) ``unsigned_digest`` — tools HISTOR or a client just saw do not match any signed revision.
+(f) ``unsigned_digest`` — tools HISTOR itself read do not match any signed revision. Nothing records this
+    kind today: ``record_unsigned_digest`` waits for a comparison of HISTOR's own readings with the signed
+    revisions.
 
-Events go into ``security_events`` (RSS ``/security-feed.xml``) and are summarised on ``/check``
-as ``signedRevision.alerts``.
+Events go into ``security_events`` (RSS ``/security-feed.xml``). ``/check`` answers a caller whose list
+matches no signed revision with ``signedRevision.alerts`` and records nothing: a list a caller sends is
+the caller's word, and an event is signed only for what HISTOR observed.
 """
 
 from __future__ import annotations
@@ -12,7 +15,6 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from histor import revision
 from histor.logbook import utcnow
 from histor.security_events import append_event
 from histor.store import Store
@@ -98,20 +100,6 @@ def alerts_for_check(*, match: str | None, forks: list[dict[str, Any]] | None = 
     if match == "different":
         out.append("unsigned_digest")
     return out
-
-
-def observe_tools(store: Store, key, *, server: str, target_id: str | None,
-                  tools: list[Any]) -> list[str]:
-    """Case (f) when the caller sent tools: record and return alert tags."""
-    known = signed_digests(store, server)
-    if not known:
-        return []
-    try:
-        served, _ = revision.digests(tools)
-    except revision.RevisionError:
-        return []
-    record_unsigned_digest(store, key, server=server, target_id=target_id, served=served, known=known)
-    return ["unsigned_digest"] if served not in known else []
 
 
 def inspect_index(store: Store, key, *, server: str, target_id: str | None,

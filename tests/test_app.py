@@ -90,6 +90,15 @@ def test_server_search_filters_and_detail(api):
     flagged = client.get("/api/v1/servers", params={"state": "flagged"}).json()["servers"]
     assert [s["name"] for s in flagged] == ["io.example/drain-wallet"]
     assert client.get("/api/v1/servers", params={"q": "WEATH"}).json()["total"] == 1
+    # The registry description is searched only when asked: "description" is in every test target's.
+    assert client.get("/api/v1/servers", params={"q": "description"}).json()["total"] == 0
+    assert client.get("/api/v1/servers", params={"q": "description", "fields": "all"}).json()["total"] == 2
+    # steady: the server with a block-tier match goes last; changes (the default) keeps the old order.
+    steady = client.get("/api/v1/servers", params={"sort": "steady"}).json()
+    assert steady["sort"] == "steady" and [s["name"] for s in steady["servers"]] == ["io.example/weather", "io.example/drain-wallet"]
+    assert client.get("/api/v1/servers").json()["sort"] == "changes"
+    assert client.get("/api/v1/servers", params={"sort": "newest"}).status_code == 422
+    assert client.get("/api/v1/servers", params={"fields": "body"}).status_code == 422
     detail = client.get(f"/api/v1/servers/{target_id(world, 'io.example/weather')}").json()
     assert detail["server"]["toolCount"] == 2 and [t["name"] for t in detail["tools"]] == ["get_weather", "list_cities"]
     assert {lbl["methodShort"] for lbl in detail["labels"]} == {"observation", "pattern-scan", "name-threat"}
@@ -192,6 +201,22 @@ def test_check_answers_a_get_the_way_outside_callers_asked(api):
     assert client.get("/api/v1/check", params={"name": "io.example/weather"}).json()["target"]["id"] == posted["target"]["id"]
 
 
+def test_check_gives_the_tool_count_among_the_target_facts_too(api, world):
+    """minia2a.uk's "MCP tool check" page reads target.toolCount; the answer had the number only in
+    observed.toolCount, so the page showed no tool count (seen 2026-11-24, still so on 2026-12-03)."""
+    client, _ = api
+    endpoint = make_target("io.example/weather", "/a").endpoint
+    for got in (client.get("/api/v1/check", params={"endpoint": endpoint}).json(), check(client, endpoint=endpoint).json()):
+        assert got["target"]["toolCount"] == got["observed"]["toolCount"] == len(TOOLS)
+        assert verify_document(got, world["services"].key.did, CHECK_TYPE)
+
+    # A listed server HISTOR has no tool set for has no count to give, in either place.
+    world["targets"].append(make_target("io.example/unread", "/never-served", skip="unsupported"))
+    world["services"].crawler.run()
+    unread = client.get("/api/v1/check", params={"name": "io.example/unread"}).json()
+    assert "toolCount" not in unread["target"] and "observed" not in unread
+
+
 def test_check_get_without_a_server_points_at_the_form_or_says_what_to_send(api):
     client, _ = api
     r = client.get("/api/v1/check", headers={"accept": "text/html,application/xhtml+xml"}, follow_redirects=False)
@@ -277,6 +302,32 @@ def test_desk_routes_serve_the_page(api):
                  f"/s/{target_id(world, 'io.example/weather')}"):
         resp = client.get(path)
         assert resp.status_code == 200 and "<html" in resp.text.lower(), path
+
+
+def test_desk_routes_have_their_own_title_and_canonical(api):
+    client, world = api
+    base = world["services"].settings.public_base
+    home = client.get("/").text
+    assert "<title>HISTOR — transparency log for MCP tool definitions</title>" in home
+    expected = {
+        "/servers": ("Servers · HISTOR", "The index lists remote endpoints"),
+        "/changes": ("Tool-definition changes · HISTOR", "A change is a date and a diff"),
+        "/log": ("Log · HISTOR", "RFC 9162 Merkle tree"),
+        "/check": ("Check your tool set · HISTOR", "Nothing but the digest is stored"),
+        "/about": ("ἵστωρ — the one who knows because they saw · HISTOR", "append-only record"),
+        "/stats": ("State of MCP · HISTOR", "last completed crawl"),
+        "/watch": ("HISTOR Watch for teams", "signed webhook"),
+    }
+    for path, (title, snippet) in expected.items():
+        page = client.get(path).text
+        assert f"<title>{title}</title>" in page, path
+        assert f'<link rel="canonical" href="{base}{path}"/>' in page, path
+        desc = page.split('<meta name="description" content="', 1)[1].split('"', 1)[0]
+        assert snippet in desc, path
+        assert f'<meta property="og:url" content="{base}{path}"/>' in page, path
+    ru = client.get("/watch", params={"lang": "ru"}).text
+    assert "<title>HISTOR Watch для команд</title>" in ru
+    assert f'<link rel="canonical" href="{base}/watch"/>' in ru
 
 
 def test_cors_is_open_for_public_reads_only(api):

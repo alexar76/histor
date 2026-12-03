@@ -402,3 +402,38 @@ def test_the_schedule_syncs_the_copy_on_an_instance_that_never_crawls(world, mon
     worker.start()
     worker.join(timeout=10)
     assert not worker.is_alive() and calls == [True]
+
+
+def test_entries_the_sync_stored_reach_the_listed_targets_at_once(world, monkeypatch):
+    """2026-12-02: a version published at 13:44 UTC was in the mirror within the hour but on HISTOR's pages only at
+    15:29, at the next hourly declaration read. The sync now applies what it stored itself."""
+    services = world["services"]
+    services.settings = replace(services.settings, subregistry=True, subregistry_sync_s=3600)
+    assert services.settings.declaration_refresh_s > 0
+    taken: list[int] = []
+
+    def run(stored: int) -> list[int]:
+        taken.clear()
+        services.stop.clear()
+
+        def fake_sync(given, *, full: bool = False) -> dict[str, Any]:
+            if stored == 0:
+                services.stop.set()
+            return {"stored": stored, "gone": 0, "mode": "incremental"}
+
+        def fake_take() -> int:
+            taken.append(1)
+            services.stop.set()
+            return 1
+
+        monkeypatch.setattr(subregistry, "sync_for", fake_sync)
+        monkeypatch.setattr(services.crawler, "take_registry_updates", fake_take)
+        worker = threading.Thread(target=scheduler, args=(services,), kwargs={"first_wait": 0, "tick": 0.01},
+                                  daemon=True)
+        worker.start()
+        worker.join(timeout=10)
+        assert not worker.is_alive()
+        return list(taken)
+
+    assert run(stored=2) == [1]      # something new: applied right after the sync
+    assert run(stored=0) == []       # nothing new: left to the hourly read

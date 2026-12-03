@@ -312,6 +312,9 @@ class _Tally:
     classify_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
+# Rows of the registry listing written per transaction (Crawler._sync_targets): a few seconds of row locks
+# at most, where one transaction for the whole harvest held them for minutes.
+SYNC_TARGETS_BATCH = 500
 REGISTRY_UPDATES_META = "declarations.registry_updates_checkpoint"
 REGISTRY_UPDATES_FIRST_S = 2 * 86400     # the first look goes this far back
 REGISTRY_UPDATES_OVERLAP_S = 2 * 3600    # each look reads this much again: the mirror stores an entry after its update time
@@ -702,6 +705,12 @@ class Crawler:
             result = self.store.refresh_declarations(rows, files, self.clock())
         return {**result, "registryUpdates": taken} if taken else result
 
+    def take_registry_updates(self) -> int:
+        """Apply what the mirror just stored, right after it stored it. Waiting for the hourly declaration read
+        put a second hour between a publish and HISTOR's page: Homo Universalis published 1.14.1 at 13:44 UTC on
+        2026-12-02, the mirror had it within the hour, and the listings changed at 15:29."""
+        return self._take_registry_updates()
+
     def _take_registry_updates(self) -> int:
         """Apply the registry entries the mirror (histor.subregistry) stored since the last look to the
         targets HISTOR already lists: the new version, what the entry declares, and the declaration it
@@ -750,24 +759,39 @@ class Crawler:
 
     def _sync_targets(self, targets: list[Target], now: str,
                       files: dict[str, tuple[list[dict[str, Any]] | None, str | None]] | None = None) -> dict[str, Any]:
-        with self._declarations_lock, self.store.db.transaction() as tx:
-            for t in targets:
-                tx.execute(
-                    "INSERT INTO targets(id, name, endpoint, transport, registry, title, description, version, "
-                    "repository, website, first_listed, last_listed, delisted, skip_reason) "
-                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
-                    "ON CONFLICT(id) DO UPDATE SET transport=excluded.transport, title=excluded.title, "
-                    "description=excluded.description, version=excluded.version, repository=excluded.repository, "
-                    "website=excluded.website, last_listed=excluded.last_listed, delisted=0, "
-                    "skip_reason=excluded.skip_reason",
-                    (t.id, t.name, t.endpoint, t.transport, t.registry, t.title, t.description, t.version,
-                     t.repository, t.website, now, now, t.skip_reason),
-                )
-                self.remote_schedule.add(tx, t, now)
-            # Only after a successful harvest: a registry outage must not delist everything.
-            tx.execute("UPDATE targets SET delisted=1 WHERE last_listed < ?", (now,))
-            # Curated targets have no registry entry, so nothing of theirs is declared.
-            return Store.sync_declarations(tx, [t for t in targets if t.registry != REGISTRY_CURATED], now, files)
+        """Write the harvest to ``targets``, then delist what it no longer names, then record what the
+        entries declare.
+
+        The listing goes in batches of SYNC_TARGETS_BATCH rows, each its own transaction. It was one
+        transaction for the whole harvest: with 118,000 entries it kept every row of ``targets`` locked
+        for about four minutes, and a reading committed meanwhile (the remote poll runs on its own
+        clock) waited for its row until Postgres's statement timeout and was lost — two such errors a
+        day in the server log from 2026-11-26.
+
+        The delisting still comes only after every batch is in: a harvest that fails on the way (or a
+        process that stops) delists nothing, and the next harvest writes the listing again."""
+        with self._declarations_lock:
+            for start in range(0, len(targets), SYNC_TARGETS_BATCH):
+                with self.store.db.transaction() as tx:
+                    for t in targets[start:start + SYNC_TARGETS_BATCH]:
+                        tx.execute(
+                            "INSERT INTO targets(id, name, endpoint, transport, registry, title, description, version, "
+                            "repository, website, first_listed, last_listed, delisted, skip_reason) "
+                            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) "
+                            "ON CONFLICT(id) DO UPDATE SET transport=excluded.transport, title=excluded.title, "
+                            "description=excluded.description, version=excluded.version, "
+                            "repository=excluded.repository, website=excluded.website, "
+                            "last_listed=excluded.last_listed, delisted=0, skip_reason=excluded.skip_reason",
+                            (t.id, t.name, t.endpoint, t.transport, t.registry, t.title, t.description, t.version,
+                             t.repository, t.website, now, now, t.skip_reason),
+                        )
+                        self.remote_schedule.add(tx, t, now)
+            with self.store.db.transaction() as tx:
+                # Only after a successful harvest: a registry outage must not delist everything.
+                tx.execute("UPDATE targets SET delisted=1 WHERE last_listed < ?", (now,))
+            with self.store.db.transaction() as tx:
+                # Curated targets have no registry entry, so nothing of theirs is declared.
+                return Store.sync_declarations(tx, [t for t in targets if t.registry != REGISTRY_CURATED], now, files)
 
     def reobserve(self, keys: list[str]) -> list[dict[str, Any]]:
         """Observe the named targets again now (``histor reobserve``), by endpoint or target id,

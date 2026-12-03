@@ -49,6 +49,24 @@ def test_write_puts_the_digest_where_histor_reads_it(tmp_path, capsys):
     assert s.read_text().endswith("}\n")
 
 
+def test_the_readme_badge_printed_is_the_one_of_the_page_histor_gives_the_entry(tmp_path, capsys):
+    """A publisher gets the line to paste; the id in it is the id HISTOR computes for the same name and endpoint."""
+    from histor.registry import target_id
+
+    server = {**SERVER, "packages": [{"registryType": "pypi", "identifier": "units-mcp", "transport": {"type": "stdio"}}],
+              "remotes": [*SERVER["remotes"], {"type": "sse", "url": "https://units.example/sse"}]}
+    s, t = _files(tmp_path, server=server)
+    assert main([str(s), "--tools", str(t), "--write"]) == 0
+    out = capsys.readouterr().out
+    remote, package = target_id("io.github.example/units", "https://units.example/mcp"), target_id("io.github.example/units", "pypi:units-mcp")
+    for tid in (remote, package):
+        assert (f"  [![MCP tool definitions on HISTOR](https://histor.modelmarket.dev/badge/{tid}.svg)]"
+                f"(https://histor.modelmarket.dev/s/{tid})") in out
+    # The sse remote is listed by HISTOR and never read: no badge is offered for it.
+    assert out.count("/badge/") == 2
+    assert out.index("README badge") < out.index("wrote ")
+
+
 def test_without_write_nothing_changes_and_the_block_is_printed(tmp_path, capsys):
     s, t = _files(tmp_path)
     before = s.read_text()

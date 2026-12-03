@@ -27,7 +27,7 @@ flowchart LR
 
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/api/v1/servers?q=&state=&limit=&offset=` | index entries for remote endpoints and packages, with `total` before pagination; `state` ∈ `all`, `pinned`, `changed`, `flagged`, `unobserved` (no tool list read), `undigested` (a list read, no digest); `q` matches name, endpoint, title |
+| GET | `/api/v1/servers?q=&state=&limit=&offset=&sort=&fields=` | index entries for remote endpoints and packages, with `total` before pagination; `state` ∈ `all`, `pinned`, `changed`, `flagged`, `unobserved` (no tool list read), `undigested` (a list read, no digest); `q` matches the name, endpoint and title, and the registry description too with `fields=all`; `sort=changes` (default) puts the most-changed first, `sort=steady` the servers to rely on first: no block-tier match, read fine last time, fewest tool-set changes, pinned longest |
 | GET | `/api/v1/servers/<id>` | one target: current tool set, WARDEN matches with spans, labels, collapsed timeline, changes, 30-day client reports, tool sets the publisher declares (`declaredToolSets`, from the registry entry, a declaration file or the server card) the server card (`serverCard`), and the set the server listed after `initialize` when that is another one than the log's (`otherRevision`, the same members as in `/check`; null otherwise) |
 | GET | `/api/v1/fingerprints?endpoint=…&profile=ai-sdk` | the digests a client library computes for the recorded tools (below: a baseline for client-side fingerprints) |
 | GET | `/badge/<id>.svg` | README badge: `pinned ‹date›`, `unchanged Nd`, `changed ‹date›`, `not observed`, `not listed` |
@@ -144,8 +144,8 @@ Content-Type: application/json
   "checkedAt": "2026-09-23T10:02:11Z",
   "issuer": "did:key:z6Mk…",
   "query": { "endpoint": "…", "toolSetDigest": "sha256-…" },
-  "target": { "id": "9c7f2af79fa057b2", "page": "…/s/9c7f2af79fa057b2", "badge": "…", "lastStatus": "ok" },
-  "observed": { "toolSetDigest": "sha256-…", "unchangedSince": "…", "observations": 12, "changes": 0 },
+  "target": { "id": "9c7f2af79fa057b2", "page": "…/s/9c7f2af79fa057b2", "badge": "…", "lastStatus": "ok", "toolCount": 7 },
+  "observed": { "toolSetDigest": "sha256-…", "toolCount": 7, "unchangedSince": "…", "observations": 12, "changes": 0 },
   "match": "same",
   "note": "The tool definitions you sent are the set HISTOR currently observes at this endpoint.",
   "patternScan": { "status": "scanned", "block": 0, "advise": 1, "matches": [ … ] },
@@ -242,6 +242,34 @@ Like every declaration, a card is the operator's word: on 2026-11-02, 49 of 137 
 - **Where it shows.** `declaredToolSets[].source` is `"signed"`. `declarationFile` has `kind: "signed"`, `pointerHash`, `lastOk` / `lastError` and `statement`: the last check (`state`, `named`, `inForce` with `hash`, `format`, `issuedAt`, `expiresAt`, `key`, `toolSetDigest`, the `newer` files read, `notes`). `agreesWithObserved` says per digest whether the statement in force states what HISTOR recorded for the server now (`contract`, `extras`; `extras` is null when HISTOR's value is not in the RFC 8785 form). `/check` says "in a statement signed with its registry key" when the set sent is the stated one.
 - **What is not done.** The tool check of the format (HISTOR does not fetch a tool list for it; it shows the stated digests next to its own record). Keys published by the `dns` method: HISTOR has no TXT lookup, so such a listing is `key_lookup_failed`. One file is read per server: an entry that also names a declaration file under `dev.modelmarket.histor/tool-sets` has that file read, and the pointer is reported as not read.
 - **A check that does not pass** (`listing_mismatch`, `invalid_signature`, `expired`, `key_not_found` and the rest) is shown as a failed read with its state; what the publisher declared before is kept, not withdrawn.
+
+**The line for your README.** After the result, `histor declare` prints a badge line for each endpoint or package of
+the entry that HISTOR observes: `[![MCP tool definitions on HISTOR](https://histor.modelmarket.dev/badge/<id>.svg)](https://histor.modelmarket.dev/s/<id>)`.
+The id is the one HISTOR gives the same name and endpoint, so the link works once HISTOR lists the version.
+
+**Who declares.** `GET /declared` is a page of the servers whose publisher declares a tool set: signed statements whose
+last check passed, publisher by publisher, each with whether the signed contract digest is the tool set HISTOR reads
+now; then the unsigned declarations, counted per publisher. `GET /api/v1/declared` is the same list as JSON
+(`type` `histor.declared-index/v1`; `signed[]` with `agrees`, `declaredToolSetDigest`, `observedToolSetDigest`,
+`keyDomain`, `checkedAt`, `statement`; `unsigned[]` with `agrees`, `sets`, `since`). It records what was declared and
+what was read; it does not rate a server.
+
+## Publisher pages and the week in numbers
+
+- `GET /p/<namespace>` — the registry entries under one publisher namespace (`ai.example` of `ai.example/server`):
+  each server with its tool count, the day of the last reading, how often it changed, and whether it declares its
+  tool set. The first 300 by name; 404 for a namespace with no listed entry.
+- `GET /weekly/<year>-W<week>` — one ISO week (Monday 00:00 UTC to the next) in counts of records: tool-definition
+  changes and the servers they were at, how many of those servers changed with no version moving (none of the
+  versions HISTOR knows for the server — registry entry, package, what the server reports — differed across the
+  change), servers listed and read for the first time, changes outside the digested fields, and the ten servers
+  with the most changes. A finished week is counted once and kept. `GET /weekly` is the last finished week;
+  `GET /api/v1/weekly/<year>-W<week>` the same numbers as JSON (`type` `histor.week/v1`, `complete`).
+- `GET /weekly/feed.xml` — Atom, one entry per finished week, newest first.
+
+These pages are plain HTML inside the desk shell, in English. `sitemap.xml` names them (`sitemap-publishers.xml`
+lists the namespaces with at least two servers read), and every server page carries schema.org data for the page,
+the server and its publisher.
 
 ## A baseline for client-side fingerprints
 

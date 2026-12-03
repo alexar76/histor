@@ -18,7 +18,7 @@ from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from html import escape as html_escape
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 from xml.sax.saxutils import escape as xml_escape
 
@@ -40,6 +40,7 @@ from histor import (
     watch_paid,
 )
 from histor import instructions as instructions_mod
+from histor import pages as pages_mod
 from histor import signed_revisions as signed_revisions_mod
 from histor.check import MAX_MATCHES, CheckError, other_revision_public
 from histor.checkpoint import (
@@ -140,6 +141,37 @@ async def read_bounded_body(request: Request, limit: int) -> bytes:
 
 
 SPA_ROUTES = ("/", "/servers", "/changes", "/log", "/check", "/about", "/stats", "/watch")
+# Titles and descriptions already written in the desk shell (nav, i18n.js, footer).
+# Each route keeps one document; nothing here is a page per change type or per server.
+DESK_ROUTE_META = {
+    "/servers": (
+        "Servers · HISTOR",
+        "The index lists remote endpoints and packages tracked by HISTOR, including curated entries. "
+        "“Observed” means HISTOR recorded the entry’s tool definitions.",
+    ),
+    "/changes": (
+        "Tool-definition changes · HISTOR",
+        "Tool-definition changes HISTOR observed, newest first. A change is a date and a diff, not an accusation.",
+    ),
+    "/log": (
+        "Log · HISTOR",
+        "The log is an RFC 9162 Merkle tree over every label ever issued. A signed tree head commits to its "
+        "size and root; a consistency proof shows a later head extends an earlier one.",
+    ),
+    "/check": (
+        "Check your tool set · HISTOR",
+        "Paste the tools your client received from a server. HISTOR compares their MTL/1 digest with what it "
+        "observed at that endpoint and answers, signed. Nothing but the digest is stored, and only if you tick the box.",
+    ),
+    "/about": (
+        "ἵστωρ — the one who knows because they saw · HISTOR",
+        "A public, append-only record of what MCP servers advertised, and when it changed.",
+    ),
+    "/stats": (
+        "State of MCP · HISTOR",
+        "Registry figures are from the last completed crawl. The current index includes remote endpoints and packages.",
+    ),
+}
 MONGODB_GUIDE = "/mongodb-mcp-read-only-tools.html"
 VC_MEDIA = "application/vc"
 
@@ -357,7 +389,12 @@ def _server_prerender(t: dict[str, Any], tools_json: str | None, lang: str, chan
             out.append("<li>" + copy["more"].format(count=len(tools) - PRERENDER_TOOLS) + "</li>")
         out.append("</ul>")
     details = copy["details"].format(api=f'<code>/api/v1/servers/{t["id"]}</code>')
-    out.append(f'<p class="faint">{details}</p></div>')
+    out.append(f'<p class="faint">{details}</p>')
+    namespace = pages_mod.namespace_of(str(t["name"]))
+    if "/" in str(t["name"]) and pages_mod.NAMESPACE.fullmatch(namespace):
+        # The publisher's other servers: a link a crawler can follow from every server page.
+        out.append(f'<p class="faint"><a href="/p/{_shown(namespace, 200)}">{_shown(namespace, 200)}</a></p>')
+    out.append("</div>")
     return "".join(out)
 
 
@@ -570,6 +607,31 @@ def create_app(services: Services) -> FastAPI:
 
     index_file = settings.landing_dir / "index.html"
 
+    def _stamp_route_meta(html: str, *, title: str, description: str, canonical: str) -> str:
+        """Give one desk route its own title, description and canonical. Copy is constant."""
+        quote = {'"': "&quot;"}
+        safe_title = xml_escape(title)
+        safe_desc = xml_escape(description, quote)
+        safe_url = xml_escape(canonical)
+        html = re.sub(r"<title>.*?</title>", lambda _: f"<title>{safe_title}</title>", html, count=1, flags=re.S)
+        html = re.sub(
+            r'<meta name="description" content="[^"]*"/>',
+            f'<meta name="description" content="{safe_desc}"/>',
+            html, count=1,
+        )
+        html = re.sub(
+            r'<link rel="canonical" href="[^"]*"/>',
+            f'<link rel="canonical" href="{safe_url}"/>',
+            html, count=1,
+        )
+        for key, value in (("og:title", safe_title), ("og:description", safe_desc), ("og:url", safe_url)):
+            html = re.sub(
+                rf'<meta property="{key}" content="[^"]*"/>',
+                f'<meta property="{key}" content="{value}"/>',
+                html, count=1,
+            )
+        return html
+
     def _desk_shell(request: Request, *, desk_first: bool = False) -> Response:
         """The desk. One file serves both the service and GitHub Pages: relative asset paths
         work under /histor/ on Pages, and here a <base href="/"> makes them resolve from /s/<id>."""
@@ -609,6 +671,14 @@ def create_app(services: Services) -> FastAPI:
                 '<div id="view" aria-live="polite"></div>',
                 '<div id="view" aria-live="polite">' + _safe_view_html(card) + "</div>",
                 1,
+            )
+            page = _stamp_route_meta(
+                page, title=title, description=lead, canonical=settings.public_base + path,
+            )
+        elif path in DESK_ROUTE_META:
+            route_title, route_desc = DESK_ROUTE_META[path]
+            page = _stamp_route_meta(
+                page, title=route_title, description=route_desc, canonical=settings.public_base + path,
             )
         return Response(page, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
@@ -661,6 +731,16 @@ def create_app(services: Services) -> FastAPI:
                           page)
             page = re.sub(r'<link rel="canonical" href="[^"]*"/>',
                           lambda _: f'<link rel="canonical" href="{xml_escape(alternates[lang])}"/>', page, count=1)
+            page = re.sub(
+                r'<meta property="og:title" content="[^"]*"/>',
+                lambda _: f'<meta property="og:title" content="{xml_escape(label, {chr(34): "&quot;"})} · HISTOR"/>',
+                page, count=1,
+            )
+            page = re.sub(
+                r'<meta property="og:url" content="[^"]*"/>',
+                lambda _: f'<meta property="og:url" content="{xml_escape(alternates[lang])}"/>',
+                page, count=1,
+            )
         page = page.replace('<div id="view" aria-live="polite"></div>',
                             f'<div id="view" aria-live="polite">{_safe_view_html(record)}</div>', 1)
         return Response(page, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
@@ -727,7 +807,144 @@ def create_app(services: Services) -> FastAPI:
             record = _server_prerender(t, tools, lang, latest[0] if latest else None)
         html = html.replace('<div id="view" aria-live="polite"></div>',
                             f'<div id="view" aria-live="polite">{_safe_view_html(record)}</div>', 1)
+        # schema.org for this server (the page, the server, its publisher as breadcrumb): after the site's own block.
+        html = html.replace("</head>", '<script type="application/ld+json">'
+                            + pages_mod.server_jsonld(t, settings.public_base) + "</script></head>", 1)
         return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
+
+    # -- pages rendered whole on the server (histor.pages) -----------------------------------
+    # Who declares their tool sets, one page per publisher namespace, the week in numbers. English only.
+
+    page_cache: dict[str, tuple[float, Any]] = {}
+    page_cache_lock = threading.Lock()
+
+    def _cached(key: str, ttl_s: float, make: Any) -> Any:
+        now = time.monotonic()
+        with page_cache_lock:
+            hit = page_cache.get(key)
+            if hit and now - hit[0] < ttl_s:
+                return hit[1]
+        value = make()
+        with page_cache_lock:
+            if len(page_cache) > 2000:
+                page_cache.clear()
+            page_cache[key] = (now, value)
+        return value
+
+    def _now() -> str:
+        return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def _whole_page(request: Request, page: pages_mod.Page, path: str) -> Response:
+        html = _desk_shell(request, desk_first=True).body.decode("utf-8")
+        url = settings.public_base + path
+        html = _stamp_route_meta(html, title=page.title, description=page.description, canonical=url)
+        # One language: every hreflang alternate is this page.
+        html = re.sub(r'<link rel="alternate" hreflang="([^"]+)" href="[^"]*"/>',
+                      lambda m: f'<link rel="alternate" hreflang="{xml_escape(m[1])}" href="{xml_escape(url)}"/>', html)
+        html = html.replace('<div id="view" aria-live="polite"></div>',
+                            f'<div id="view" aria-live="polite">{_safe_view_html(page.html)}</div>', 1)
+        return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "public, max-age=300"})
+
+    def _declared_rows() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        return _cached("declared", 300, lambda: (store.signed_declarations(), store.registry_declarations()))
+
+    @app.api_route("/declared", methods=["GET", "HEAD"], include_in_schema=False)
+    def declared_page(request: Request) -> Response:
+        signed, declared = _declared_rows()
+        return _whole_page(request, pages_mod.declared_page(signed, declared, _now()), "/declared")
+
+    @app.get("/api/v1/declared")
+    def declared_index() -> dict[str, Any]:
+        """Servers whose publisher declares a tool set: signed statements that verify, and unsigned
+        declarations, each with whether the declared digest is the one HISTOR reads now."""
+        signed, declared = _declared_rows()
+        return pages_mod.declared_json(signed, declared, _now())
+
+    @app.api_route("/p/{namespace}", methods=["GET", "HEAD"], include_in_schema=False)
+    def publisher_page(request: Request, namespace: str) -> Response:
+        if not pages_mod.NAMESPACE.fullmatch(namespace):
+            raise HTTPException(status_code=404, detail="unknown publisher")
+        rows, total = _cached(f"p:{namespace}", 300, lambda: store.publisher_targets(namespace, pages_mod.PUBLISHER_ROWS))
+        if not total:
+            raise HTTPException(status_code=404, detail="unknown publisher")
+        signed, declared = _declared_rows()
+        verified = {r["id"] for r in pages_mod.verified_rows(signed)}
+        page = pages_mod.publisher_page(namespace, rows, total, {r["id"] for r in declared}, verified)
+        return _whole_page(request, page, f"/p/{namespace}")
+
+    FIRST_WEEK = (2026, 39)   # the log's first observations are of 2026-09-23
+
+    def _week(slug: str, *, count: bool = True) -> tuple[dict[str, Any] | None, bool]:
+        """The numbers of an ISO week and whether it is over. A finished week is counted once and kept
+        (counting takes seconds on the production log); with ``count=False`` a week not yet counted is None."""
+        bounds = pages_mod.week_bounds(slug)
+        m = pages_mod.WEEK.fullmatch(slug)
+        if not bounds or not m or (int(m[1]), int(m[2])) < FIRST_WEEK:
+            raise HTTPException(status_code=404, detail="no such week")
+        start, end = bounds
+        now = _now()
+        if start > now:
+            raise HTTPException(status_code=404, detail="that week has not begun")
+        complete = end <= now
+        if not complete:
+            return _cached(f"week:{slug}", 600, lambda: store.week_numbers(start, end)), False
+        key = f"weekly.numbers/1:{slug}"
+
+        def load() -> dict[str, Any]:
+            kept = store.get_meta(key)
+            if kept:
+                return json.loads(kept)
+            numbers = store.week_numbers(start, end)
+            store.set_meta_value(key, json.dumps(numbers, ensure_ascii=False))
+            return numbers
+        if not count:
+            kept = store.get_meta(key)
+            return (json.loads(kept) if kept else None), True
+        return _cached(f"week:{slug}", 86400, load), True
+
+    def _week_response(request: Request, slug: str) -> Response:
+        numbers, complete = _week(slug)
+        earlier = [w for w in pages_mod.previous_weeks(slug, 9)[1:]
+                   if (int(w[:4]), int(w[6:])) >= FIRST_WEEK]
+        start = datetime.strptime(numbers["until"], "%Y-%m-%dT%H:%M:%SZ")
+        later = pages_mod.week_slug(start.date()) if numbers["until"] <= _now() else None
+        page = pages_mod.week_page(slug, numbers, complete=complete, earlier=earlier, later=later)
+        return _whole_page(request, page, f"/weekly/{slug}")
+
+    @app.api_route("/weekly", methods=["GET", "HEAD"], include_in_schema=False)
+    def weekly_latest(request: Request) -> Response:
+        return _week_response(request, pages_mod.last_complete_week(datetime.now(UTC)))
+
+    @app.get("/weekly/feed.xml", include_in_schema=False)
+    def weekly_feed() -> Response:
+        last = pages_mod.last_complete_week(datetime.now(UTC))
+        slugs = [w for w in pages_mod.previous_weeks(last, 8) if (int(w[:4]), int(w[6:])) >= FIRST_WEEK]
+        # The newest week is counted here if nobody has asked for it yet; older ones appear in the feed
+        # once counted (their pages count them), so one request never counts eight weeks.
+        weeks = [(slug, numbers) for i, slug in enumerate(slugs)
+                 if (numbers := _week(slug, count=i == 0)[0]) is not None]
+        return Response(pages_mod.week_feed(settings.public_base, weeks), media_type="application/atom+xml",
+                        headers={"Cache-Control": "public, max-age=3600"})
+
+    @app.api_route("/weekly/{slug}", methods=["GET", "HEAD"], include_in_schema=False)
+    def weekly_page(request: Request, slug: str) -> Response:
+        return _week_response(request, slug)
+
+    @app.get("/api/v1/weekly/{slug}")
+    def weekly_numbers(slug: str) -> dict[str, Any]:
+        """Counts of what the log recorded in one ISO week (``2026-W48``), Monday 00:00 UTC to the next."""
+        numbers, complete = _week(slug)
+        return {"type": "histor.week/v1", "week": slug, "complete": complete, **numbers}
+
+    def _publisher_pages() -> list[tuple[str, int]]:
+        return _cached("publishers", 6 * 3600, lambda: pages_mod.publisher_namespaces(store.observed_names()))
+
+    @app.get("/sitemap-publishers.xml", include_in_schema=False)
+    def sitemap_publishers() -> Response:
+        urls = "".join(f"<url><loc>{xml_escape(settings.public_base)}/p/{xml_escape(ns)}</loc></url>"
+                       for ns, _count in _publisher_pages()[:40_000])
+        return Response(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
+                        media_type="application/xml")
 
     SITEMAP_PAGE = 40_000
 
@@ -746,13 +963,17 @@ def create_app(services: Services) -> FastAPI:
         pages = max(1, -(-store.count_observed_targets() // SITEMAP_PAGE))
         items = "".join(f"<sitemap><loc>{xml_escape(settings.public_base)}/sitemap-{n}.xml</loc></sitemap>" for n in range(pages))
         return Response('<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-                        f"<sitemap><loc>{xml_escape(settings.public_base)}/sitemap-site.xml</loc></sitemap>{items}</sitemapindex>",
+                        f"<sitemap><loc>{xml_escape(settings.public_base)}/sitemap-site.xml</loc></sitemap>"
+                        f"<sitemap><loc>{xml_escape(settings.public_base)}/sitemap-publishers.xml</loc></sitemap>{items}</sitemapindex>",
                         media_type="application/xml")
 
     @app.get("/sitemap-site.xml", include_in_schema=False)
     def sitemap_site() -> Response:
         routes = SPA_ROUTES + ((MONGODB_GUIDE,) if mongodb_guide.is_file() else ())
         routes += tuple(r for r in settings.sitemap_extra if r not in routes)
+        last = pages_mod.last_complete_week(datetime.now(UTC))
+        routes += ("/declared", "/weekly") + tuple(
+            f"/weekly/{w}" for w in pages_mod.previous_weeks(last, 26) if (int(w[:4]), int(w[6:])) >= FIRST_WEEK)
         urls = "".join(f"<url><loc>{xml_escape(settings.public_base)}{xml_escape(r)}</loc></url>" for r in routes)
         return Response(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
                         media_type="application/xml")
@@ -969,9 +1190,15 @@ def create_app(services: Services) -> FastAPI:
 
     @app.get("/api/v1/servers")
     def servers(q: str = Query("", max_length=200), state: str = Query("all", max_length=20),
-                limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=10_000_000)) -> dict[str, Any]:
-        total, rows = store.search_targets(q.replace("\x00", "").strip(), state=state, limit=limit, offset=offset)
-        return {"total": total, "offset": offset, "limit": limit, "servers": [target_summary(r) for r in rows]}
+                limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=10_000_000),
+                sort: Literal["changes", "steady"] = "changes",
+                fields: Literal["names", "all"] = "names") -> dict[str, Any]:
+        # fields=all also searches the registry description; sort=steady puts the servers an agent can
+        # rely on first (store.search_targets).
+        total, rows = store.search_targets(q.replace("\x00", "").strip(), state=state, limit=limit, offset=offset,
+                                           sort=sort, in_description=fields == "all")
+        return {"total": total, "offset": offset, "limit": limit, "sort": sort,
+                "servers": [target_summary(r) for r in rows]}
 
     @app.get("/api/v1/servers/{target_id}")
     def server(target_id: str, approval_relaxing: bool = False,

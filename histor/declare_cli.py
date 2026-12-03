@@ -26,6 +26,9 @@ others stay, and so does a declaration file named under ``url``. ``--only`` drop
 If the entry also lists its tools under ``tools`` in the same metadata, by name, the command says when those names
 differ from the ones the server serves; it does not change that list.
 
+After the result the command prints a README badge line for each endpoint or package of the entry that HISTOR
+observes: the image is the server's state in the public log and the link is its page there.
+
 Exit codes: 0 done (or, with ``--check``, server.json declares the set the server serves); 1 ``--check`` found
 server.json behind; 2 the server.json or the tool list could not be read.
 """
@@ -39,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from histor.declared import FIELD, MAX_SETS, PUBLISHER_PROVIDED, _when, declared_tool_sets
+from histor.registry import targets_from_servers
 from histor.subject import MtlError, tool_set_digest
 from histor.toolcost_cli import SourceError, tools_from_json, tools_from_stdio, tools_from_url
 
@@ -116,6 +120,18 @@ def names_note(provided: Any, tools: list[Any]) -> str | None:
     return "; ".join(parts)
 
 
+HISTOR_PAGES = "https://histor.modelmarket.dev"
+
+
+def badge_lines(server: dict[str, Any]) -> list[str]:
+    """README lines for this server.json: one badge per endpoint or package HISTOR observes from the entry,
+    linked to its page in the public log. The ids are the ones HISTOR gives the same entry, computed the
+    same way (histor.registry.targets_from_servers), so the links work as soon as HISTOR lists the version."""
+    targets = [t for t in targets_from_servers([server], observe_packages=True) if not t.skip_reason]
+    return [f"[![MCP tool definitions on HISTOR]({HISTOR_PAGES}/badge/{t.id}.svg)]({HISTOR_PAGES}/s/{t.id})"
+            for t in targets[:4]]
+
+
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="histor declare", description=__doc__.split("\n\n")[0])
     p.add_argument("server_json", metavar="SERVER_JSON", help="the server.json you publish with mcp-publisher")
@@ -177,6 +193,11 @@ def main(argv: list[str]) -> int:
     print(f"{change}: {digest} ({len(entries)} tools){' when ' + when if when else ''}")
     if note:
         print(f"note: {note}")
+    badges = badge_lines(server)
+    if badges:
+        print("README badge (what the public log observes at this server; live once HISTOR lists the entry):")
+        for line in badges:
+            print("  " + line)
     if args.write:
         if change != "unchanged":
             out = json.dumps(server, ensure_ascii=False, indent=_indent(text))

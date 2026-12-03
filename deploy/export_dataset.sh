@@ -144,6 +144,13 @@ first_of_month=1
 for other in "$DIR"/"${day:0:7}"-??; do
   [[ -d "$other" && "$(basename "$other")" < "$day" ]] && first_of_month=0
 done
+# The same snapshot becomes the month's version of the Kaggle dataset when the host is set up for it
+# (deploy/upload_kaggle.sh). It runs as its own unit: the upload is several gigabytes and this
+# service should not wait for it.
+if [[ $first_of_month -eq 1 && -x /usr/local/sbin/histor-upload-kaggle && -r /etc/histor-kaggle/access_token ]]; then
+  systemd-run --quiet --collect --unit "histor-upload-kaggle-$day" /usr/local/sbin/histor-upload-kaggle "$DIR/$day" \
+    || echo "Kaggle upload not started; run histor-upload-kaggle $DIR/$day" >&2
+fi
 if [[ $first_of_month -eq 1 && -x /usr/local/sbin/histor-notify ]]; then
   /usr/local/sbin/histor-notify "$(/usr/local/sbin/histor-zenodo-reminder --message "$day")" \
     || echo "Telegram reminder not sent" >&2

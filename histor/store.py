@@ -217,16 +217,24 @@ class Store:
         with self.db.read() as tx:
             return tx.execute("SELECT * FROM targets ORDER BY name, endpoint")
 
-    def search_targets(self, q: str, *, state: str, limit: int, offset: int) -> tuple[int, list[dict[str, Any]]]:
+    def search_targets(self, q: str, *, state: str, limit: int, offset: int, sort: str = "changes",
+                       in_description: bool = False) -> tuple[int, list[dict[str, Any]]]:
+        """Listed servers whose name, endpoint or title holds ``q`` (and the registry description, with
+        ``in_description``), in one of two orders.
+
+        ``changes`` (the default, as before): pinned first, the most-changed first. ``steady``: what an
+        agent looking for a server to rely on wants first, for 2026-12-03's mcp.find: pinned, no
+        block-tier pattern match, read fine the last time, the fewest tool-set changes, pinned the
+        longest. Fewest changes, not most reads: a server that changes is read every 30 minutes
+        (remote_schedule), so its read count grows with its churn.
+        """
         where = ["delisted = 0"]
         args: list[Any] = []
         if q:
             needle = "%" + q.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            where.append(
-                "(LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(endpoint) LIKE ? ESCAPE '\\' "
-                "OR LOWER(COALESCE(title, '')) LIKE ? ESCAPE '\\')"
-            )
-            args += [needle, needle, needle]
+            fields = ["name", "endpoint", "COALESCE(title, '')"] + (["COALESCE(description, '')"] if in_description else [])
+            where.append("(" + " OR ".join(f"LOWER({f}) LIKE ? ESCAPE '\\'" for f in fields) + ")")
+            args += [needle] * len(fields)
         state_sql = {
             # Pinned = a tool-set digest on record. A set HISTOR could not digest has a names-only
             # descriptor (current_subject) but nothing a client could be compared with: that is
@@ -243,10 +251,15 @@ class Store:
         clause = " AND ".join(where)
         with self.db.read() as tx:
             total = int(tx.one(f"SELECT COUNT(*) AS n FROM targets WHERE {clause}", args)["n"])
+            order = {
+                "changes": "CASE WHEN current_toolset IS NULL THEN 1 ELSE 0 END, changes DESC, name, endpoint",
+                "steady": ("CASE WHEN current_toolset IS NULL THEN 1 ELSE 0 END, "
+                           "CASE WHEN COALESCE(block_matches, 0) > 0 THEN 1 ELSE 0 END, "
+                           "CASE WHEN last_status = 'ok' THEN 0 ELSE 1 END, "
+                           "changes, first_pinned, name, endpoint"),
+            }[sort]
             rows = tx.execute(
-                f"SELECT * FROM targets WHERE {clause} "
-                "ORDER BY CASE WHEN current_toolset IS NULL THEN 1 ELSE 0 END, changes DESC, name, endpoint "
-                "LIMIT ? OFFSET ?",
+                f"SELECT * FROM targets WHERE {clause} ORDER BY {order} LIMIT ? OFFSET ?",  # noqa: S608 - fixed text, values bound
                 [*args, limit, offset],
             )
         return total, rows
@@ -859,6 +872,87 @@ class Store:
             # detail of the last check that produced one.
             ("kind", "signed" if pointer else None), ("pointerHash", pointer["hash"] if pointer else None),
             ("statement", json.loads(row["statement"]) if row["statement"] else None)) if v is not None}
+
+    # -- pages beside the desk (histor.pages) -------------------------------------------
+
+    def signed_declarations(self) -> list[dict[str, Any]]:
+        """Listed targets whose registry entry points at a signed statement, with the last check of it
+        (histor.signed_declaration) and what HISTOR itself reads there."""
+        with self.db.read() as tx:
+            rows = tx.execute(
+                "SELECT t.id, t.name, t.endpoint, t.title, t.version, t.current_toolset, t.current_count, t.last_ok, "
+                "u.url, u.last_ok AS file_ok, u.statement FROM declaration_urls u JOIN targets t ON t.id = u.target_id "
+                "WHERE t.delisted = 0 AND u.pointer IS NOT NULL AND u.statement IS NOT NULL ORDER BY t.name, t.endpoint")
+        return [dict(r) for r in rows]
+
+    def registry_declarations(self) -> list[dict[str, Any]]:
+        """Listed targets with a tool set declared by the publisher and in force now — in the registry entry, the
+        file it names or a signed statement, not a server card. One row per target: how many sets, and whether
+        one of them is the set HISTOR reads."""
+        with self.db.read() as tx:
+            rows = tx.execute(
+                "SELECT t.id, t.name, t.endpoint, t.title, t.version, t.current_toolset, t.current_count, "
+                "COUNT(*) AS sets, MAX(CASE WHEN d.toolset = t.current_toolset THEN 1 ELSE 0 END) AS agrees, "
+                "MIN(d.first_declared) AS since FROM declared_toolsets d JOIN targets t ON t.id = d.target_id "
+                "WHERE t.delisted = 0 AND d.withdrawn_at IS NULL AND COALESCE(d.source, 'registry') <> 'card' "
+                "GROUP BY t.id, t.name, t.endpoint, t.title, t.version, t.current_toolset, t.current_count "
+                "ORDER BY t.name, t.endpoint")
+        return [dict(r) for r in rows]
+
+    def publisher_targets(self, namespace: str, limit: int = 300) -> tuple[list[dict[str, Any]], int]:
+        """Listed targets whose name starts with ``namespace/``, by name, and how many there are in all."""
+        pattern = namespace.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
+        with self.db.read() as tx:
+            rows = tx.execute(
+                "SELECT id, name, endpoint, title, transport, version, last_status, current_toolset, current_count, "
+                "first_pinned, unchanged_since, last_ok, changes FROM targets "
+                "WHERE delisted = 0 AND name LIKE ? ESCAPE '\\' ORDER BY name, endpoint", (pattern,))
+        # LIKE ignores ASCII case on SQLite and not on Postgres: the prefix is checked here, the same on both.
+        # One pass gives the rows and their number; the largest namespace has a few thousand entries.
+        found = [dict(r) for r in rows if str(r["name"]).startswith(namespace + "/")]
+        return found[:limit], len(found)
+
+    def observed_names(self) -> list[str]:
+        """Names of the listed targets HISTOR has a tool set for (for the list of publisher pages)."""
+        with self.db.read() as tx:
+            return [r["name"] for r in tx.execute(
+                "SELECT name FROM targets WHERE delisted = 0 AND current_toolset IS NOT NULL")]
+
+    def week_numbers(self, start: str, end: str, top: int = 10) -> dict[str, Any]:
+        """What the log recorded from *start* (inclusive) to *end* (exclusive), both UTC timestamps.
+        Counts of records, nothing derived: a change is a date and a diff. Four queries, each one pass:
+        on the production log a week is about 50,000 changes and takes a few seconds, so a finished
+        week is counted once and kept (app keeps it under ``weekly.numbers/…`` in meta)."""
+        moved = " OR ".join(f"({a} IS NOT NULL AND {b} IS NOT NULL AND {a} <> {b})" for a, b in (
+            ("from_package_version", "to_package_version"), ("from_server_version", "to_server_version"),
+            ("from_registry_version", "to_registry_version")))
+        with self.db.read() as tx:
+            # "No version moving": none of the versions HISTOR knows for the server differs across the change.
+            per_target = tx.execute(
+                f"SELECT target_id, COUNT(*) AS n, SUM(CASE WHEN {moved} THEN 0 ELSE 1 END) AS unversioned "  # noqa: S608 - fixed column names
+                "FROM changes WHERE observed_at >= ? AND observed_at < ? GROUP BY target_id", (start, end))
+            leaders = sorted(((r["target_id"], int(r["n"])) for r in per_target), key=lambda kv: (-kv[1], kv[0]))[:top]
+            names = {}
+            for tid, _count in leaders:
+                t = tx.one("SELECT id, name, title FROM targets WHERE id=?", (tid,))
+                if t:
+                    names[tid] = dict(t)
+            firsts = tx.one(
+                "SELECT SUM(CASE WHEN first_listed >= ? AND first_listed < ? THEN 1 ELSE 0 END) AS listed, "
+                "SUM(CASE WHEN first_pinned >= ? AND first_pinned < ? THEN 1 ELSE 0 END) AS pinned FROM targets",
+                (start, end, start, end)) or {}
+            extras = tx.one("SELECT COUNT(*) AS n, COUNT(DISTINCT target_id) AS servers FROM extras_changes "
+                            "WHERE observed_at >= ? AND observed_at < ?", (start, end)) or {}
+        return {
+            "from": start, "until": end,
+            "changes": sum(int(r["n"]) for r in per_target), "serversChanged": len(per_target),
+            "changesWithoutVersionChange": sum(int(r["unversioned"] or 0) for r in per_target),
+            "serversChangedWithoutVersionChange": sum(1 for r in per_target if int(r["unversioned"] or 0)),
+            "firstListed": int(firsts.get("listed") or 0), "firstRead": int(firsts.get("pinned") or 0),
+            "extrasChanges": int(extras.get("n") or 0), "serversWithExtrasChanges": int(extras.get("servers") or 0),
+            "mostChanged": [{"id": tid, "changes": n, "name": names[tid]["name"], "title": names[tid]["title"]}
+                            for tid, n in leaders if tid in names],
+        }
 
     # -- client reports -------------------------------------------------------------
 

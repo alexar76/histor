@@ -236,8 +236,11 @@ function approvalFilterRequested() {
   const value = new URLSearchParams(location.search).getAll("approval_relaxing").at(-1);
   return /^(1|on|t|true|y|yes)$/i.test(value || "");
 }
+// Pages the server renders whole (histor/pages.py): who declares their tool sets, a publisher's
+// servers, the week in numbers. The desk shows them as they came and loads nothing over them.
+const SERVER_PAGE = /^\/(declared|weekly(\/[^/]+)?|p\/[^/]+)$/;
 function deskFirst(route) {
-  return route === "/watch" || route === "/check" || route.startsWith("/s/") ||
+  return route === "/watch" || route === "/check" || route.startsWith("/s/") || SERVER_PAGE.test(route) ||
     (route === "/changes" && approvalFilterRequested());
 }
 function go(route, push = true) {
@@ -292,6 +295,7 @@ function render() {
     a.classList.toggle("on", r !== "/" && (route === r || (r === "/servers" && route.startsWith("/s/"))));
   });
   const keepPrerender = renderToken === 0 && view.hasChildNodes();
+  if (SERVER_PAGE.test(route) && keepPrerender) { renderToken++; return; }
   const token = ++renderToken;
   const done = (node) => { if (token === renderToken) view.replaceChildren(node); };
   if (!keepPrerender) view.replaceChildren(el("p", { class: "muted", text: t("js_loading") }));

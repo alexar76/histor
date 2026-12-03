@@ -282,6 +282,11 @@ class Checker:
                 "lastStatus": target["last_status"],
                 "listed": not target["delisted"],
             }
+            if target["current_count"] is not None and (target["current_toolset"] or target["current_subject"]):
+                # The number in observed.toolCount, given here too. A page another operator built on this
+                # answer (minia2a.uk, November 2026) reads the count from `target`, beside name and
+                # lastStatus, and showed none; a reader who looks for it among the server's facts finds it.
+                result["target"]["toolCount"] = target["current_count"]
             if target.get("package_version"):
                 result["target"]["packageVersion"] = target["package_version"]
             card = self.store.server_card(target["id"])
@@ -355,14 +360,10 @@ class Checker:
                 # SUPP-06 digests the raw tools/list members, not the MTL/1 digest of them.
                 raw_tools = body["tools"] if isinstance(body.get("tools"), list) and digest_error is None else None
                 match = signed_revisions.match_client_tools(envelope, raw_tools)
-                alerts: list[str] = []
-                if raw_tools is not None and match == "different" and target.get("name"):
-                    # Case (f): served digest is not among the publisher's signed revisions.
-                    from histor import revision_monitor
-                    alerts = revision_monitor.observe_tools(
-                        self.store, self.key, server=target["name"], target_id=target["id"],
-                        tools=raw_tools,
-                    )
+                # Case (f): the list the caller sent is not among the publisher's signed revisions. The caller is
+                # told so; nothing is recorded. A list anyone can post is not something HISTOR saw, so it must
+                # not become a signed security event in the public feeds (it did until 2026-12-02).
+                alerts = ["unsigned_digest"] if raw_tools is not None and match == "different" else []
                 result["signedRevision"] = signed_revisions.public(
                     signed_row, match=match, alerts=alerts or None,
                 )

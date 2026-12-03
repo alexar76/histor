@@ -1,5 +1,25 @@
 # Changelog
 
+## Next release
+
+- **Server search for an agent picking a server: `sort=steady` and `fields=all`.** `/api/v1/servers?sort=steady` puts
+  pinned servers with no block-tier match, read fine the last time, with the fewest tool-set changes and pinned the
+  longest first (the default `sort=changes` keeps the old order); `fields=all` also searches the registry
+  description. The answer names its `sort`. modelmarket.dev's `find_server` tool reads it.
+- **Who declares, publisher pages, the week in numbers.** `/declared` (and `/api/v1/declared`) lists the servers
+  whose publisher declares a tool set, signed statements first, each with whether it agrees with HISTOR's reading.
+  `/p/<namespace>` is one publisher's servers. `/weekly/<year>-W<week>` counts a week of the log (changes, servers
+  changed, how many with no version moving, first listings and readings), with `/weekly/feed.xml` and
+  `/api/v1/weekly/…`. All three are in the sitemap; server pages carry schema.org data and link to their publisher.
+- **`/check`: `target.toolCount`.** The count that is in `observed.toolCount`, also among the target's facts.
+- **`histor declare` prints a README badge line** for each endpoint or package of the entry HISTOR observes.
+- **The registry listing is written in batches** (500 rows a transaction). One transaction for the daily harvest
+  held every row of `targets` for minutes and a remote reading committed meanwhile was lost to the statement timeout.
+- **A registry version published after the daily harvest is taken within the hour**, and a server card that lists
+  other tool names than the endpoint's own card names is not recorded as that endpoint's declaration.
+- **Deploy: a monthly Kaggle version of the dataset** (`deploy/upload_kaggle.sh`), started for the first snapshot of
+  a calendar month.
+
 ## 0.13.1 — 2026-12-01
 
 - **Hardening of the web pages.** The prerendered server page and card pass through an allowlist sanitiser
