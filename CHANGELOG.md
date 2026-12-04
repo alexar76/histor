@@ -1,6 +1,6 @@
 # Changelog
 
-## Next release
+## 0.14.0 — 2026-12-03
 
 - **Server search for an agent picking a server: `sort=steady` and `fields=all`.** `/api/v1/servers?sort=steady` puts
   pinned servers with no block-tier match, read fine the last time, with the fewest tool-set changes and pinned the
