@@ -205,6 +205,8 @@ export default {
   js_h_changes: "变更",
   js_latest_change: "最近观测到的变更",
   js_server_diff: "查看工具定义的差异",
+  js_delivery_note: "vet402 记录独立 x402 付费端点的交付情况。记录可能包含此次 MCP 变更前后的尝试。",
+  js_delivery_record: "在 vet402 查看交付记录",
   js_server_proof: "包含证明",
   js_server_atom: "订阅变更（Atom）",
   js_server_check: "检查已记录的工具集",

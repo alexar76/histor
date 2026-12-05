@@ -170,6 +170,26 @@ curl -sS "https://histor.modelmarket.dev/api/v1/log/proof/consistency?first=1000
 Todos los endpoints están en [docs/api.es.md](docs/api.es.md). Cómo auditar el registro sin confiar
 en HISTOR se explica en [docs/log.es.md](docs/log.es.md); el formato en sí (entrada de la hoja, árbol, cabeza firmada, regla de verificación) está especificado en [docs/spec/transparency-log.md](docs/spec/transparency-log.md) (resumen: [docs/spec/README.es.md](docs/spec/README.es.md)) con vectores normativos en [test-vectors/](test-vectors/). El funcionamiento interno está en [docs/architecture.es.md](docs/architecture.es.md).
 
+### Resultados por paquete en SARIF; registros de otros proyectos
+
+```bash
+histor sarif pypi:geoproje-mcp > geoproje.sarif   # la respuesta firmada de HISTOR sobre un paquete, en SARIF 2.1.0
+```
+
+`histor sarif npm:<nombre>|pypi:<nombre>` convierte la respuesta firmada de la comprobación de HISTOR en SARIF 2.1.0
+para un registro que guarda los resultados de otras herramientas junto al resumen (digest) de un artefacto (pensado
+para `canari-ingest-sarif` de Canari). Verifica la firma de la respuesta y solo nombra el artefacto cuando no hay
+ambigüedad: el tarball de npm, cotejado con `dist.integrity` y resumido con SHA-256, o la wheel `*-none-any` de PyPI;
+en otro caso se niega. Las coincidencias de patrones y lo que hizo el paquete en el sandbox pasan a ser resultados
+con `security-severity`; una coincidencia de nivel `advise` queda por debajo de 7.0. Una coincidencia es un motivo
+para leer la definición, no un hecho comprobado.
+
+HISTOR también audita los registros de transparencia de otros proyectos. Una vez al día descarga el registro
+completo de Canari, recalcula cada encabezado de árbol firmado y comprueba que la copia de ayer es un prefijo de la de
+hoy; desde el 6 de diciembre de 2026 su testigo añade su cofirma a los puntos de control de Canari tras una prueba de
+consistencia. Informe: https://histor.modelmarket.dev/peer-logs/canari/ — código en el monorrepositorio aicom,
+`scripts/ops/peer-log-witness`.
+
 ## Pruebas
 
 ```bash

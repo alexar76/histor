@@ -11,6 +11,15 @@
   the hints: a tool could switch `readOnlyHint` from false to true with nothing in the log saying so (asked on the
   AAIF Security & Privacy list, 2026-12-04). Labels name `profileRevision` 1.3.0; package runs keep recording the
   digest-rules revision 1.2.0, so no declined package is run again for it.
+- **`histor sarif npm:<name>|pypi:<name>`: HISTOR's run of a package as SARIF 2.1.0**, for ledgers that record other
+  tools' results against an artifact digest (Canari's `canari-ingest-sarif`). It verifies the signed `/api/v1/check`
+  answer under HISTOR's issuer, names the artifact only where it is unambiguous (npm: the version's tarball, checked
+  against `dist.integrity` and hashed with SHA-256; PyPI: the `*-none-any` wheel, PyPI's digest; platform-only wheels
+  are refused unless `--artifact-sha256` is given), and writes pattern matches and behaviour as results with
+  `security-severity` (block tier ≥ 7.0, advise tier < 7.0; a decoy sent 9.5, an environment key sent 8.5), an
+  incomplete trace as a notification, and the signed check document in the run's properties.
+- **The witness can know other logs from a file on the data volume**: `HISTOR_WITNESS_LOGS` is now passed through
+  the compose file (empty by default).
 
 ## 0.14.0 — 2026-12-03
 

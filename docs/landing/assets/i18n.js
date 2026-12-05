@@ -67,6 +67,8 @@ export const JS_EN = {
   js_h_changes: "Changes",
   js_latest_change: "Latest observed change",
   js_server_diff: "Show the tool-definition diff",
+  js_delivery_note: "vet402 records paid deliveries for the separate x402 route. Its record can contain attempts from before or after this MCP change.",
+  js_delivery_record: "Delivery record on vet402",
   js_server_proof: "Inclusion proof",
   js_server_atom: "Follow changes (Atom)",
   js_server_check: "Check a recorded tool set",

@@ -30,6 +30,11 @@ def main(argv: list[str] | None = None) -> int:
         from histor.audit import main as audit
 
         return audit(args[1:])
+    if command == "sarif":
+        # Reads HISTOR's public, signed check answer and the registry: no settings, no database, no keys.
+        from histor.sarif_export import main as sarif
+
+        return sarif(args[1:])
     if command == "tool-cost":
         # Runs in a package's own CI against its own server: no settings, no database, no keys.
         from histor.toolcost_cli import main as tool_cost

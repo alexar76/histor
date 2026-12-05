@@ -205,6 +205,8 @@ export default {
   js_h_changes: "Changements",
   js_latest_change: "Dernier changement observé",
   js_server_diff: "Afficher les changements dans les définitions",
+  js_delivery_note: "vet402 consigne les livraisons du point d’accès payant x402. Le relevé peut inclure des tentatives antérieures ou postérieures à ce changement MCP.",
+  js_delivery_record: "Relevé des livraisons sur vet402",
   js_server_proof: "Preuve d’inclusion",
   js_server_atom: "Suivre les changements (Atom)",
   js_server_check: "Vérifier un ensemble d’outils enregistré",

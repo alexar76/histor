@@ -205,6 +205,8 @@ export default {
   js_h_changes: "Cambios",
   js_latest_change: "Último cambio observado",
   js_server_diff: "Mostrar los cambios en las definiciones",
+  js_delivery_note: "vet402 registra las entregas del endpoint de pago x402. El registro puede incluir intentos anteriores o posteriores a este cambio de MCP.",
+  js_delivery_record: "Registro de entregas en vet402",
   js_server_proof: "Prueba de inclusión",
   js_server_atom: "Seguir cambios (Atom)",
   js_server_check: "Verificar un conjunto de herramientas registrado",

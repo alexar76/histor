@@ -923,6 +923,45 @@ def test_changes_resume_after_a_cursor_and_can_be_limited_to_watched_servers(api
     assert client.get(f"/api/v1/changes?after={2**63 - 1}").json() == {"changes": [], "nextCursor": 2**63 - 1}
 
 
+def test_changes_link_delivery_only_for_explicitly_paired_added_or_modified_tools(world, monkeypatch):
+    from histor import delivery_links
+
+    mcp, services = world["mcp"], world["services"]
+    mcp.tools["/security"] = [tool("histor_check", "Old history"), tool("warden_scan", "Scan tools")]
+    mcp.tools["/other"] = [tool("histor_check", "Old history")]
+    world["targets"] += [make_target("dev.modelmarket/mcp-security", "/security"),
+                         make_target("io.example/other", "/other")]
+    services.crawler.run()
+    security_id = target_id(world, "dev.modelmarket/mcp-security")
+    other_id = target_id(world, "io.example/other")
+    endpoint = services.store.target(security_id)["endpoint"]
+    paired = delivery_links._ROUTES[("dev.modelmarket/mcp-security", "https://modelmarket.dev/tools/mcp/security")]
+    monkeypatch.setitem(delivery_links._ROUTES, ("dev.modelmarket/mcp-security", endpoint), paired)
+
+    mcp.tools["/security"] = mcp.tools["/other"] = [tool("histor_check", "New history")]
+    world["clock"].advance(days=1)
+    services.crawler.run()
+    with TestClient(create_app(services)) as client:
+        changes = {row["target_id"]: row for row in client.get("/api/v1/changes").json()["changes"]}
+        security = changes[security_id]
+        evidence = [{"tool": "histor_check", "method": "POST", "provider": "vet402",
+                     "url": "https://modelmarket.dev/x402/histor-check",
+                     "recordUrl": "https://vet402.com/observatory/e/9b20da03-8a1d-4d72-905a-2ae5bd9b54c4"}]
+        assert security["deliveryLinks"] == evidence
+        assert "deliveryLinks" not in changes[other_id]
+        assert client.get(f"/api/v1/changes/{security['id']}").json() == security
+        assert client.get(f"/api/v1/servers/{security_id}").json()["changes"] == [security]
+        raw = services.store.change(security["id"])
+        assert raw == {k: v for k, v in security.items() if k != "deliveryLinks"}
+        assert "deliveryLinks" not in delivery_links.with_delivery_links({**raw, "endpoint": "https://other.example/mcp"})
+
+        mcp.tools["/security"] += [tool("warden_scan", "Scan tools again")]
+        world["clock"].advance(days=1)
+        services.crawler.run()
+        added = client.get(f"/api/v1/changes?watch={security_id}").json()["changes"][0]
+        assert [link["tool"] for link in added["deliveryLinks"]] == ["warden_scan"]
+
+
 def test_server_api_says_why_there_is_no_digest(world):
     # MTL/1.2 (agent-control-standard#38, 2026-11-06): nothing read and read-but-declined stay apart,
     # and the server page names the code and the revision that declined the set.

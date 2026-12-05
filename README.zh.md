@@ -159,6 +159,21 @@ curl -sS "https://histor.modelmarket.dev/api/v1/log/proof/consistency?first=1000
 所有端点见 [docs/api.zh.md](docs/api.zh.md)。如何在不信任 HISTOR 的前提下审计日志，见
 [docs/log.zh.md](docs/log.zh.md)；格式本身（叶子输入、树、签名树头、校验规则）见规范 [docs/spec/transparency-log.md](docs/spec/transparency-log.md)（摘要：[docs/spec/README.zh.md](docs/spec/README.zh.md)），规范性向量在 [test-vectors/](test-vectors/)。内部结构见 [docs/architecture.zh.md](docs/architecture.zh.md)。
 
+### 以 SARIF 输出包的结果；其他项目的日志
+
+```bash
+histor sarif pypi:geoproje-mcp > geoproje.sarif   # HISTOR 对某个包的签名回答，格式为 SARIF 2.1.0
+```
+
+`histor sarif npm:<名称>|pypi:<名称>` 把 HISTOR 检查的签名回答转换为 SARIF 2.1.0，供按制品摘要记录其他工具结果的账本使用
+（为 Canari 的 `canari-ingest-sarif` 编写）。它会验证回答的签名，并且只在制品明确无歧义时才给出：npm 的 tarball（与
+`dist.integrity` 核对并以 SHA-256 计算摘要），或 PyPI 的 `*-none-any` wheel；否则拒绝。模式匹配以及包在沙箱中的行为会成为带
+`security-severity` 的结果；`advise` 级别的匹配始终低于 7.0。匹配是去阅读定义的理由，而不是已确认的事实。
+
+HISTOR 也审计其他项目的透明日志。它每天下载 Canari 的完整日志，重新计算每个签名树头，并检查昨天的副本是否为今天日志的前缀；
+自 2026 年 12 月 6 日起，HISTOR 的见证者在验证一致性证明后为 Canari 的检查点加上联署签名。报告：
+https://histor.modelmarket.dev/peer-logs/canari/ —— 代码在 aicom 单体仓库的 `scripts/ops/peer-log-witness`。
+
 ## 测试
 
 ```bash

@@ -173,6 +173,26 @@ Tous les points de terminaison de l’API sont décrits dans [docs/api.fr.md](do
 auditer le journal sans faire confiance à HISTOR : [docs/log.fr.md](docs/log.fr.md) ; le format lui-même (entrée de la feuille, arbre, tête signée, règle de vérification) est spécifié dans [docs/spec/transparency-log.md](docs/spec/transparency-log.md) (résumé : [docs/spec/README.fr.md](docs/spec/README.fr.md)) avec des vecteurs normatifs dans [test-vectors/](test-vectors/). Les rouages
 internes sont dans [docs/architecture.fr.md](docs/architecture.fr.md).
 
+### Résultats par paquet en SARIF ; journaux d’autres projets
+
+```bash
+histor sarif pypi:geoproje-mcp > geoproje.sarif   # la réponse signée de HISTOR sur un paquet, en SARIF 2.1.0
+```
+
+`histor sarif npm:<nom>|pypi:<nom>` transforme la réponse signée de la vérification HISTOR en SARIF 2.1.0 pour un
+registre qui conserve les résultats d’autres outils en regard de l’empreinte (digest) d’un artefact (écrit pour
+`canari-ingest-sarif` de Canari). Il vérifie la signature de la réponse et ne nomme l’artefact que lorsqu’il est
+sans ambiguïté : le tarball npm, comparé à `dist.integrity` et haché en SHA-256, ou la wheel `*-none-any` de PyPI ;
+sinon il refuse. Les correspondances de motifs et ce que le paquet a fait dans le bac à sable deviennent des résultats
+avec `security-severity` ; une correspondance de niveau `advise` reste sous 7.0. Une correspondance est une raison
+de lire la définition, pas un fait établi.
+
+HISTOR audite aussi les journaux de transparence d’autres projets. Une fois par jour, il télécharge tout le journal
+de Canari, recalcule chaque tête d’arbre signée et vérifie que la copie de la veille est un préfixe de celle du jour ;
+à partir du 6 décembre 2026, son témoin ajoute sa cosignature aux points de contrôle de Canari après une preuve de
+cohérence. Rapport : https://histor.modelmarket.dev/peer-logs/canari/ — code dans le monodépôt aicom,
+`scripts/ops/peer-log-witness`.
+
 ## Tests
 
 ```bash

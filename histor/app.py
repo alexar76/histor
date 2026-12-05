@@ -52,6 +52,7 @@ from histor.checkpoint import (
     vkey,
 )
 from histor.declared import public as declared_public
+from histor.delivery_links import with_delivery_links
 from histor.extras import scheme_for_digest
 from histor.journey import EVENTS as JOURNEY_EVENTS
 from histor.journey import SOURCES as JOURNEY_SOURCES
@@ -1266,7 +1267,7 @@ def create_app(services: Services) -> FastAPI:
             "classifier": classifier,
             "labels": [{**lbl, "methodShort": SHORT.get(lbl["method"], lbl["method"])} for lbl in store.labels_for(target_id)],
             "timeline": list(reversed(runs))[:100],
-            "changes": store.changes(limit=20, target_id=target_id),
+            "changes": [with_delivery_links(row) for row in store.changes(limit=20, target_id=target_id)],
             "toolExtras": extras_body,
             "extrasChanges": store.extras_changes(target_id, limit=20),
             # What the server sent as `instructions` (a client MAY put it in the system prompt); null: not read yet.
@@ -1405,7 +1406,8 @@ def create_app(services: Services) -> FastAPI:
                 rows = store.approval_relaxing_changes(limit=limit, after_id=after, target_id=watch)
                 cursor = rows[-1]["id"] if rows else after
             return {"changes": rows, "nextCursor": cursor}
-        rows = store.changes(limit=limit, before_id=before, after_id=after, target_ids=_watch_ids(watch))
+        rows = [with_delivery_links(row) for row in
+                store.changes(limit=limit, before_id=before, after_id=after, target_ids=_watch_ids(watch))]
         if after is None:
             return {"changes": rows}
         return {"changes": rows, "nextCursor": rows[-1]["id"] if rows else after}
@@ -1415,7 +1417,7 @@ def create_app(services: Services) -> FastAPI:
         row = store.change(change_id) if 0 < change_id <= _ID_MAX else None
         if row is None:
             raise HTTPException(status_code=404, detail="unknown change")
-        return row
+        return with_delivery_links(row)
 
     # -- what a tool list costs (histor.toolcost) -------------------------------------
 

@@ -176,6 +176,24 @@ curl -sS "https://histor.modelmarket.dev/api/v1/log/proof/consistency?first=1000
 Все эндпоинты описаны в [docs/api.ru.md](docs/api.ru.md). Как провести аудит журнала, не доверяя
 HISTOR, — в [docs/log.ru.md](docs/log.ru.md); сам формат (вход листа, дерево, подписанная голова, правило проверки) — спецификация [docs/spec/transparency-log.md](docs/spec/transparency-log.md) (краткое содержание: [docs/spec/README.ru.md](docs/spec/README.ru.md)) с нормативными векторами в [test-vectors/](test-vectors/). Внутреннее устройство — в [docs/architecture.ru.md](docs/architecture.ru.md).
 
+### Результаты по пакетам в формате SARIF; журналы других проектов
+
+```bash
+histor sarif pypi:geoproje-mcp > geoproje.sarif   # подписанный ответ HISTOR о пакете в формате SARIF 2.1.0
+```
+
+`histor sarif npm:<имя>|pypi:<имя>` превращает подписанный ответ проверки HISTOR в SARIF 2.1.0 для реестра, который
+записывает результаты других инструментов к дайджесту артефакта (сделано для `canari-ingest-sarif` из Canari).
+Команда проверяет подпись ответа и называет артефакт только там, где он однозначен: tarball npm, сверенный с
+`dist.integrity` и захешированный SHA-256, или wheel `*-none-any` из PyPI; иначе отказывается. Совпадения с шаблонами
+и то, что пакет делал в песочнице, становятся результатами с `security-severity`; совпадение уровня `advise` остаётся
+ниже 7.0. Совпадение — повод прочитать определение, а не установленный факт.
+
+HISTOR также проверяет журналы прозрачности других проектов. Раз в день он скачивает весь журнал Canari,
+пересчитывает каждую подписанную вершину дерева и проверяет, что вчерашняя копия — начало сегодняшней; с 6 декабря
+2026 года свидетель HISTOR ставит соподпись под контрольными точками Canari после доказательства согласованности.
+Отчёт: https://histor.modelmarket.dev/peer-logs/canari/ — код в монорепозитории aicom, `scripts/ops/peer-log-witness`.
+
 ## Тесты
 
 ```bash

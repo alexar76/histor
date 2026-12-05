@@ -42,6 +42,9 @@ services:
       # 1: the log adds an ML-DSA-44 line of its own to every checkpoint (key checkpoint-mldsa44.key on the
       # data volume, made on the first start with this on and required from then on).
       HISTOR_CHECKPOINT_MLDSA44: "${HISTOR_CHECKPOINT_MLDSA44:-0}"
+      # The logs HISTOR's witness co-signs (c2sp.org/tlog-witness): a JSON file [{"origin", "vkey"}] on the data
+      # volume, e.g. /data/witness-logs.json. Empty: the witness knows no log and answers 404.
+      HISTOR_WITNESS_LOGS: "${HISTOR_WITNESS_LOGS:-}"
       # Package sandbox (npm/PyPI MCP servers run under gVisor on another host; histor/sandbox/).
       # Off unless all three are set; the token stays in the host .env, the pin is the sandbox
       # certificate's SHA-256 (install.sh prints it).

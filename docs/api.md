@@ -63,6 +63,8 @@ Every change, remote or package, also carries `from_server_version` and `to_serv
 
 
 `GET /api/v1/changes?after=<id>&limit=…&watch=<id>,<id>` (`limit` 1–200, default 50) reads oldest first from just after a cursor and returns `nextCursor` to resume (on an empty page, the cursor sent) — the incremental read a mirror or feed consumer needs; `watch` (up to 100 server ids) limits it, and the newest-first form, to those servers. `before` and `after` cannot be combined. `/feed.xml?watch=…` is the same list as Atom ([watch.md](watch.md)).
+
+A definition change can include `deliveryLinks` in the change API and the server's `changes` list. Each item names an added or modified `tool`, its explicitly paired paid x402 route (`method`, `url`), the `provider` (`vet402`) and the provider's `recordUrl`. The external record covers attempts at that route, which can predate or follow the MCP observation. These links are outside the signed log and do not bind a payment to a tool-definition digest.
 ## HISTOR Watch for teams (paid push)
 
 | Method | Path | Returns |

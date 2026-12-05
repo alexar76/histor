@@ -217,6 +217,24 @@ curl -sS "https://histor.modelmarket.dev/api/v1/log/proof/consistency?first=1000
 Every endpoint is in [docs/api.md](docs/api.md). How to audit the log without trusting HISTOR is
 in [docs/log.md](docs/log.md); the format itself (leaf input, tree, signed head, verification rule) is specified in [docs/spec/transparency-log.md](docs/spec/transparency-log.md) with normative vectors in [test-vectors/](test-vectors/). The internals are in [docs/architecture.md](docs/architecture.md).
 
+### Package results as SARIF; logs HISTOR checks for others
+
+```bash
+histor sarif pypi:geoproje-mcp > geoproje.sarif   # HISTOR's signed answer about a package, as SARIF 2.1.0
+```
+
+`histor sarif npm:<name>|pypi:<name>` turns HISTOR's signed check answer into SARIF 2.1.0 for a ledger that records
+other tools' results against an artifact digest (written for Canari's `canari-ingest-sarif`). It verifies the
+answer's signature and names the artifact only where that is unambiguous: the npm tarball, checked against
+`dist.integrity` and hashed with SHA-256, or the PyPI `*-none-any` wheel; otherwise it refuses. Pattern matches and
+what the package did in the sandbox become results with `security-severity`; an advise-tier match stays below 7.0.
+A match is a reason to read the definition, not a finding of fact.
+
+HISTOR also audits other projects' transparency logs. Once a day it downloads Canari's whole log, recomputes every
+signed head and checks that yesterday's copy is a prefix of today's; from 6 December 2026 its witness co-signs
+Canari's checkpoints after a consistency proof. Report: https://histor.modelmarket.dev/peer-logs/canari/ — code in
+the aicom monorepo, `scripts/ops/peer-log-witness`.
+
 ## Tests
 
 ```bash

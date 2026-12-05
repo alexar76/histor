@@ -409,7 +409,7 @@ function serversView(done) {
   }).catch(() => {});
 }
 
-function renderDiff(summary) {
+function renderDiff({ summary, deliveryLinks = [] }) {
   const box = el("div", {});
   if (summary.newShortLinks?.length) {
     box.append(el("p", {}, el("b", { class: "bad-t", text: `⚠ ${t("js_new_short_links")}: ` }),
@@ -444,6 +444,13 @@ function renderDiff(summary) {
     }
   }
   if (summary.detail === "names-only") box.append(el("p", { class: "faint", text: t("js_names_only") }));
+  if (deliveryLinks.length) {
+    box.append(el("p", { class: "muted", text: t("js_delivery_note") }));
+    for (const { tool, url, method, recordUrl } of deliveryLinks) {
+      box.append(el("p", { class: "mono cond" }, el("code", { text: `${tool} · ${method} ${url}` }), " · ",
+        el("a", { href: safeHref(recordUrl), rel: "noreferrer", text: t("js_delivery_record") })));
+    }
+  }
   return box;
 }
 
@@ -571,8 +578,9 @@ async function serverView(id, done) {
   if (labelId) actions.append(el("a", { class: "btn btn-ghost",
     href: `${API}/api/v1/labels/${encodeURIComponent(labelId)}/proof`, text: t("js_server_proof") }));
   entry.append(actions);
-  if (latest) entry.append(el("details", { class: "result" },
-    el("summary", { text: t("js_server_diff") }), renderDiff(latest.summary)));
+  if (latest) entry.append(el("details", { class: "result", id: `change-${latest.id}`,
+    open: location.hash === `#change-${latest.id}` },
+    el("summary", { text: t("js_server_diff") }), renderDiff(latest)));
   const root = el("div", { class: "detail" },
     entry,
     el("p", {}, stateChip(s), safeHref(s.repository) ? el("a", { class: "pill", href: safeHref(s.repository), rel: "noopener noreferrer", text: "repository" }) : "",
@@ -660,7 +668,8 @@ async function serverView(id, done) {
   }
   if (data.changes?.length > 1) {
     root.append(el("h3", { class: "block-h", text: t("js_h_changes") }));
-    for (const c of data.changes.slice(1)) root.append(el("div", { class: "result" }, el("p", { class: "warn-t mono", text: `${fmt(c.observed_at)} · ${t("js_changed")}${versions(c)}` }), renderDiff(c.summary)));
+    for (const c of data.changes.slice(1)) root.append(el("div", { class: "result", id: `change-${c.id}` },
+      el("p", { class: "warn-t mono", text: `${fmt(c.observed_at)} · ${t("js_changed")}${versions(c)}` }), renderDiff(c)));
   }
   const clsByIndex = new Map();
   if (data.classifier?.findings) for (const f of data.classifier.findings) {
@@ -780,7 +789,9 @@ async function serverView(id, done) {
   }
   root.append(table, el("p", { class: "faint", text: t("js_label_note") }));
   done(root);
-  if (root.isConnected && location.hash === "#card") document.getElementById("card")?.scrollIntoView();
+  if (root.isConnected && /^#(?:card|change-\d+)$/.test(location.hash)) {
+    document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  }
 }
 
 /** The server card next to what the server serves (histor.card_compare): which tools only one side lists, and
@@ -888,7 +899,7 @@ async function changesView(done) {
       el("span", { class: "state changed", text: `${fmt(c.observed_at)}` }));
     const counts = el("p", { class: "mono faint", text: `+${s.added.length} −${s.removed.length} ~${s.modified.length}${versions(c)}` });
     if (s.newAddresses?.length) counts.append(" ", el("b", { class: "bad-t", text: `⚠ ${t("js_new_addresses")}: ${s.newAddressesTotal || s.newAddresses.length}` }));
-    root.append(el("details", { class: "result" }, el("summary", {}, head, counts), renderDiff(s)));
+    root.append(el("details", { class: "result" }, el("summary", {}, head, counts), renderDiff(c)));
   }
   done(root);
 }
