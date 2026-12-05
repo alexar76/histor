@@ -10,7 +10,10 @@ The parts that are easy to get wrong, restated where the code makes them:
 * ``scope`` is the honest sentence, inside the signature, so no page template can replace it;
 * since 1.2 every label names the profile revision it was issued under, and a side without a
   tool-set digest says why from a closed list: ``not_observed`` (nothing was read) or
-  ``not_digestible`` (a set was read and this revision declined it), with the code (section 6.3).
+  ``not_digestible`` (a set was read and this revision declined it), with the code (section 6.3);
+* since 1.3 an observation and a continuity label also carry the extras digest of the set read
+  (``toolSet.extras``): annotations such as readOnlyHint, titles, ``_meta`` and vendor members, which
+  the MTL/1 digest leaves out, so a hint that moves alone is in the witnessed log (section 6.3).
 """
 
 from __future__ import annotations
@@ -26,7 +29,14 @@ LABEL_TYPE = "MCPTrustLabel"
 # The revision of PROFILE.md this issuer follows. The descriptor's `mtl` member stays "1" across
 # revisions (no digest changes), so only the label can say which rules decided it: a set 1.0 found
 # not digestible may have a digest under 1.1 (agent-control-standard#38, 2026-11-06).
-PROFILE_REVISION = "1.2.0"
+PROFILE_REVISION = "1.3.0"
+# The revision whose digest rules last changed which sets have a digest. A package run records it, and a
+# set an older digest revision declined is run once more (crawler._plan_packages). 1.3 added a label
+# member and changed no digest rule, so it must not send every declined package back to the sandbox.
+DIGEST_RULES_REVISION = "1.2.0"
+# The extras digest a 1.3 label carries: mcp-tool-set-digest/1 section 8 in its bounded form, 8.1
+# (histor.extras, scheme rfc8785). A log still on the legacy scheme puts no extras in its labels.
+EXTRAS_PROFILE = "mcp-tool-set-digest/1#8.1"
 NOT_OBSERVED = "not_observed"      # no tool set was read for this side
 NOT_DIGESTIBLE = "not_digestible"  # a tool set was read, and this revision of the profile declined to digest it
 ISSUER_NAME = "HISTOR (histor.modelmarket.dev)"
@@ -78,6 +88,16 @@ SCOPE_CONTINUITY_INCONCLUSIVE = (
     "No continuity comparison was possible at observedAt ({why}). Nothing is claimed about whether "
     "the advertised tool definitions changed."
 )
+SCOPE_EXTRAS = (
+    " The other members its tools carried (annotations such as readOnlyHint, titles, _meta, vendor members) "
+    "have the extras digest toolSet.extras.digestSRI ({profile})."
+)
+SCOPE_NO_EXTRAS = (
+    " No tool carried a member beyond name, description, inputSchema and outputSchema (toolSet.extras.none)."
+)
+SCOPE_EXTRAS_MOVED = " The extras differ from the ones priorLabel carried: annotations or other members changed."
+SCOPE_EXTRAS_SAME = " The extras equal the ones priorLabel carried."
+
 SCOPE_NAME_THREAT = (
     "The server's registry name and endpoint were matched against the record set named by recordSet. "
     "Tool definitions were not examined by this method. A match is a naming-similarity signal, not "
@@ -120,11 +140,24 @@ class LabelIssuer:
         return {"name": server["name"], "registry": server["registry"]}
 
     @staticmethod
-    def _tool_set(subject: Subject) -> dict[str, Any]:
+    def _tool_set(subject: Subject, extras: str | None = None) -> dict[str, Any]:
         out: dict[str, Any] = {"count": subject.count}
         if subject.tool_set_digest:
             out["digestSRI"] = subject.tool_set_digest
+        if extras is not None:
+            out["extras"] = LabelIssuer._extras(extras)
         return out
+
+    @staticmethod
+    def _extras(extras: str) -> dict[str, Any]:
+        """``toolSet.extras`` (1.3): the digest, or ``none`` for a set read with no extra member."""
+        return {"profile": EXTRAS_PROFILE, "digestSRI": extras} if extras else {"profile": EXTRAS_PROFILE, "none": True}
+
+    @staticmethod
+    def _extras_scope(extras: str | None) -> str:
+        if extras is None:
+            return ""
+        return SCOPE_EXTRAS.format(profile=EXTRAS_PROFILE) if extras else SCOPE_NO_EXTRAS
 
     @staticmethod
     def _no_digest(reason: str, code: str | None = None, revision: str | None = None) -> dict[str, str]:
@@ -136,20 +169,24 @@ class LabelIssuer:
         return out
 
     @staticmethod
-    def _base_evidence(subject: Subject) -> list[dict[str, Any]]:
+    def _base_evidence(subject: Subject, extras: str | None = None) -> list[dict[str, Any]]:
         evidence: list[dict[str, Any]] = [{"kind": "mtl-subject-descriptor", "digestSRI": subject.digest}]
         if subject.tool_set_digest:
             evidence.append({"kind": "mtl-tool-set", "digestSRI": subject.tool_set_digest})
+        if extras:
+            evidence.append({"kind": "mcp-tool-extras", "profile": EXTRAS_PROFILE, "digestSRI": extras})
         return evidence
 
     def observation(self, subject: Subject, *, observed_at: str, issued_at: str,
-                    warden_pin: str | None = None) -> dict[str, Any]:
+                    warden_pin: str | None = None, extras: str | None = None) -> dict[str, Any]:
+        """*extras*: the set's extras digest (1.3), ``""`` when no tool carried an extra member, None when
+        the issuer did not compute it under EXTRAS_PROFILE (the label then says nothing about extras)."""
         if subject.hazard is None:
-            verdict, scope, reasons = "pass", SCOPE_OBSERVATION.format(count=subject.count), []
+            verdict, scope, reasons = "pass", SCOPE_OBSERVATION.format(count=subject.count) + self._extras_scope(extras), []
         else:
             verdict, scope = "inconclusive", SCOPE_OBSERVATION_INCONCLUSIVE
             reasons = [{"code": subject.hazard.code, "detail": subject.hazard.detail}]
-        tool_set = self._tool_set(subject)
+        tool_set = self._tool_set(subject, extras)
         if subject.hazard is not None and not subject.tool_set_digest:
             tool_set["noDigest"] = self._no_digest(NOT_DIGESTIBLE, subject.hazard.code)
         detail: dict[str, Any] = {
@@ -160,7 +197,7 @@ class LabelIssuer:
         }
         if reasons:
             detail["reasons"] = reasons
-        evidence = self._base_evidence(subject)
+        evidence = self._base_evidence(subject, extras)
         if warden_pin:
             # Section 5.5 allows WARDEN's own hash as a cross-reference, never as the digest.
             evidence.append({"kind": "argus-tool-pin", "value": warden_pin})
@@ -228,7 +265,7 @@ class LabelIssuer:
     def continuity(self, *, current: Subject | None, prior_label: dict[str, Any], prior_subject_ref: dict[str, str],
                    prior_tool_digest: str | None, unchanged_since: str | None, observed_at: str, issued_at: str,
                    failure: dict[str, str] | None = None, no_digest_code: str | None = None,
-                   prior_no_digest_code: str | None = None) -> dict[str, Any]:
+                   prior_no_digest_code: str | None = None, extras: str | None = None) -> dict[str, Any]:
         """Continuity against the latest label in this target's chain.
 
         *current* is None when this observation failed; the label then references the prior
@@ -237,6 +274,9 @@ class LabelIssuer:
         prior one had none; a side with no known reason is named without a code. ``noDigest``
         names each side that has no tool-set digest and why, from the closed list (section 7.4);
         the prior side carries the revision its own label was issued under, when it names one.
+        *extras* is the current set's extras digest as for observation (1.3). The verdict stays about
+        the subject digests; ``toolSet.extras`` and, when the prior label carried one, ``priorExtras``
+        let a reader see an annotation that moved while the definitions held.
         """
         prior_digest = canonical_sri(prior_label)
         prior_ref = {
@@ -266,7 +306,10 @@ class LabelIssuer:
             detail["toolSet"] = {k: prior_tools[k] for k in ("count", "digestSRI") if k in prior_tools} or {"count": 0}
         else:
             subject_ref = current.reference()
-            detail["toolSet"] = self._tool_set(current)
+            detail["toolSet"] = self._tool_set(current, extras)
+            prior_extras = (prior_mtl.get("toolSet") or {}).get("extras")
+            if extras is not None and isinstance(prior_extras, dict) and prior_extras.get("profile") == EXTRAS_PROFILE:
+                detail["priorExtras"] = prior_extras
             if current.tool_set_digest is None or prior_tool_digest is None:
                 # The reason belongs to the side that has no digest. Until 2026-10-31 a digested
                 # current set after an undigested prior one was labelled MTL-NUM-001 whatever the
@@ -289,11 +332,16 @@ class LabelIssuer:
             else:
                 verdict = "fail"
                 detail["scope"] = SCOPE_CONTINUITY_FAIL
+            detail["scope"] += self._extras_scope(extras)
+            if "priorExtras" in detail:
+                detail["scope"] += SCOPE_EXTRAS_SAME if detail["priorExtras"] == detail["toolSet"]["extras"] else SCOPE_EXTRAS_MOVED
         if no_digest:
             detail["noDigest"] = no_digest
         evidence = [
             {"kind": "mtl-subject-descriptor", "digestSRI": subject_ref["digestSRI"]},
             {"kind": "mtl-prior-label", "id": prior_label["id"], "digestSRI": prior_digest},
         ]
+        if current is not None and extras:
+            evidence.append({"kind": "mcp-tool-extras", "profile": EXTRAS_PROFILE, "digestSRI": extras})
         return self._issue(subject_ref=subject_ref, verdict=verdict, method=CONTINUITY, detail=detail,
                            evidence=evidence, issued_at=issued_at)

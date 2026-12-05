@@ -90,7 +90,7 @@ def test_every_label_names_its_profile_revision(issuer):
                              prior_tool_digest=a.tool_set_digest, unchanged_since=None, observed_at=TS, issued_at=TS)
     for doc in (obs, cont):
         assert verify_document(doc)["valid"]
-        assert doc["credentialSubject"]["mcpTrustLabel"]["profileRevision"] == PROFILE_REVISION == "1.2.0"
+        assert doc["credentialSubject"]["mcpTrustLabel"]["profileRevision"] == PROFILE_REVISION == "1.3.0"
     assert "noDigest" not in obs["credentialSubject"]["mcpTrustLabel"]["toolSet"]
     assert "noDigest" not in cont["credentialSubject"]["mcpTrustLabel"]
 
@@ -125,7 +125,7 @@ def test_continuity_names_each_side_without_a_digest_and_the_prior_revision(issu
     # A prior label from before 1.2 names no revision; the continuity label must not invent one.
     old = {**prior, "credentialSubject": {**prior["credentialSubject"], "mcpTrustLabel": {
         k: v for k, v in prior["credentialSubject"]["mcpTrustLabel"].items() if k != "profileRevision"}}}
-    for p, revision in ((prior, "1.2.0"), (old, None)):
+    for p, revision in ((prior, "1.3.0"), (old, None)):
         doc = issuer.continuity(current=good, prior_label=p, prior_subject_ref=bad.reference(), prior_tool_digest=None,
                                 unchanged_since=None, observed_at=TS, issued_at=TS, prior_no_digest_code="MTL-NUM-001")
         body = doc["credentialSubject"]["mcpTrustLabel"]

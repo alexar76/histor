@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.14.1 — 2026-12-05
+
+- **Labels carry the extras digest (MTL/1.3).** Observation and continuity labels now say
+  `toolSet.extras`: the extras digest of the set read (annotations such as `readOnlyHint`, titles, `_meta`, vendor
+  members; mcp-tool-set-digest/1 §8.1), or `none`. A continuity label also carries the prior label's as
+  `priorExtras`, and its scope says whether they are equal; the verdict stays about the MTL/1 subject. An annotation
+  that moves while the definitions hold gets a continuity label at the read that saw it, not at the next interval;
+  `_meta` and vendor members wait for the interval. Until now the witnessed log bound the definitions and none of
+  the hints: a tool could switch `readOnlyHint` from false to true with nothing in the log saying so (asked on the
+  AAIF Security & Privacy list, 2026-12-04). Labels name `profileRevision` 1.3.0; package runs keep recording the
+  digest-rules revision 1.2.0, so no declined package is run again for it.
+
 ## 0.14.0 — 2026-12-03
 
 - **Server search for an agent picking a server: `sort=steady` and `fields=all`.** `/api/v1/servers?sort=steady` puts

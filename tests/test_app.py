@@ -939,4 +939,4 @@ def test_server_api_says_why_there_is_no_digest(world):
     page = client.get(f"/api/v1/servers/{listed['io.example/bad']['id']}").json()
     nd = page["server"]["noDigest"]
     assert nd["reason"] == "not_digestible" and nd["code"] == "MTL-SUBJ-001"
-    assert nd["profileRevision"] == "1.2.0" and nd["decidedAt"] == listed["io.example/bad"]["lastAttempt"]
+    assert nd["profileRevision"] == "1.3.0" and nd["decidedAt"] == listed["io.example/bad"]["lastAttempt"]

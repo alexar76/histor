@@ -360,8 +360,9 @@ def _extras_fields(f: dict[str, Any], scheme: str = "legacy") -> str:
 - **tool_extras** — `digest`, `extrasJson`: `{{"tools": {{name: {{member: value}}}}}}`, every member a tool
   carried beyond those four (`annotations`, `_meta`, `title`, `icons`, `execution`, vendor fields),
   only for tools that carried one. Join from `servers.toolExtrasDigest`: `""` there means observed with
-  none, null not observed since HISTOR keeps them (2026-10-22). Not part of the MTL/1 digest or of any
-  label; {_extras_digest_text(scheme)}
+  none, null not observed since HISTOR keeps them (2026-10-22). Not part of the MTL/1 digest; since
+  2026-12-04 (MTL/1.3) observation and continuity labels carry this digest as `toolSet.extras`, so it is in the
+  witnessed log for every read labelled since then. {_extras_digest_text(scheme)}
 - **extras_changes** — `serverId`, `observedAt`, `fromExtrasDigest` → `toExtrasDigest`, `summaryJson`:
   per tool, every annotation that moved (`[before, after]`) and every other member added, removed or
   changed; `escalations` names tools that stopped saying `readOnlyHint: true` or started saying

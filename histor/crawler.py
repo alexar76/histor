@@ -43,7 +43,7 @@ from histor.config import Settings
 from histor.declared import DeclarationError, DeclarationFetcher
 from histor.exit_reasons import NODE_RUNTIMES, classify, excerpt
 from histor.extras import extras_diff, tool_extras
-from histor.labels import PROFILE_REVISION, LabelIssuer
+from histor.labels import DIGEST_RULES_REVISION, LabelIssuer
 from histor.launch_profiles import package_launch_defaults
 from histor.logbook import Logbook, utcnow
 from histor.mcpclient import USER_AGENT, McpReader, Observation
@@ -1027,7 +1027,7 @@ class Crawler:
                     signals = {**signals, "exit": reason}
             complete = (signals.get("behaviour") or {}).get("complete") is True
             if (seen == version and state.get("current_subject") and not state.get("current_toolset")
-                    and signals.get("mtl") != PROFILE_REVISION):
+                    and signals.get("mtl") != DIGEST_RULES_REVISION):
                 # Read, and declined by an older revision of MTL/1 (1.0 refused fractions, empty sets
                 # and repeated names; 1.1 digests them). The version did not change, so nothing else
                 # would run it again, and its record would keep a "not digestible" the current rules
@@ -1076,7 +1076,7 @@ class Crawler:
             plan = _config_for(t, signals)
             if plan:
                 config[t.id] = plan
-            judged_now = state.get("last_status") == "undigestible" and signals.get("mtl") == PROFILE_REVISION
+            judged_now = state.get("last_status") == "undigestible" and signals.get("mtl") == DIGEST_RULES_REVISION
             if (seen == version and (state.get("last_status") in SETTLED or judged_now) and observer == current
                     and not _early_observer5_failure(state, observer)):
                 if not plan or plan == (signals.get("supplied") or {}):
@@ -1541,8 +1541,9 @@ class Crawler:
             extras_digest: str | None = None
             extras_body: dict[str, Any] | None = None
             instructions_digest: str | None = None
+            extras_scheme = Store.extras_scheme(tx)
             if p.obs.status == "ok":
-                found, extras_body = tool_extras(p.obs.tools, Store.extras_scheme(tx))
+                found, extras_body = tool_extras(p.obs.tools, extras_scheme)
                 extras_digest = found or ""
                 if found:
                     Store.put_blob(tx, found, "toolextras", extras_body)
@@ -1579,7 +1580,7 @@ class Crawler:
                 record["observer"] = p.obs.package_observer
                 # The MTL revision this run's tool set was judged under: a set an older revision
                 # declined is run once more under a newer one (_plan_packages, MTL/1.2 section 7.4).
-                record["mtl"] = PROFILE_REVISION
+                record["mtl"] = DIGEST_RULES_REVISION
                 if p.obs.behaviour is not None:
                     record["behaviour"] = p.obs.behaviour
                 if p.obs.package_conditions:
@@ -1659,13 +1660,23 @@ class Crawler:
 
             assert subject is not None
             new_subject = subject.digest != state.get("current_subject")
+            # MTL/1.3: labels carry the extras digest when the log writes it as mcp-tool-set-digest/1 8.1.
+            label_extras = extras_digest if extras_scheme == extras_mod.RFC8785 else None
+            # An annotation that moved (a hint, a title) while the definitions held gets its continuity
+            # label at this read, so the switch is in the witnessed log when it was seen, not at the next
+            # interval. Other extras (_meta, a vendor's per-tool version) wait for the interval: some
+            # servers move them on every read.
+            extras_moved = self._settle_extras(tx, t.id, state, extras_digest, extras_body, p.observed_at, update)
+            annotations_moved = bool(extras_moved) and any(
+                isinstance(d, dict) and "annotations" in d for d in (extras_moved.get("tools") or {}).values())
             scan = scans.get(t.id)
             obs_row = None
             if new_subject:
                 Store.put_blob(tx, subject.digest, "descriptor", subject.descriptor)
                 if subject.entries is not None and subject.tool_set_digest:
                     Store.put_blob(tx, subject.tool_set_digest, "toolset", subject.entries)
-                obs_row = append(self.issuer.observation(subject, observed_at=p.observed_at, issued_at=issued_at))
+                obs_row = append(self.issuer.observation(subject, observed_at=p.observed_at, issued_at=issued_at,
+                                                         extras=label_extras))
             if scan is not None and (new_subject or state.get("scan_sets") != sets):
                 matches = scan["patternMatches"]
                 tx.execute(
@@ -1710,7 +1721,8 @@ class Crawler:
                     update.update(classifier_model=model, classifier_flags=cls.get("flags", 0))
 
             prior_id = state.get("chain_label")
-            if prior_id and (new_subject or self._continuity_due(state.get("last_continuity_at"), p.observed_at)):
+            if prior_id and (new_subject or annotations_moved
+                             or self._continuity_due(state.get("last_continuity_at"), p.observed_at)):
                 prior = self._label_doc(tx, prior_id)
                 prior_detail = prior["credentialSubject"]["mcpTrustLabel"]
                 prior_tool_digest = prior_detail.get("toolSet", {}).get("digestSRI")
@@ -1721,6 +1733,7 @@ class Crawler:
                     unchanged_since=None if new_subject else state.get("unchanged_since"),
                     observed_at=p.observed_at, issued_at=issued_at,
                     prior_no_digest_code=(self._no_digest_reason(tx, prior, prior_ref) if not prior_tool_digest else None),
+                    extras=label_extras,
                 )
                 row = append(cont)
                 update.update(chain_label=row["id"], last_continuity_at=p.observed_at)
@@ -1741,7 +1754,6 @@ class Crawler:
                 # continuity label is due one interval after it, not on the next crawl.
                 update.update(chain_label=obs_row["id"], last_continuity_at=p.observed_at)
 
-            self._settle_extras(tx, t.id, state, extras_digest, extras_body, p.observed_at, update)
             update.update(
                 last_status="ok", last_detail="", last_ok=p.observed_at,
                 current_subject=subject.digest, current_toolset=subject.tool_set_digest,
@@ -1857,8 +1869,11 @@ class Crawler:
 
     @staticmethod
     def _settle_extras(tx, target_id: str, state: dict[str, Any], digest: str | None, body: dict[str, Any] | None,
-                       observed_at: str, update: dict[str, Any]) -> None:
+                       observed_at: str, update: dict[str, Any]) -> dict[str, Any] | None:
         """Point the target at this observation's extras and record a change when they moved.
+
+        Returns the recorded change's summary (``histor.extras.extras_diff``), or None when nothing
+        was recorded.
 
         ``digest`` is ``""`` when no tool carries an extra member. A target whose ``current_extras``
         is still NULL was never observed by this code: its first ok observation starts the record
@@ -1866,13 +1881,13 @@ class Crawler:
         every server at once.
         """
         if digest is None:
-            return
+            return None
         previous = state.get("current_extras")
         if digest == previous:
-            return
+            return None
         update["current_extras"] = digest
         if previous is None:
-            return
+            return None
         old_body = None
         if previous:
             row = tx.one("SELECT body FROM blobs WHERE digest=? AND kind='toolextras'", (previous,))
@@ -1881,12 +1896,13 @@ class Crawler:
             # (histor.extras_rekey), the server changed nothing. Not a change.
             if old_body is not None and digest and any(
                     extras_mod.digest_of(old_body, scheme) == digest for scheme in extras_mod.SCHEMES):
-                return
+                return None
+        summary = extras_diff(old_body, body, Crawler._previous_tool_names(tx, state))
         tx.execute(
             "INSERT INTO extras_changes(target_id, observed_at, from_extras, to_extras, summary) VALUES(?, ?, ?, ?, ?)",
-            (target_id, observed_at, previous or None, digest or None,
-             dumps(extras_diff(old_body, body, Crawler._previous_tool_names(tx, state)))),
+            (target_id, observed_at, previous or None, digest or None, dumps(summary)),
         )
+        return summary
 
     @staticmethod
     def _update_target(tx, target_id: str, fields: dict[str, Any]) -> None:
