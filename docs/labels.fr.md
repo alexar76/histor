@@ -99,6 +99,30 @@ Les éléments de preuve cités par une étiquette sont servis par empreinte et 
 `/api/v1/record-sets/<sri>`. Un consommateur devrait les mettre en cache par empreinte dès qu’il
 reçoit une étiquette, pour que l’étiquette garde son sens même si HISTOR disparaît.
 
+## Indications (hints) : le digest des extras (depuis le 5 décembre 2026)
+
+Le digest du sujet couvre les noms, les descriptions et les schémas. Les annotations comme `readOnlyHint`, les titres
+et `_meta` en sont exclus. Depuis la révision 1.3 du profil (5 décembre 2026), chaque étiquette d’observation et de
+continuité nomme aussi le digest des extras de l’ensemble dans `mcpTrustLabel.toolSet.extras` (profil
+`mcp-tool-set-digest/1#8.1`, ou `"none": true` pour un ensemble dont les outils n’en portent aucun), avec la preuve
+`mcp-tool-extras`. Une étiquette de continuité porte celui de l’étiquette précédente sous `priorExtras`, et une
+indication qui bouge alors que les définitions restent les mêmes reçoit sa propre étiquette de continuité lors de la
+lecture qui l’a vue. Le verdict ne couvre toujours que le digest du sujet. Une étiquette antérieure à 1.3 ne nomme aucun
+digest des extras, et son silence ne dit rien des indications.
+
+Le corps des extras est servi par digest, comme les autres preuves : `/api/v1/tool-extras/<sri>`. Avec l’ensemble
+(`/api/v1/toolsets/<sri>`), il donne les digests par outil de chaque outil (`mcp-tool-set-digest/1`, section 9) : un
+enregistrement qui nomme un outil par ces deux digests, comme un enregistrement d’interprétation AMEP ou le journal
+d’une passerelle, peut donc être comparé exactement à l’ensemble que couvre une étiquette :
+
+```bash
+python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python \
+  <label id> <tool> <contract hex> <extras hex>
+```
+
+Le script, et un exemple détaillé avec un outil dont `readOnlyHint` est passé de false à true alors que sa
+description dit qu’il écrit sur le disque : [amep-worked-example-2026-12-04](https://github.com/alexar76/aicom/tree/main/artifacts/amep-worked-example-2026-12-04) (monodépôt aicom).
+
 ## Limites connues, énoncées dans chaque étiquette
 
 La phrase `scope` de chaque étiquette se trouve à l’intérieur de la signature, si bien qu’aucun

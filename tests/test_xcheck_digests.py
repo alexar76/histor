@@ -434,6 +434,49 @@ def test_a_read_in_another_protocol_revision_is_named_not_counted_as_disagreemen
                {tid: {"timeline": timeline}})["rows"][0]["verdict"] == "agree"
 
 
+def test_a_same_revision_disagreement_survives_a_timeline_read_in_another_revision():
+    read_at = "2026-11-05T00:00:00Z"
+    earlier = "2026-11-04T23:00:00Z"
+    tid = xc.target_id(NAME, URL)
+    same = {"from": earlier, "until": earlier, "toolSetDigest": C, "protocolVersion": "2025-06-18"}
+    other = {"from": read_at, "until": read_at, "toolSetDigest": A, "protocolVersion": "2026-07-28"}
+    theirs = {**row(A, read_at), "protocol_version": "2025-06-18"}
+    for timeline in ([same, other], [other, same]):
+        got = run([theirs], {tid: {"timeline": timeline}})["rows"][0]
+        assert got["verdict"] == "disagree"
+        assert got["histor_at_read"] == C
+        assert got["protocol"] == {"theirs": "2025-06-18", "histor": "2025-06-18"}
+
+
+def test_a_same_revision_handshake_disagreement_survives_a_different_primary_revision():
+    read_at = "2026-11-05T00:00:00Z"
+    tid = xc.target_id(NAME, URL)
+    primary = {"from": read_at, "until": read_at, "toolSetDigest": B, "protocolVersion": "2026-07-28"}
+    handshake = {"protocolVersion": "2025-06-18", "toolSetDigest": C, "readAt": "2026-11-04T23:00:00Z"}
+    record = {"timeline": [primary], "otherRevision": handshake}
+    rows = [{**row(d, read_at), "protocol_version": "2025-06-18"} for d in (A, B, C)]
+    report = run(rows, {tid: record})
+    assert [r["verdict"] for r in report["rows"]] == ["disagree", "disagree", "agree_other_revision"]
+    assert report["rows"][0]["other_revision"] == handshake
+    assert report["rows"][0]["protocol"] == {"theirs": "2025-06-18", "histor": "2025-06-18"}
+    assert report["rows"][0]["histor_digests_in_window"] == 1
+    assert report["rows"][0]["histor_seen"][0]["digest"] == C
+    assert f"| disagree | {NAME} | {URL} | {A} | {C} |" in xc.markdown(report)
+
+    expired = {**record, "otherRevision": {**handshake, "readAt": "2026-11-03T23:00:00Z"}}
+    assert run(rows[:1], {tid: expired})["rows"][0]["verdict"] == "differ_other_revision"
+
+
+def test_a_matching_handshake_in_another_revision_cannot_hide_a_comparable_disagreement():
+    read_at = "2026-11-05T00:00:00Z"
+    tid = xc.target_id(NAME, URL)
+    primary = {"from": read_at, "until": read_at, "toolSetDigest": B, "protocolVersion": "2026-07-28"}
+    other = {"protocolVersion": "2025-06-18", "toolSetDigest": C, "readAt": "2026-11-04T23:00:00Z"}
+    theirs = {**row(C, read_at), "protocol_version": "2026-07-28"}
+    got = run([theirs], {tid: {"timeline": [primary], "otherRevision": other}})["rows"][0]
+    assert got["verdict"] == "disagree" and got["histor_at_read"] == B
+
+
 def test_disagreements_are_also_counted_by_endpoint_host():
     gateway = [(f"io.example/gw-{i}", f"https://gateway.example/s{i}/mcp") for i in range(3)]
     records = {xc.target_id(n, u): {"timeline": TIMELINE} for n, u in [*gateway, (NAME, URL)]}

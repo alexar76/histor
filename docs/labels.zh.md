@@ -86,6 +86,26 @@ python -m awr digest msd.json                    # must equal credentialSubject.
 `/api/v1/pattern-sets/<sri>`、`/api/v1/record-sets/<sri>`。消费方在收到标签时应按摘要缓存这些证据，
 这样即使 HISTOR 消失，标签也不会失去意义。
 
+## 提示（hint）：extras 摘要（自 2026 年 12 月 5 日起）
+
+主体摘要覆盖名称、描述和 schema。`readOnlyHint` 之类的工具注解、标题和 `_meta` 不在其中。自配置文件修订版 1.3（2026 年 12 月 5 日）起，
+每个观测标签和连续性标签都会在 `mcpTrustLabel.toolSet.extras` 中给出该工具集的 extras 摘要（配置 `mcp-tool-set-digest/1#8.1`；
+工具都没有 extras 时为 `"none": true`），并附带证据 `mcp-tool-extras`。连续性标签把上一个标签的 extras 摘要记为 `priorExtras`；
+定义未变而提示变化时，看到这一变化的那次读取会得到自己的连续性标签。判定仍只针对主体摘要。1.3 之前的标签不给出 extras 摘要，
+它的沉默不说明任何关于提示的事。
+
+extras 主体与其他证据一样按摘要提供：`/api/v1/tool-extras/<sri>`。结合工具集（`/api/v1/toolsets/<sri>`），可以得到每个工具的
+逐工具摘要（`mcp-tool-set-digest/1` 第 9 节）。因此，用这两个摘要指明某个工具的记录（例如 AMEP 解释记录或网关日志），
+可以与某个标签所覆盖的那个工具集精确比对：
+
+```bash
+python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python \
+  <label id> <tool> <contract hex> <extras hex>
+```
+
+脚本，以及一个完整示例：某工具的描述写明会写入磁盘，但其 `readOnlyHint` 从 false 变成了 true：
+[amep-worked-example-2026-12-04](https://github.com/alexar76/aicom/tree/main/artifacts/amep-worked-example-2026-12-04)（aicom 单体仓库）。
+
 ## 已知局限，写在每个标签之内
 
 每个标签的 `scope` 语句都在签名范围之内，因此任何页面模板都无法将其弱化：

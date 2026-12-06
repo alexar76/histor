@@ -42,7 +42,9 @@ disagreement only when HISTOR did not see the other one at all in the window aro
                       of HISTOR's in the row's revision to set against it. Not counted as a disagreement: the server
                       may list other definitions per revision (com.stackerscan/stackerscan does), and nothing here
                       can tell that apart from a real difference
-    disagree          HISTOR had a digest in the window and never this one
+    disagree          HISTOR had a comparable digest in the window and never this one. If the peer gives a
+                      revision and HISTOR has a read in it within the window, those reads take precedence
+                      over reads in other revisions, including the separate reading after initialize.
     histor_no_digest  HISTOR lists the endpoint but has no digest in the window (not read, or a list MTL/1 cannot
                       digest), or its attempt in force at read_at gave none (robots.txt disallows the endpoint, an
                       error) and it has no later digest in the window: the digest it holds is from before
@@ -240,6 +242,19 @@ def protocol_at(read_at: datetime, timeline: list[dict]) -> str | None:
     return found if isinstance(found, str) and found else None
 
 
+def reads_in_revision(timeline: list[dict], protocol: str, read_at: datetime, window: timedelta) -> list[dict]:
+    """Successful runs in the peer's MCP revision that overlap the comparison window."""
+    first, last = read_at - window, read_at + window
+    comparable = []
+    for row in timeline:
+        if row.get("protocolVersion") != protocol or not row.get("toolSetDigest"):
+            continue
+        start, end = parse_time(row.get("from")), parse_time(row.get("until"))
+        if start is not None and end is not None and start <= last and end >= first:
+            comparable.append(row)
+    return comparable
+
+
 def numbers_only(change: Any) -> bool:
     """Whether one of HISTOR's changes (its `summary`, diffing.tool_set_diff) only replaced numbers inside tool
     descriptions: no tool added or removed, no schema touched, no new address, every removed and inserted run of the
@@ -435,12 +450,26 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
                 return {"id": tid, "verdict": "histor_out_of_reach",
                         "note": "older than the history HISTOR returns for this server"}
             timeline = page.get("timeline") or []
-        verdict, at_read, seen = judge(digest, read_at, timeline, window)
+        same_revision = reads_in_revision(timeline, their_protocol, read_at, window) if their_protocol else []
+        verdict, at_read, seen = judge(digest, read_at, same_revision or timeline, window)
+        other = record.get("otherRevision") if isinstance(record.get("otherRevision"), dict) else {}
+        other_digest, other_at = other.get("toolSetDigest"), parse_time(other.get("readAt"))
+        comparable_handshake = (bool(their_protocol and other_digest and other.get("protocolVersion") == their_protocol)
+                                and other_at is not None and abs(other_at - read_at) <= window)
         extra: dict[str, Any] = {}
-        if verdict == "disagree":
-            other = record.get("otherRevision") if isinstance(record.get("otherRevision"), dict) else {}
+        our_protocol = their_protocol
+        if their_protocol and not same_revision:
+            our_protocol = protocol_at(read_at, timeline)
+        if comparable_handshake and (not same_revision or verdict == "disagree"):
+            verdict = "agree_other_revision" if other_digest == digest else "disagree"
+            at_read, our_protocol = other_digest, their_protocol
+            stamp = other_at.isoformat().replace("+00:00", "Z")
+            seen = [*(seen if same_revision else []), {"digest": other_digest, "from": stamp, "until": stamp}]
+            extra = {"other_revision": {k: other[k] for k in ("protocolVersion", "readAt", "toolSetDigest")},
+                     "note": f"compared with HISTOR's initialize reading in {their_protocol}"}
+        elif verdict == "disagree":
             unread = unread_at(read_at, timeline, window)
-            if other.get("toolSetDigest") == digest:
+            if not same_revision and other_digest == digest:
                 verdict = "agree_other_revision"
                 extra = {"other_revision": {k: other[k] for k in ("protocolVersion", "readAt") if other.get(k)},
                          "note": "the set HISTOR read after initialize"
@@ -452,11 +481,11 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
                     sorted(seen, key=lambda x: x["from"]), changes_back_to(tid, record, read_at - window))):
                 verdict = "differ_numbers_only"
                 extra = {"note": "every change HISTOR saw in the window only replaced numbers in tool descriptions"}
-            elif their_protocol and (ours := protocol_at(read_at, timeline)) and ours != their_protocol:
+            elif their_protocol and our_protocol and our_protocol != their_protocol:
                 verdict = "differ_other_revision"
-                extra = {"note": f"read in {their_protocol}; HISTOR's read at that time was in {ours}"}
+                extra = {"note": f"read in {their_protocol}; HISTOR's read at that time was in {our_protocol}"}
         if their_protocol:
-            extra = {"protocol": {"theirs": their_protocol, "histor": protocol_at(read_at, timeline)}, **extra}
+            extra = {"protocol": {"theirs": their_protocol, "histor": our_protocol}, **extra}
         # Some servers change their list on every read (HISTOR reads a changing server about every 30 minutes),
         # so keep the run that matched and the runs nearest to read_at, and count the rest.
         near = sorted(seen, key=lambda s: abs((parse_time(s["from"]) - read_at).total_seconds()))

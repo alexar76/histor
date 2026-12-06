@@ -93,6 +93,29 @@ The evidence a label cites is served by digest and never changes: `/api/v1/tools
 should cache them by digest when it receives a label, so the label keeps its meaning even if HISTOR
 disappears.
 
+## Hints: the extras digest (since 5 December 2026)
+
+The subject digest covers names, descriptions and schemas. Annotations such as `readOnlyHint`, titles and `_meta` are
+outside it. Since profile revision 1.3 (5 December 2026) every observation and continuity label also names the set's
+extras digest in `mcpTrustLabel.toolSet.extras` (profile `mcp-tool-set-digest/1#8.1`, or `"none": true` for a set
+whose tools carry none), with the evidence `mcp-tool-extras`. A continuity label carries the prior label's as
+`priorExtras`, and a hint that moves while the definitions hold gets its own continuity label at the read that saw it.
+The verdict still covers the subject digest only. A label from before 1.3 names no extras digest, and its silence says
+nothing about the hints.
+
+The extras body is served by digest like the other evidence: `/api/v1/tool-extras/<sri>`. With the set
+(`/api/v1/toolsets/<sri>`) it gives every tool's per-tool digests (`mcp-tool-set-digest/1` section 9), so a record that
+names a tool by those two digests, such as an AMEP interpretation record or a gateway's log, can be checked against
+exactly the set a label covers:
+
+```bash
+python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python \
+  <label id> <tool> <contract hex> <extras hex>
+```
+
+The script, and a worked example with a tool whose `readOnlyHint` went false → true while its description says it
+writes: [amep-worked-example-2026-12-04](https://github.com/alexar76/aicom/tree/main/artifacts/amep-worked-example-2026-12-04) (aicom monorepo).
+
 ## Known limits, stated inside every label
 
 Each label's `scope` sentence is inside the signature, so no page template can soften it:

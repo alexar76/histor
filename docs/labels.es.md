@@ -97,6 +97,30 @@ La evidencia que cita una etiqueta se sirve por resumen y nunca cambia: `/api/v1
 consumidor debería guardarla en caché por resumen al recibir una etiqueta, para que la etiqueta
 conserve su significado aunque HISTOR desaparezca.
 
+## Indicaciones (hints): el digest de extras (desde el 5 de diciembre de 2026)
+
+El digest del sujeto cubre nombres, descripciones y esquemas. Las anotaciones como `readOnlyHint`, los títulos y
+`_meta` quedan fuera. Desde la revisión 1.3 del perfil (5 de diciembre de 2026), cada etiqueta de observación y de
+continuidad nombra también el digest de extras del conjunto en `mcpTrustLabel.toolSet.extras` (perfil
+`mcp-tool-set-digest/1#8.1`, o `"none": true` para un conjunto cuyas herramientas no llevan ninguno), con la evidencia
+`mcp-tool-extras`. Una etiqueta de continuidad lleva el de la etiqueta anterior como `priorExtras`, y una indicación
+que cambia mientras las definiciones se mantienen recibe su propia etiqueta de continuidad en la lectura que lo vio. El
+veredicto sigue cubriendo solo el digest del sujeto. Una etiqueta anterior a 1.3 no nombra digest de extras, y su
+silencio no dice nada sobre las indicaciones.
+
+El cuerpo de extras se sirve por digest, como el resto de las evidencias: `/api/v1/tool-extras/<sri>`. Junto con el
+conjunto (`/api/v1/toolsets/<sri>`) da los digests por herramienta de cada herramienta (`mcp-tool-set-digest/1`,
+sección 9), de modo que un registro que nombra una herramienta por esos dos digests, como un registro de
+interpretación de AMEP o el log de una pasarela, puede cotejarse con exactamente el conjunto que cubre una etiqueta:
+
+```bash
+python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python \
+  <label id> <tool> <contract hex> <extras hex>
+```
+
+El script y un ejemplo resuelto con una herramienta cuyo `readOnlyHint` pasó de false a true aunque su descripción dice
+que escribe en disco: [amep-worked-example-2026-12-04](https://github.com/alexar76/aicom/tree/main/artifacts/amep-worked-example-2026-12-04) (monorrepositorio aicom).
+
 ## Límites conocidos, declarados dentro de cada etiqueta
 
 La frase `scope` de cada etiqueta está dentro de la firma, así que ninguna plantilla de página
