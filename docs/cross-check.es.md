@@ -90,7 +90,7 @@ La página del servidor (`/api/v1/servers/<id>`) lleva las 400 lecturas más rec
 hora son unos ocho días. El feed de CrawlCheck da también la lista anterior a cada cambio, leída a veces semanas antes.
 Una fila cuya ventana empieza antes de la lectura más antigua de una página llena se juzga con
 `/api/v1/servers/<id>?at=<read_at>`, que devuelve la cronología alrededor de ese momento (hasta 200 lecturas a cada
-lado). Hasta el 28-11-2026 esas filas se juzgaban solo con las lecturas más recientes: del 7 al 28 de noviembre eso
+lado), y en `labelsAt` las etiquetas que hablan por él ([labels.es.md](labels.es.md)). Hasta el 28-11-2026 esas filas se juzgaban solo con las lecturas más recientes: del 7 al 28 de noviembre eso
 publicó 11 filas `disagree` y 172 `histor_no_digest` para lecturas con las que HISTOR coincidía, y ocultó 3 `disagree`
 reales. Una petición que falla en la conexión o con 502, 503 o 504 se repite tras 2, 10, 30 y 60 segundos, para que un
 reinicio del servicio durante una ejecución no la haga fallar.

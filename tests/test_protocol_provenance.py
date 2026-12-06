@@ -5,11 +5,13 @@ from __future__ import annotations
 import gzip
 import json
 from dataclasses import replace
+from datetime import datetime, timedelta
 
 from fastapi.testclient import TestClient
 
 from histor import dataset
 from histor.app import create_app
+from histor.labels import CONTINUITY, OBSERVATION
 from tests.conftest import make_target, tool
 from tests.test_packages import FakePackages, package_target
 
@@ -68,7 +70,7 @@ def test_timeline_around_a_past_moment(world):
         second = newest[-2]  # the timeline is newest first
         page = client.get(f"/api/v1/servers/{target.id}", params={"at": second["from"]}).json()
         assert page["timelineAt"] == second["from"]
-        assert set(page) == {"server", "timelineAt", "timeline"}
+        assert set(page) == {"server", "timelineAt", "timeline", "labelsAt"}
         assert [r["toolSetDigest"] for r in page["timeline"]] == [r["toolSetDigest"] for r in newest]
         assert client.get(f"/api/v1/servers/{target.id}", params={"at": "2026-11-07 19:34"}).status_code == 422
         assert client.get(f"/api/v1/servers/{target.id}", params={"at": "yesterday"}).status_code == 422
@@ -88,3 +90,38 @@ def test_the_cross_check_knows_what_a_server_page_holds():
 
     assert inspect.signature(Store.history).parameters["limit"].default == digest_xcheck.PAGE_READS
     assert f'"timeline": list(reversed(runs))[:{digest_xcheck.PAGE_RUNS}]' in inspect.getsource(app_module)
+
+def test_labels_at_a_past_moment(world):
+    """`?at=` also names the tool-set labels that speak for that moment: the read at or before it, and the next one,
+    however far back; the newest-50 list of the page stops reaching it."""
+    services = world["services"]
+    target = make_target("io.example/labelled", "/l")
+    world["targets"].append(target)
+    for day in range(4):
+        world["mcp"].tools["/l"] = [tool(f"read_{day}")]
+        services.crawler.run()
+        world["clock"].advance(days=1)
+    by_time: dict[str, list[str]] = {}
+    for lbl in sorted(services.store.labels_for(target.id, limit=500), key=lambda r: r["leaf_index"]):
+        if lbl["method"] in (OBSERVATION, CONTINUITY):
+            by_time.setdefault(lbl["observed_at"], []).append(lbl["id"])
+    times = sorted(by_time)
+    assert len(times) >= 3, "every read that changed the set is labelled"
+
+    def an_hour_after(stamp: str) -> str:
+        return (datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ") + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    with TestClient(create_app(services)) as client:
+        def at(moment: str) -> dict:
+            return client.get(f"/api/v1/servers/{target.id}", params={"at": moment}).json()["labelsAt"]
+
+        def ids(rows: list) -> list:
+            return [lbl["id"] for lbl in rows]
+
+        got = at(an_hour_after(times[1]))  # between the second read and the third
+        assert ids(got["atOrBefore"]) == by_time[times[1]] and ids(got["after"]) == by_time[times[2]]
+        assert {lbl["methodShort"] for lbl in got["atOrBefore"] + got["after"]} <= {"observation", "continuity"}
+        assert ids(at(times[0])["atOrBefore"]) == by_time[times[0]]  # the moment of a read counts as at or before it
+        early = at("2000-01-01T00:00:00Z")  # before the first read nothing speaks for the moment
+        assert early["atOrBefore"] == [] and ids(early["after"]) == by_time[times[0]]
+        assert at("2100-01-01T00:00:00Z")["after"] == []  # after the last read nothing follows

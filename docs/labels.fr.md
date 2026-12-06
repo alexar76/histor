@@ -120,6 +120,18 @@ python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python
   <label id> <tool> <contract hex> <extras hex>
 ```
 
+Un enregistrement qui donne l’heure d’un appel plutôt qu’une étiquette se vérifie contre l’étiquette qui vaut pour ce
+moment. `/api/v1/servers/<id>?at=<heure>` renvoie, dans `labelsAt`, les étiquettes d’observation et de continuité de la
+dernière lecture de HISTOR à cette heure ou avant (`atOrBefore`) et de sa première lecture après (`after`), aussi loin
+que remonte l’heure. Une lecture dit ce que le serveur servait au moment où elle a été faite ; entre deux lectures, le
+journal ne dit rien, et seule une étiquette de révision 1.3 ou ultérieure peut trancher une indication (hint). Le
+script prend l’id du serveur et l’heure à la place de l’étiquette, et affiche l’écart entre la lecture et l’heure :
+
+```bash
+python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python \
+  --server <server id> --at <RFC 3339 time> <tool> <contract hex> <extras hex>
+```
+
 Le script, et un exemple détaillé avec un outil dont `readOnlyHint` est passé de false à true alors que sa
 description dit qu’il écrit sur le disque : [amep-worked-example-2026-12-04](https://github.com/alexar76/aicom/tree/main/artifacts/amep-worked-example-2026-12-04) (monodépôt aicom).
 

@@ -118,6 +118,18 @@ python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python
   <label id> <tool> <contract hex> <extras hex>
 ```
 
+Un registro que da la hora de una llamada en lugar de una etiqueta se comprueba con la etiqueta que habla por ese
+momento. `/api/v1/servers/<id>?at=<hora>` devuelve, en `labelsAt`, las etiquetas de observación y de continuidad de la
+última lectura de HISTOR en esa hora o antes (`atOrBefore`) y de su primera lectura después (`after`), por lejos que
+quede la hora. Una lectura dice lo que el servidor servía cuando se hizo; entre dos lecturas el registro no dice nada, y
+solo una etiqueta de la revisión 1.3 o posterior puede resolver una indicación (hint). El script toma el id del
+servidor y la hora en lugar de la etiqueta, e imprime el intervalo entre la lectura y la hora:
+
+```bash
+python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python \
+  --server <server id> --at <RFC 3339 time> <tool> <contract hex> <extras hex>
+```
+
 El script y un ejemplo resuelto con una herramienta cuyo `readOnlyHint` pasó de false a true aunque su descripción dice
 que escribe en disco: [amep-worked-example-2026-12-04](https://github.com/alexar76/aicom/tree/main/artifacts/amep-worked-example-2026-12-04) (monorrepositorio aicom).
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **The labels that speak for a past moment.** `/api/v1/servers/<id>?at=<time>` now also returns `labelsAt`: the
+  observation and continuity labels of the latest read at or before that time (`atOrBefore`) and of the first read
+  after it (`after`), however far back; the server page lists the newest 50 labels only. A record of one call (an
+  AMEP interpretation record, a WARDEN call record) names a time, not a label, and is checked against the read
+  before it: a read says what was served when it was made, and between two reads the log says nothing. The worked
+  example's `pair_in_label.py` takes `--server <id> --at <time>` in place of a label id and prints the gap. Proposed
+  for AMEP's MCP binding, whose verifier may report such a check beside its verdict. Docs: labels and cross-check
+  (en, ru, es, fr, zh). Tests on SQLite and Postgres.
+
 ## 0.14.1 — 2026-12-05
 
 - **Labels carry the extras digest (MTL/1.3).** Observation and continuity labels now say

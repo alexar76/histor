@@ -52,11 +52,11 @@ from histor.checkpoint import (
     vkey,
 )
 from histor.declared import public as declared_public
-from histor.delivery_links import with_delivery_links
+from histor.delivery_links import DeliveryLinks
 from histor.extras import scheme_for_digest
 from histor.journey import EVENTS as JOURNEY_EVENTS
 from histor.journey import SOURCES as JOURNEY_SOURCES
-from histor.labels import SHORT
+from histor.labels import CONTINUITY, OBSERVATION, SHORT
 from histor.lookalike import default_index
 from histor.packages import package_key
 from histor.receipts import AnchorRefused
@@ -493,6 +493,7 @@ def _timeline_runs(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def create_app(services: Services) -> FastAPI:
     settings = services.settings
     store = services.store
+    delivery_links = services.delivery_links or DeliveryLinks()
     # c2sp.org/tlog-tiles (histor.tiles) under the checkpoint origin's path, where a witness that found the
     # log in a witness-network list looks for it: https://<origin>/checkpoint and https://<origin>/tile/...
     tiles_path = (settings.checkpoint_origin[len(settings.public_host):]
@@ -510,6 +511,9 @@ def create_app(services: Services) -> FastAPI:
         thread = threading.Thread(target=scheduler, args=(services,), name="histor-scheduler", daemon=True)
         thread.start()
         threading.Thread(target=watch_paid.worker, args=(services,), name="histor-watch", daemon=True).start()
+        if services.delivery_links is not None:
+            threading.Thread(target=delivery_links.worker, args=(services.stop,), name="histor-delivery",
+                             daemon=True).start()
         yield
         services.stop.set()
 
@@ -1219,8 +1223,13 @@ def create_app(services: Services) -> FastAPI:
                 raise HTTPException(status_code=404, detail="unknown server")
             stamp = moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             around = _timeline_runs(store.history_around(target_id, stamp))
+            # The tool-set labels that speak for that moment: the read at or before it, and the next one. A record of
+            # a call (an AMEP interpretation, a WARDEN call record) is checked against the first; only a label of
+            # profile revision 1.3 or later names the extras digest, so only such a label can settle a hint.
+            labels = {key: [{**lbl, "methodShort": SHORT.get(lbl["method"], lbl["method"])} for lbl in rows]
+                      for key, rows in store.labels_around(target_id, stamp, (OBSERVATION, CONTINUITY)).items()}
             return JSONResponse({"server": target_summary(watched), "timelineAt": stamp,
-                                 "timeline": list(reversed(around))})
+                                 "timeline": list(reversed(around)), "labelsAt": labels})
         if approval_relaxing:
             watched = store.target(target_id)
             if watched is None:
@@ -1267,7 +1276,7 @@ def create_app(services: Services) -> FastAPI:
             "classifier": classifier,
             "labels": [{**lbl, "methodShort": SHORT.get(lbl["method"], lbl["method"])} for lbl in store.labels_for(target_id)],
             "timeline": list(reversed(runs))[:100],
-            "changes": [with_delivery_links(row) for row in store.changes(limit=20, target_id=target_id)],
+            "changes": delivery_links.decorate(store.changes(limit=20, target_id=target_id)),
             "toolExtras": extras_body,
             "extrasChanges": store.extras_changes(target_id, limit=20),
             # What the server sent as `instructions` (a client MAY put it in the system prompt); null: not read yet.
@@ -1406,8 +1415,8 @@ def create_app(services: Services) -> FastAPI:
                 rows = store.approval_relaxing_changes(limit=limit, after_id=after, target_id=watch)
                 cursor = rows[-1]["id"] if rows else after
             return {"changes": rows, "nextCursor": cursor}
-        rows = [with_delivery_links(row) for row in
-                store.changes(limit=limit, before_id=before, after_id=after, target_ids=_watch_ids(watch))]
+        rows = delivery_links.decorate(
+            store.changes(limit=limit, before_id=before, after_id=after, target_ids=_watch_ids(watch)))
         if after is None:
             return {"changes": rows}
         return {"changes": rows, "nextCursor": rows[-1]["id"] if rows else after}
@@ -1417,7 +1426,7 @@ def create_app(services: Services) -> FastAPI:
         row = store.change(change_id) if 0 < change_id <= _ID_MAX else None
         if row is None:
             raise HTTPException(status_code=404, detail="unknown change")
-        return with_delivery_links(row)
+        return delivery_links.decorate([row])[0]
 
     # -- what a tool list costs (histor.toolcost) -------------------------------------
 

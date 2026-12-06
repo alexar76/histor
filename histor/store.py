@@ -343,6 +343,24 @@ class Store:
         with self.db.read() as tx:
             return tx.one("SELECT * FROM labels WHERE digest=?", (digest,))
 
+    def labels_around(self, target_id: str, at: str, methods: tuple[str, ...]) -> dict[str, list[dict[str, Any]]]:
+        """The labels of the given methods that speak for `at` (the stored form, 2026-11-07T19:34:55Z): those observed
+        at the latest instant at or before it, and those at the first instant after it, each in log order. A read
+        records what the server served when it was made; between two reads the log says nothing. labels_for() gives
+        the newest 50 only, which for a server labelled every crawl does not reach a call made weeks ago."""
+        marks = ", ".join("?" * len(methods))
+        cols = "id, method, verdict, subject, observed_at, issued_at, digest, leaf_index"
+        out: dict[str, list[dict[str, Any]]] = {"atOrBefore": [], "after": []}
+        with self.db.read() as tx:
+            for key, cmp, pick in (("atOrBefore", "<=", "MAX"), ("after", ">", "MIN")):
+                row = tx.one(f"SELECT {pick}(observed_at) AS t FROM labels "  # noqa: S608 - fixed text, bound values
+                             f"WHERE target_id=? AND observed_at{cmp}? AND method IN ({marks})", (target_id, at, *methods))
+                if row and row["t"]:
+                    out[key] = list(tx.execute(
+                        f"SELECT {cols} FROM labels WHERE target_id=? AND observed_at=? AND method IN ({marks}) "  # noqa: S608
+                        "ORDER BY leaf_index", (target_id, row["t"], *methods)))
+        return out
+
     def labels_for(self, target_id: str, limit: int = 50) -> list[dict[str, Any]]:
         with self.db.read() as tx:
             return tx.execute(

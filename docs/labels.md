@@ -113,6 +113,18 @@ python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python
   <label id> <tool> <contract hex> <extras hex>
 ```
 
+A record that gives the time of a call rather than a label is checked against the label that speaks for that time.
+`/api/v1/servers/<id>?at=<time>` returns, as `labelsAt`, the observation and continuity labels of HISTOR's latest read
+at or before that time (`atOrBefore`) and of its first read after it (`after`), however far back the time lies. A read
+says what the server served when it was made; between two reads the log says nothing, and only a label of revision
+1.3 or later can settle a hint. The script takes the server's id and the time in place of the label, and prints the
+gap between the read and the time:
+
+```bash
+python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python \
+  --server <server id> --at <RFC 3339 time> <tool> <contract hex> <extras hex>
+```
+
 The script, and a worked example with a tool whose `readOnlyHint` went false → true while its description says it
 writes: [amep-worked-example-2026-12-04](https://github.com/alexar76/aicom/tree/main/artifacts/amep-worked-example-2026-12-04) (aicom monorepo).
 

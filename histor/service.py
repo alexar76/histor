@@ -18,6 +18,7 @@ from histor.classifier import Classifier
 from histor.config import Settings
 from histor.crawler import Crawler, CrawlInProgress
 from histor.db import Backend, open_backend
+from histor.delivery_links import DeliveryLinks
 from histor.keys import KeyMismatch, bind_key_to_log, checkpoint_mldsa44_seed, issuer_key, load_or_create_seed
 from histor.labels import LabelIssuer
 from histor.logbook import Logbook
@@ -77,6 +78,7 @@ class Services:
     revisions: RevisionIngest | None = None
     witness: Witness | None = None
     checkpoint_cosigner: CheckpointCosigner | None = None
+    delivery_links: DeliveryLinks | None = None
     stop: threading.Event = field(default_factory=threading.Event)
     # Stripe transport for histor.watch_paid; None = the real API (tests put a fake here).
     stripe: Callable[..., tuple[int, dict]] | None = None
@@ -142,7 +144,8 @@ def build(settings: Settings, *, crawler_kwargs: dict | None = None, backend: Ba
             )
         cosigner = CheckpointCosigner(signer, settings.checkpoint_origin, from_size)
     return Services(settings, backend, store, key, issuer, logbook, scanner, crawler, checker, provider,
-                    receipts=receipts, revisions=revisions, witness=witness, checkpoint_cosigner=cosigner)
+                    receipts=receipts, revisions=revisions, witness=witness, checkpoint_cosigner=cosigner,
+                    delivery_links=DeliveryLinks() if serving else None)
 
 
 def crawl_in_background(services: Services, *, include_remote: bool = True) -> bool:

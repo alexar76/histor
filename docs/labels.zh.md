@@ -103,6 +103,16 @@ python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python
   <label id> <tool> <contract hex> <extras hex>
 ```
 
+记录给出的若是调用时间而不是标签，就与代表该时刻的标签核对。`/api/v1/servers/<id>?at=<时间>` 在 `labelsAt` 中返回
+HISTOR 在该时间或之前最近一次读取的观察标签和连续性标签（`atOrBefore`），以及其后第一次读取的标签（`after`），时间再久远也可查。
+一次读取只说明读取当时服务器提供了什么；两次读取之间日志不作任何表述，而且只有修订版 1.3 或更新的标签才能判定提示（hint）。
+脚本以服务器 id 和时间代替标签，并打印读取与该时间之间的间隔：
+
+```bash
+python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python \
+  --server <server id> --at <RFC 3339 time> <tool> <contract hex> <extras hex>
+```
+
 脚本，以及一个完整示例：某工具的描述写明会写入磁盘，但其 `readOnlyHint` 从 false 变成了 true：
 [amep-worked-example-2026-12-04](https://github.com/alexar76/aicom/tree/main/artifacts/amep-worked-example-2026-12-04)（aicom 单体仓库）。
 

@@ -115,6 +115,18 @@ python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python
   <label id> <tool> <contract hex> <extras hex>
 ```
 
+Запись, в которой указано время вызова, а не метка, сверяется с меткой, которая говорит за этот момент.
+`/api/v1/servers/<id>?at=<время>` отдаёт в `labelsAt` метки наблюдения и непрерывности последнего чтения HISTOR не позже
+этого времени (`atOrBefore`) и первого чтения после него (`after`), как бы давно это ни было. Чтение говорит о том, что
+сервер отдавал в момент чтения; между двумя чтениями журнал молчит, а решить вопрос о подсказке может только метка
+ревизии 1.3 или новее. Скрипт принимает id сервера и время вместо метки и печатает, сколько прошло от чтения до этого
+времени:
+
+```bash
+python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python \
+  --server <server id> --at <RFC 3339 time> <tool> <contract hex> <extras hex>
+```
+
 Скрипт и разобранный пример с инструментом, у которого `readOnlyHint` сменился с false на true, хотя описание говорит,
 что он пишет на диск: [amep-worked-example-2026-12-04](https://github.com/alexar76/aicom/tree/main/artifacts/amep-worked-example-2026-12-04) (монорепозиторий aicom).
 

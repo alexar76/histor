@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import shutil
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -203,3 +204,70 @@ def test_pair_needs_a_reference_with_per_tool(tmp_path, capsys):
     module = load_pair()
     assert module.main(["--digest-lib", str(lib), LABEL_13, "proje_getir", CONTRACT, EXTRAS_TRUE], get=recorded_get()) == 2
     assert "has no per_tool" in capsys.readouterr().out
+
+
+# -- pair_in_label.py --server ID --at TIME, against HISTOR's own app: the label that speaks for a call's time -----
+
+def test_pair_by_time_against_histor_labels_at(world):
+    """End to end through HISTOR's API: crawl a tool whose readOnlyHint flips, then ask by the time of a call. The
+    label used is the read at or before that time; the pair of the hint served then is found, the other is not."""
+    from datetime import timedelta
+
+    from fastapi.testclient import TestClient
+
+    from histor.app import create_app
+    from tests.conftest import make_target, tool
+
+    from histor import extras
+
+    services = world["services"]
+    services.store.set_meta_value(extras.META_KEY, extras.RFC8785)  # the log as it runs since MTL/1.3
+    target = make_target("io.example/flip", "/flip")
+    world["targets"].append(target)
+    lib = load_pair().load_digest_lib(str(DIGEST_LIB))
+    pairs, stamps = {}, {}
+    for hint in (False, True):
+        definition = {**tool("save_report", "Saves the report to disk."), "annotations": {"readOnlyHint": hint}}
+        world["mcp"].tools["/flip"] = [definition]
+        services.crawler.run()
+        stamps[hint] = world["clock"]()
+        row = lib.per_tool([definition])[0]
+        pairs[hint] = (row["contract"]["hex"], row["extras"]["hex"])
+        world["clock"].advance(days=2)
+    assert pairs[False][0] == pairs[True][0] and pairs[False][1] != pairs[True][1]
+
+    with TestClient(create_app(services)) as client:
+        def get(path: str) -> bytes:
+            answer = client.get(path)
+            assert answer.status_code == 200, (path, answer.status_code, answer.text[:200])
+            return answer.content
+
+        def by_time(at: str, hint: bool) -> int:
+            return load_pair().main(["--digest-lib", str(DIGEST_LIB), "--server", target.id, "--at", at,
+                                     "save_report", *pairs[hint]], get=get)
+
+        one_day_after = lambda stamp: (datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ") + timedelta(days=1)).strftime(  # noqa: E731
+            "%Y-%m-%dT%H:%M:%SZ")
+        assert by_time(one_day_after(stamps[False]), False) == 0   # a call while readOnlyHint was false
+        assert by_time(one_day_after(stamps[False]), True) == 1    # the later hint was not what was served then
+        assert by_time(one_day_after(stamps[True]), True) == 0     # after the flip
+        assert by_time("2000-01-01T00:00:00Z", True) == 2          # before HISTOR's first read nothing speaks
+        assert by_time(stamps[True], True) == 0                    # the moment of a read counts as at or before it
+
+
+def test_pair_by_time_refuses_bad_arguments_and_an_old_histor(capsys):
+    pair_mod = load_pair()
+
+    def old_histor(path: str) -> bytes:
+        return json.dumps({"server": {}, "timelineAt": "x", "timeline": []}).encode()
+
+    args = ["--digest-lib", str(DIGEST_LIB), "--server", "ccbc458711f6a91d", "--at", "2026-12-06T12:00:00Z",
+            "proje_getir", CONTRACT, EXTRAS_TRUE]
+    assert pair_mod.main(args, get=old_histor) == 2
+    assert "does not answer labelsAt" in capsys.readouterr().out
+    for bad in (["--server", "x", "proje_getir", CONTRACT, EXTRAS_TRUE],                  # --at missing
+                ["--server", "x", "--at", "2026-12-06T12:00:00", "proje_getir", CONTRACT, EXTRAS_TRUE],  # no zone
+                ["--server", "x", "--at", "2026-12-06T12:00:00Z", LABEL_13, "proje_getir", CONTRACT, EXTRAS_TRUE],
+                [LABEL_13, "proje_getir", CONTRACT]):                                     # too few
+        with pytest.raises(SystemExit):
+            pair_mod.main(["--digest-lib", str(DIGEST_LIB), *bad], get=old_histor)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 
+import httpx
 import pytest
 from awr import canonicalize
 from fastapi.testclient import TestClient
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 from histor import merkle
 from histor.app import create_app
 from histor.check import CHECK_TYPE
+from histor.delivery_links import DeliveryLinks
 from histor.logbook import STH_TYPE, verify_document
 from histor.subject import tool_set_digest
 from tests.conftest import make_target, tool
@@ -924,9 +926,9 @@ def test_changes_resume_after_a_cursor_and_can_be_limited_to_watched_servers(api
 
 
 def test_changes_link_delivery_only_for_explicitly_paired_added_or_modified_tools(world, monkeypatch):
-    from histor import delivery_links
-
     mcp, services = world["mcp"], world["services"]
+    services.delivery_links = DeliveryLinks()
+    monkeypatch.setattr(services.delivery_links, "worker", lambda _stop: None)
     mcp.tools["/security"] = [tool("histor_check", "Old history"), tool("warden_scan", "Scan tools")]
     mcp.tools["/other"] = [tool("histor_check", "Old history")]
     world["targets"] += [make_target("dev.modelmarket/mcp-security", "/security"),
@@ -935,13 +937,85 @@ def test_changes_link_delivery_only_for_explicitly_paired_added_or_modified_tool
     security_id = target_id(world, "dev.modelmarket/mcp-security")
     other_id = target_id(world, "io.example/other")
     endpoint = services.store.target(security_id)["endpoint"]
-    paired = delivery_links._ROUTES[("dev.modelmarket/mcp-security", "https://modelmarket.dev/tools/mcp/security")]
-    monkeypatch.setitem(delivery_links._ROUTES, ("dev.modelmarket/mcp-security", endpoint), paired)
 
-    mcp.tools["/security"] = mcp.tools["/other"] = [tool("histor_check", "New history")]
+    routes = {
+        "histor-check": ("histor_check", "9b20da03-8a1d-4d72-905a-2ae5bd9b54c4"),
+        "warden-scan": ("warden_scan", "704f9235-b57e-4ece-9cb9-2cab488533b4"),
+    }
+    catalog_available = False
+    histor_method = "GET"
+    histor_suffix = ""
+    requests = []
+
+    def public_records(request):
+        requests.append(request.url)
+        assert request.method == "GET"
+        if request.url == httpx.URL("https://modelmarket.dev/x402/openapi.json"):
+            if not catalog_available:
+                return httpx.Response(503)
+            return httpx.Response(200, json={
+                "servers": [{"url": "https://modelmarket.dev"}],
+                "paths": {
+                    f"/x402/{route}": {"post": {"x-modelmarket-mcp-tools": [
+                        {"endpoint": endpoint, "tool": name},
+                    ]}}
+                    for route, (name, _) in routes.items()
+                },
+            })
+        assert request.url.host == "vet402.com"
+        assert request.url.path == "/api/v1/check"
+        path = request.url.params["url"]
+        route = path.rsplit("/", 1)[-1]
+        assert path == f"https://modelmarket.dev/x402/{route}"
+        assert request.url.params["method"] == "POST"
+        _, record = routes[route]
+        return httpx.Response(200, json={
+            "canonical_url": path + (histor_suffix if route == "histor-check" else ""),
+            "method": histor_method if route == "histor-check" else "POST",
+            "not_in_catalog": False,
+            "truncated": False,
+            "record_url": f"https://vet402.com/observatory/e/{record}",
+            "l1_purchases": [{
+                "network": "eip155:8453",
+                "status": "settled",
+                "attempted_at": "2026-09-01T00:00:00Z",
+                "tx_hash": "0x" + "0" * 64,
+            }],
+        })
+
+    mcp.tools["/security"] = [tool("histor_check", "New history")]
+    mcp.tools["/other"] = [tool("histor_check", "New history")]
     world["clock"].advance(days=1)
     services.crawler.run()
-    with TestClient(create_app(services)) as client:
+    with (
+        httpx.Client(transport=httpx.MockTransport(public_records)) as sources,
+        TestClient(create_app(services)) as client,
+    ):
+        services.delivery_links.refresh(sources)
+        changes = {row["target_id"]: row for row in client.get("/api/v1/changes").json()["changes"]}
+        raw = changes[security_id]
+        assert "deliveryLinks" not in raw
+        assert requests == [httpx.URL("https://modelmarket.dev/x402/openapi.json")]
+        label_url = f"/api/v1/labels/{raw['label_id']}"
+        proof_url = f"{label_url}/proof"
+        label = client.get(label_url)
+        proof = client.get(proof_url)
+        assert label.status_code == proof.status_code == 200
+
+        catalog_available = True
+        services.delivery_links.refresh(sources)
+        assert client.get(f"/api/v1/changes/{raw['id']}").json() == raw
+
+        histor_method = "POST"
+        histor_suffix = "-other"
+        services.delivery_links.refresh(sources)
+        assert client.get(f"/api/v1/changes/{raw['id']}").json() == raw
+
+        histor_suffix = ""
+        services.delivery_links.refresh(sources)
+        catalog_available = False
+        services.delivery_links.refresh(sources)
+        refresh_requests = list(requests)
         changes = {row["target_id"]: row for row in client.get("/api/v1/changes").json()["changes"]}
         security = changes[security_id]
         evidence = [{"tool": "histor_check", "method": "POST", "provider": "vet402",
@@ -951,15 +1025,21 @@ def test_changes_link_delivery_only_for_explicitly_paired_added_or_modified_tool
         assert "deliveryLinks" not in changes[other_id]
         assert client.get(f"/api/v1/changes/{security['id']}").json() == security
         assert client.get(f"/api/v1/servers/{security_id}").json()["changes"] == [security]
-        raw = services.store.change(security["id"])
+        assert services.store.change(security["id"]) == raw
         assert raw == {k: v for k, v in security.items() if k != "deliveryLinks"}
-        assert "deliveryLinks" not in delivery_links.with_delivery_links({**raw, "endpoint": "https://other.example/mcp"})
+        assert client.get(label_url).content == label.content
+        assert client.get(proof_url).content == proof.content
 
         mcp.tools["/security"] += [tool("warden_scan", "Scan tools again")]
         world["clock"].advance(days=1)
         services.crawler.run()
         added = client.get(f"/api/v1/changes?watch={security_id}").json()["changes"][0]
-        assert [link["tool"] for link in added["deliveryLinks"]] == ["warden_scan"]
+        assert added["deliveryLinks"] == [{
+            "tool": "warden_scan", "method": "POST", "provider": "vet402",
+            "url": "https://modelmarket.dev/x402/warden-scan",
+            "recordUrl": "https://vet402.com/observatory/e/704f9235-b57e-4ece-9cb9-2cab488533b4",
+        }]
+        assert requests == refresh_requests
 
 
 def test_server_api_says_why_there_is_no_digest(world):

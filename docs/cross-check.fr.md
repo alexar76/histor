@@ -90,7 +90,7 @@ La page du serveur (`/api/v1/servers/<id>`) porte les 400 lectures les plus réc
 demi-heures, cela fait environ huit jours. Le flux de CrawlCheck donne aussi la liste d'avant chaque changement, lue
 parfois des semaines plus tôt. Une ligne dont la fenêtre commence avant la plus ancienne lecture d'une page pleine est
 jugée avec `/api/v1/servers/<id>?at=<read_at>`, qui renvoie la chronologie autour de ce moment (jusqu'à 200 lectures de
-chaque côté). Jusqu'au 28/11/2026, ces lignes étaient jugées avec les seules lectures récentes : du 7 au 28 novembre,
+chaque côté), et dans `labelsAt` les étiquettes qui valent pour lui ([labels.fr.md](labels.fr.md)). Jusqu'au 28/11/2026, ces lignes étaient jugées avec les seules lectures récentes : du 7 au 28 novembre,
 cela a publié 11 lignes `disagree` et 172 `histor_no_digest` pour des lectures avec lesquelles HISTOR était d'accord,
 et caché 3 vrais `disagree`. Une requête qui échoue sur la connexion ou avec 502, 503 ou 504 est retentée après 2, 10,
 30 et 60 secondes, pour qu'un redémarrage du service pendant une exécution ne la fasse pas échouer.

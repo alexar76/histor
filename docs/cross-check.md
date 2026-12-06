@@ -86,7 +86,8 @@ Two additions of 1 December 2026, from the exchange in [histor#13](https://githu
 The server page (`/api/v1/servers/<id>`) carries the newest 400 reads, which for a server read every half hour is about
 eight days. CrawlCheck's feed also gives the list before each change, read up to weeks earlier. A row whose window
 starts before the oldest read on a full page is judged against `/api/v1/servers/<id>?at=<read_at>`, which returns the
-timeline around that moment (up to 200 reads on each side). Until 2026-11-28 such rows were judged against the newest
+timeline around that moment (up to 200 reads on each side), and as `labelsAt` the labels that speak for it
+([labels.md](labels.md)). Until 2026-11-28 such rows were judged against the newest
 reads alone: over 7 to 28 November that published 11 `disagree` and 172 `histor_no_digest` rows for reads HISTOR had
 agreed with, and hid 3 real `disagree` rows. A request that fails on the connection or with 502, 503 or 504 is tried
 again after 2, 10, 30 and 60 seconds, so a restart of the service during a run does not cost the run.
