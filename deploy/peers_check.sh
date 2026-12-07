@@ -95,7 +95,9 @@ for method in field-diff digest fingerprints; do
   if [[ $method == digest || $method == fingerprints ]]; then
     net=(--network host)
     envs=()
-    limits=(--memory 256m --pids-limit 32)
+    # 1 GB: at 256 MB the digest check of CrawlCheck's feed was OOM-killed on 2026-12-06 (254 MB resident at 12:10 UTC),
+    # the first run after histor/digest_xcheck.py began preferring comparable protocol revisions (2022de733).
+    limits=(--memory 1g --pids-limit 32)
   else
     envfile="$(mktemp)"
     stages+=("$envfile")
