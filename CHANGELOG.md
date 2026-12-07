@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.14.2 — 2026-12-06
 
+- **vet402 delivery links.** A worker attaches the vet402 record of a paid call to the public change it concerns
+  (`POST /x402/histor-check`, `/x402/warden-scan`), and the server page decorates its changes through it. Live since
+  2026-12-06 ~19:00 UTC (rollout record in `artifacts/histor-vet402-rollout-2026-12-06`).
 - **The labels that speak for a past moment.** `/api/v1/servers/<id>?at=<time>` now also returns `labelsAt`: the
   observation and continuity labels of the latest read at or before that time (`atOrBefore`) and of the first read
   after it (`after`), however far back; the server page lists the newest 50 labels only. A record of one call (an

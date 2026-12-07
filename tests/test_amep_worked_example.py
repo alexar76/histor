@@ -215,10 +215,9 @@ def test_pair_by_time_against_histor_labels_at(world):
 
     from fastapi.testclient import TestClient
 
+    from histor import extras
     from histor.app import create_app
     from tests.conftest import make_target, tool
-
-    from histor import extras
 
     services = world["services"]
     services.store.set_meta_value(extras.META_KEY, extras.RFC8785)  # the log as it runs since MTL/1.3

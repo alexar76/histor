@@ -8,11 +8,11 @@ import json
 
 import httpx
 import pytest
+from awr import SigningKey
+
+from histor import sarif_export as sx
 from histor.check import CHECK_TYPE
 from histor.logbook import sign_document
-
-from awr import SigningKey
-from histor import sarif_export as sx
 
 KEY = SigningKey.from_seed(hashlib.sha256(b"sarif test issuer").digest())
 OTHER = SigningKey.from_seed(hashlib.sha256(b"someone else").digest())

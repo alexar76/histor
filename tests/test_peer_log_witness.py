@@ -17,10 +17,10 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi.testclient import TestClient
-from histor.app import create_app
-from histor.service import build
 
 from histor import merkle
+from histor.app import create_app
+from histor.service import build
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("peer_log_witness", ROOT / "scripts/ops/peer-log-witness/peer_log_witness.py")
