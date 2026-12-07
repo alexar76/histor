@@ -22,8 +22,24 @@ from histor import merkle
 from histor.app import create_app
 from histor.service import build
 
-ROOT = Path(__file__).resolve().parents[2]
-_spec = importlib.util.spec_from_file_location("peer_log_witness", ROOT / "scripts/ops/peer-log-witness/peer_log_witness.py")
+def _peer_log_witness_script() -> Path:
+    here = Path(__file__).resolve()
+    for root in (here.parents[2], here.parents[3], here.parents[1]):
+        candidate = root / "scripts/ops/peer-log-witness/peer_log_witness.py"
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError("scripts/ops/peer-log-witness/peer_log_witness.py")
+
+
+try:
+    _SCRIPT = _peer_log_witness_script()
+except FileNotFoundError:
+    pytest.skip(
+        "peer-log-witness lives in the monorepo scripts/ tree, not the histor satellite",
+        allow_module_level=True,
+    )
+
+_spec = importlib.util.spec_from_file_location("peer_log_witness", _SCRIPT)
 plw = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(plw)
 
