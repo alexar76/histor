@@ -22,6 +22,7 @@ from histor import merkle
 from histor.app import create_app
 from histor.service import build
 
+
 def _peer_log_witness_script() -> Path:
     here = Path(__file__).resolve()
     for root in (here.parents[2], here.parents[3], here.parents[1]):
