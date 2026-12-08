@@ -120,7 +120,7 @@ docker compose exec histor python -m histor migrate up
 
 ```mermaid
 flowchart LR
-    T["histor-backup.timer<br/>каждую ночь в 03:40 UTC"] --> S["/usr/local/sbin/histor-backup"]
+    T["histor-backup.timer<br/>ежедневно в 14:00 UTC"] --> S["/usr/local/sbin/histor-backup"]
     S --> D["pg_dump -Fc<br/>проверка pg_restore --list"]
     S --> K["tar тома histor-data<br/>issuer.key · ключи провайдера · sth-marker.json"]
     D --> B[("/var/backups/histor<br/>0700 · 2 дня")]

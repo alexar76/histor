@@ -124,7 +124,7 @@ toute preuve de cohérence contre l’ancien `did:key` échoue par conception.
 
 ```mermaid
 flowchart LR
-    T["histor-backup.timer<br/>chaque nuit 03:40 UTC"] --> S["/usr/local/sbin/histor-backup"]
+    T["histor-backup.timer<br/>chaque jour 14:00 UTC"] --> S["/usr/local/sbin/histor-backup"]
     S --> D["pg_dump -Fc<br/>vérifié par pg_restore --list"]
     S --> K["tar du volume histor-data<br/>issuer.key · clés du fournisseur · sth-marker.json"]
     D --> B[("/var/backups/histor<br/>0700 · 2 jours")]

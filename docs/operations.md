@@ -135,7 +135,7 @@ consistency check against the old `did:key` fails by design.
 
 ```mermaid
 flowchart LR
-    T["histor-backup.timer<br/>nightly 03:40 UTC"] --> S["/usr/local/sbin/histor-backup"]
+    T["histor-backup.timer<br/>daily 14:00 UTC"] --> S["/usr/local/sbin/histor-backup"]
     S --> D["pg_dump -Fc<br/>checked with pg_restore --list"]
     S --> K["tar of the histor-data volume<br/>issuer.key · provider keys · sth-marker.json"]
     D --> B[("/var/backups/histor<br/>0700 · 2 days")]
@@ -143,7 +143,9 @@ flowchart LR
     B -. "your off-host copy" .-> O[("another machine")]
 ```
 
-`deploy_histor.sh` installs the timer; run `sudo histor-backup` by hand any time. The local copies survive a
+`deploy_histor.sh` installs the timer at **14:00 UTC** (plus up to 15 minutes jitter) so `pg_dump` runs after
+the daily crawl window (~19:00–07:00 UTC) and after `histor-offhost-backup` (~02:00 UTC), not during peak
+crawl on the 4-core host. Run `sudo histor-backup` by hand any time. The local copies survive a
 dropped volume or a botched restore, not the loss of the host — copy `/var/backups/histor` somewhere else too.
 
 **Restore** onto a fresh host: deploy once (it creates an empty log and a key), stop the service, restore both
