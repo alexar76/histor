@@ -86,6 +86,12 @@ CORS = {
 class BadRequest(ValueError):
     """A parameter the route cannot read; the message is safe to return."""
 
+    @property
+    def reason(self) -> str:
+        """The author-written sentence this is raised with, never the rest of the exception."""
+        first = self.args[0] if self.args else ""
+        return first if isinstance(first, str) and first else type(self).__name__
+
 
 def valid_name(name: Any) -> bool:
     return isinstance(name, str) and 3 <= len(name) <= 200 and bool(NAME_RE.match(name))
@@ -526,7 +532,7 @@ def mount(app: Any, services: Any, *, allowed: Callable[[Any], bool]) -> None:
                              updated_since=q.get("updated_since") or None, version=q.get("version") or None,
                              include_deleted=flag(request, "include_deleted"))
         except BadRequest as exc:
-            return problem(400, "Bad Request", str(exc))
+            return problem(400, "Bad Request", exc.reason)
         return answer(page)
 
     @app.api_route("/v0.1/servers/{rest:path}", methods=["GET", "HEAD"])
