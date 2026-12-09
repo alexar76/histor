@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.14.3 — 2026-12-09
+
+- **A proof that needs a tree node the log does not hold is refused with 410, not 500.** After the host move of
+  2026-12-08 the nodes under positions 4,418,706 to 4,419,347 could not be recovered (record:
+  `artifacts/histor-host-move-2026-12-08`). The tree above them is whole and the witnesses cosign it, but an inclusion
+  proof for the 146 labels at 4,418,560 to 4,418,705, or a consistency proof from a size inside 4,418,561 to
+  4,419,347, cannot be built. `GET /api/v1/labels/{id}/proof`, `/api/v1/log/proof/inclusion` and
+  `/api/v1/log/proof/consistency` now answer `410` with "this proof needs a tree node the log no longer holds".
+- **A witness can be paused in the witnesses file.** `"paused": "<why>"` on an entry keeps it in the file and out of the
+  runs; each run prints the reason and does not fail for it. For a witness that holds a checkpoint this log cannot
+  extend: witness.gdbsecurity.com follows the log by itself and took a checkpoint of the history abandoned on
+  2026-12-08, so every push to it came back 422 and failed the run while six others cosigned. It is paused in
+  `deploy/witnesses.staging.json` until its operator resets it.
+
 ## 0.14.2 — 2026-12-06
 
 - **vet402 delivery links.** A worker attaches the vet402 record of a paid call to the public change it concerns

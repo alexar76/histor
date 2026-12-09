@@ -40,7 +40,13 @@ alone for the time its ``Retry-After`` names, or six hours without one, and the 
 until when (key ``<url>#retry-after``, Unix seconds). A limiter that counts refused requests never
 recovers while a log keeps knocking at the limit, so knocking less is the only way back.
 
-Exit status: 0 when every witness co-signed, had nothing new to sign or is rate-limiting this log,
+An entry may name ``"paused": "<why>"``: the witness stays in the file and is not asked, and each run says so
+and why. It is for a witness that holds a checkpoint this log cannot extend: on 2026-12-08 a host move left one
+witness, which follows the log by itself, with a checkpoint of a history the log then abandoned. Every push to it
+came back 422 and failed the run, though six others cosigned. Sending it proofs it must reject helps nobody; its
+operator has to reset what it stores, and the line is removed when that is done.
+
+Exit status: 0 when every witness co-signed, had nothing new to sign, is rate-limiting this log or is paused,
 1 when any witness refused otherwise or answered with something that does not verify, 2 on a usage
 error.
 """
@@ -98,6 +104,7 @@ class WitnessTarget:
     name: str = ""
     vkeys: tuple[VerifierKey, ...] = ()
     min_interval: int = 0  # seconds between two requests to this witness; 0 = every run
+    paused: str = ""  # why this witness is not asked at all; "" = it is asked
 
     def key_for(self, name: str, key_id: bytes) -> VerifierKey | None:
         return next((k for k in self.vkeys if k.name == name and k.key_id == key_id), None)
@@ -121,8 +128,11 @@ def load_witnesses(path: Path) -> list[WitnessTarget]:
         interval = entry.get("min_interval_s", 0)
         if isinstance(interval, bool) or not isinstance(interval, int) or not 0 <= interval <= 86400:
             raise ValueError(f"{keys[0].name}: min_interval_s is a whole number of seconds, 0 to 86400")
+        paused = entry.get("paused", "")
+        if not isinstance(paused, str) or ("paused" in entry and not paused.strip()):
+            raise ValueError(f"{keys[0].name}: paused is the reason, a non-empty text")
         out.append(WitnessTarget(url=str(entry["url"]).rstrip("/"), name=keys[0].name, vkeys=tuple(keys),
-                                 min_interval=interval))
+                                 min_interval=interval, paused=paused.strip()))
     return out
 
 
@@ -217,6 +227,9 @@ def main(argv: list[str]) -> int:
         lines: list[str] = []
         for target in targets:
             label = target.name or target.url
+            if target.paused:
+                print(f"{label}: paused in the witnesses file ({target.paused}); not asked", file=sys.stderr)
+                continue
             hold = f"{target.url}#retry-after"
             now = int(time.time())
             if int(state.get(hold, 0)) > now:

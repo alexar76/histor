@@ -36,7 +36,8 @@
     "vkey": "witness.gdbsecurity.com+a1398f73+BAbIijGonVIk3ikDac+KKlSm1ELHOzcddhjjB6zB4BNf",
     "url": "https://witness.gdbsecurity.com",
     "min_interval_s": 1500,
-    "source": "https://witness.gdbsecurity.com/about (read 2026-11-19 and 2026-11-28); configures staging log-list-10qps-4klogs.1, 24 h refresh. It also polls the log itself (about every 70 s, user agent kt-witness/0.1), so every push costs two requests (409, then the cosigned one) and it counts both: asked every second run, 96 requests a day under its limit of 144"
+    "source": "https://witness.gdbsecurity.com/about (read 2026-11-19 and 2026-11-28); configures staging log-list-10qps-4klogs.1, 24 h refresh. It also polls the log itself (about every 70 s, user agent kt-witness/0.1), so every push costs two requests (409, then the cosigned one) and it counts both: asked every second run, 96 requests a day under its limit of 144",
+    "paused": "holds size 4458015 of the history the log abandoned on 2026-12-08 and answers 422; mail to its operator sent 2026-12-09; remove this line when the operator has reset it"
   },
   {
     "name": "witness.navigli.sunlight.geomys.org",

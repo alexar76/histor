@@ -114,3 +114,47 @@ def test_a_witness_with_a_minimum_interval_is_left_out_of_the_runs_in_between(mo
             cosign_cli.load_witnesses(conf)
     conf.write_text(json.dumps([{"vkey": key, "url": "http://w.test"}]))
     assert cosign_cli.load_witnesses(conf)[0].min_interval == 0
+
+
+def test_a_paused_witness_is_not_asked_and_does_not_fail_the_run(monkeypatch, tmp_path, capsys):
+    """2026-12-08: one witness held a checkpoint of a history the log had abandoned; every push to it came back 422
+    and failed the run while six others cosigned."""
+    from histor.checkpoint import COSIGNATURE_V1_TYPE, VerifierKey
+    from histor.checkpoint import vkey as make_vkey
+
+    good = make_vkey("w.test/w", COSIGNATURE_V1_TYPE, b"\x02" * 32)
+    stuck = make_vkey("stuck.test/w", COSIGNATURE_V1_TYPE, b"\x03" * 32)
+    line = base64.b64encode(VerifierKey.parse(good).key_id + b"\x00" * 72).decode()
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/checkpoint":
+            return httpx.Response(200, text=NOTE)
+        asked.append(request.url.host)
+        if request.url.host == "stuck.test":
+            return httpx.Response(422, text="invalid consistency proof")
+        return httpx.Response(200, text=f"— w.test/w {line}\n")
+
+    monkeypatch.setattr(cosign_cli.httpx, "Client", lambda **kw: REAL_CLIENT(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(cosign_cli, "verify_cosignature", lambda *a, **k: 1)
+    conf = tmp_path / "w.json"
+    state = tmp_path / "state.json"
+    args = ["--log", "http://log.test", "--witnesses-file", str(conf), "--state", str(state)]
+
+    conf.write_text(json.dumps([{"vkey": good, "url": "http://w.test"}, {"vkey": stuck, "url": "http://stuck.test"}]))
+    assert cosign_cli.main(args) == 1 and asked == ["w.test", "stuck.test"]      # as it was: one refusal fails the run
+    assert "stuck.test/w: 422" in capsys.readouterr().err
+
+    asked.clear()
+    conf.write_text(json.dumps([{"vkey": good, "url": "http://w.test"},
+                                {"vkey": stuck, "url": "http://stuck.test",
+                                 "paused": "holds a checkpoint of the history abandoned on 2026-12-08"}]))
+    assert cosign_cli.main(args) == 0 and asked == ["w.test"]
+    err = capsys.readouterr().err
+    assert "stuck.test/w: paused in the witnesses file (holds a checkpoint of the history abandoned on 2026-12-08)" in err
+    assert "http://stuck.test" not in json.loads(state.read_text())
+
+    for bad in ("", "   ", True, 1, None):
+        conf.write_text(json.dumps([{"vkey": stuck, "url": "http://stuck.test", "paused": bad}]))
+        with pytest.raises(ValueError):
+            cosign_cli.load_witnesses(conf)

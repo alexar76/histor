@@ -1,0 +1,11 @@
+# /etc/systemd/system/histor-witness-resume.timer
+[Unit]
+Description=Ask HISTOR's paused witnesses once a day (09:40 UTC): two requests at most per paused witness
+
+[Timer]
+OnCalendar=*-*-* 09:40:00 UTC
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target

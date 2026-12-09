@@ -1,0 +1,12 @@
+# /etc/systemd/system/histor-witness-resume.service — runs deploy/witness_resume.sh (installed as
+# /usr/local/sbin/histor-witness-resume): ask each witness that is paused in the witnesses file whether it takes the
+# log again, and end the pause when it does.
+[Unit]
+Description=HISTOR: ask paused witnesses whether they take the log again
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/histor-witness-resume
+TimeoutStartSec=300
+Nice=10

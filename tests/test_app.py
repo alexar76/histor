@@ -146,6 +146,26 @@ def test_log_endpoints(api):
     assert client.get("/api/v1/log/proof/consistency", params={"first": 1, "second": 10**6}).status_code == 400
 
 
+def test_a_proof_that_needs_a_lost_node_is_refused_plainly(api):
+    """2026-12-08: after a host move the nodes under 642 positions could not be recovered. The tree head is whole,
+    but a proof whose path crosses one of them answered 500."""
+    client, world = api
+    sth = client.get("/api/v1/log/sth").json()
+    assert sth["treeSize"] >= 2
+    label = client.get("/api/v1/log/entries", params={"start": 0, "end": 1}).json()["entries"][0]
+    with world["services"].store.db.transaction() as tx:
+        tx.execute("DELETE FROM log_nodes WHERE level=0 AND idx=1")
+    for path, params in (("/api/v1/log/proof/inclusion", {"leaf_index": 0, "tree_size": sth["treeSize"]}),
+                         (f"/api/v1/labels/{label['id']}/proof", None),
+                         ("/api/v1/log/proof/consistency", {"first": 1, "second": sth["treeSize"]})):
+        answer = client.get(path, params=params)
+        assert answer.status_code == 410, (path, answer.status_code, answer.text)
+        assert "no longer holds" in answer.json()["detail"]
+    # The head itself, and a proof that does not cross the lost node, still answer.
+    assert client.get("/api/v1/log/sth").json() == sth
+    assert client.get("/api/v1/log/proof/inclusion", params={"leaf_index": 9, "tree_size": 2}).status_code == 400
+
+
 def check(client, **body):
     return client.post("/api/v1/check", json=body)
 

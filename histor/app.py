@@ -175,6 +175,11 @@ DESK_ROUTE_META = {
 }
 MONGODB_GUIDE = "/mongodb-mcp-read-only-tools.html"
 VC_MEDIA = "application/vc"
+# A proof whose path crosses a tree node the log does not hold. On 2026-12-08 a host move lost the nodes under
+# positions 4,418,706-4,419,347; the tree above them is whole (the witnesses cosign it), but an inclusion proof for
+# the 146 labels beside them, or a consistency proof from a size inside that range, cannot be built. Answering 500
+# told a client nothing; 410 says it will not come back.
+LOST_NODE = "this proof needs a tree node the log no longer holds"
 
 CAPS = (
     # Order matters to a Hub's admission assay, which probes the first free capabilities with an
@@ -1326,12 +1331,16 @@ def create_app(services: Services) -> FastAPI:
         sth = store.sth(tree_size) if tree_size else store.latest_sth()
         if sth is None or sth["treeSize"] <= row["leaf_index"]:
             raise HTTPException(status_code=409, detail="no signed tree head covers this label yet")
+        try:
+            proof = services.logbook.inclusion(row["leaf_index"], sth["treeSize"])
+        except KeyError as exc:
+            raise HTTPException(status_code=410, detail=LOST_NODE) from exc
         return {
             "labelId": label_id,
             "leafIndex": row["leaf_index"],
             "leafInput": "JCS(label document)",
             "sth": sth,
-            "inclusionProof": services.logbook.inclusion(row["leaf_index"], sth["treeSize"]),
+            "inclusionProof": proof,
         }
 
     def blob_route(kind: str):
@@ -1753,6 +1762,8 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(status_code=400, detail="leaf_index must be below tree_size")
         try:
             return {"leafIndex": leaf_index, "treeSize": tree_size, "proof": services.logbook.inclusion(leaf_index, tree_size)}
+        except KeyError as exc:
+            raise HTTPException(status_code=410, detail=LOST_NODE) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="request refused") from exc
 
@@ -1762,6 +1773,8 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(status_code=400, detail="first must not exceed second")
         try:
             return {"first": first, "second": second, "proof": services.logbook.consistency(first, second)}
+        except KeyError as exc:
+            raise HTTPException(status_code=410, detail=LOST_NODE) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="request refused") from exc
 
