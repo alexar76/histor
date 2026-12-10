@@ -548,7 +548,7 @@ def test_a_server_histor_never_read_because_of_robots_txt_is_named_as_such():
     """mcpwatch, 2026-12-09: 96 of 896 rows had no HISTOR digest because the server's robots.txt disallows the path.
     They were counted with every other row HISTOR had no digest for; the report now says why."""
     tid = xc.target_id(NAME, URL)
-    rule = (f"https://example.org/robots.txt disallows /mcp for HISTOR: 'Disallow: /mcp' in the 'User-agent: *' group "
+    rule = ("https://example.org/robots.txt disallows /mcp for HISTOR: 'Disallow: /mcp' in the 'User-agent: *' group "
             "(RFC 9309). To let HISTOR read it, add 'User-agent: histor' with 'Allow: /mcp'.")
     blocked = {"server": {"lastStatus": "robots-disallowed", "lastDetail": rule}, "timeline": []}
     report = run([row(A, "2026-12-09T05:00:00Z")], {tid: blocked})

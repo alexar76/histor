@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.14.4 — 2026-12-10
+
+- **Guard HISTOR's signing key against a stale restore.** Set `HISTOR_HEAD_WITNESS_URL` and
+  `HISTOR_HEAD_WITNESS_VKEY` to require a pinned witness on a separate host. The witness verifies the
+  Merkle consistency proof and reserves each new root before the issuer signs it. Startup refuses a
+  restored tree that falls behind the witness or follows a different branch. A witness outage
+  blocks new signed heads. The local marker also checks the tree root at its recorded size when the
+  database has grown. See the [operator setup and restore procedure](docs/operations.md#independent-head-witness).
 - **Servers closed to HISTOR by robots.txt are counted, named and shown with other observers' reads.** On 2026-12-09
   robots.txt kept HISTOR out of 11,349 of 63,051 remote servers (18%, on 9,519 sites); none of those files names
   HISTOR, every rule is in a `User-agent: *` group. HISTOR keeps following RFC 9309 and says so out loud:
