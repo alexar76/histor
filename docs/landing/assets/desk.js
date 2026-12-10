@@ -656,6 +656,24 @@ async function serverView(id, done) {
     // RFC 9309: the site's robots.txt does not allow HISTOR, so HISTOR leaves the server alone; say so.
     root.append(el("p", { class: "warn-t", text: t("js_robots_note") }),
       s.lastDetail ? el("p", { class: "mono faint cond", text: String(s.lastDetail) }) : "");
+    // Other public observers may read it: the daily cross-check (histor.peers) keeps their newest digest for each
+    // server HISTOR leaves alone. Shown as theirs, unsigned by HISTOR; nothing is shown when no one has read it.
+    const others = el("div", {});
+    root.append(others);
+    fetch(`${API}/datasets/peers/unread/${encodeURIComponent(s.id)}.json`, { headers: { accept: "application/json" } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((u) => {
+        const list = (u && Array.isArray(u.observers)) ? u.observers.filter((o) => o && o.digest) : [];
+        if (!list.length) return;
+        others.append(el("h3", { class: "block-h", text: t("js_others_h") }),
+          el("p", { class: "muted", text: t("js_others_note") }),
+          ...list.map((o) => el("p", { class: "mono cond" },
+            safeHref(o.source) ? el("a", { href: safeHref(o.source), rel: "noopener noreferrer",
+              text: t("js_others_line", { observer: String(o.name || o.observer), digest: short(String(o.digest), 22),
+                at: fmt(o.read_at) }) })
+              : t("js_others_line", { observer: String(o.name || o.observer), digest: short(String(o.digest), 22), at: fmt(o.read_at) }))));
+      })
+      .catch(() => { /* no published reads: nothing to show */ });
   }
   if (s.lastStatus === "pay-per-crawl") {
     // The site charges crawlers for each read; HISTOR does not pay and does not hide what it is.

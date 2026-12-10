@@ -19,6 +19,7 @@ from histor.config import Settings
 from histor.crawler import Crawler, CrawlInProgress
 from histor.db import Backend, open_backend
 from histor.delivery_links import DeliveryLinks
+from histor.head_guard import HeadGuard, HeadGuardError
 from histor.keys import KeyMismatch, bind_key_to_log, checkpoint_mldsa44_seed, issuer_key, load_or_create_seed
 from histor.labels import LabelIssuer
 from histor.logbook import Logbook
@@ -90,21 +91,43 @@ class Services:
         self.backend.close()
 
 
+def _head_guard(settings: Settings, store: Store) -> HeadGuard | None:
+    recorded = store.get_meta("head_witness_vkey")
+    if recorded is not None and recorded != settings.head_witness_vkey:
+        raise HeadGuardError("this log requires the configured head witness verifier key")
+    if not settings.head_witness_url and not settings.head_witness_vkey:
+        return None
+    if not settings.head_witness_url or not settings.head_witness_vkey:
+        raise HeadGuardError("set both HISTOR_HEAD_WITNESS_URL and HISTOR_HEAD_WITNESS_VKEY")
+    proposal_key = SigningKey.from_seed(load_or_create_seed(settings.head_proposal_key_path, create=False))
+    return HeadGuard(settings.head_witness_url, settings.head_witness_vkey, settings.checkpoint_origin, proposal_key)
+
+
 def build(settings: Settings, *, crawler_kwargs: dict | None = None, backend: Backend | None = None,
           serving: bool = False) -> Services:
     """Wire everything. ``serving`` is for the one long-lived process: only it may declare an
     unfinished run dead — a CLI command next to a live service must not (audit F38)."""
     settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    owns_backend = backend is None
     backend = backend or open_backend(settings.db_path, settings.database_url)
     apply_migrations(backend)
     store = Store(backend)
-    if serving:
-        store.mark_interrupted_runs(datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
-    # A missing key is created only for an empty log; otherwise it is an operator's mistake to fix.
-    key = issuer_key(settings.issuer_key_path, create=store.tree_size() == 0)
-    bind_key_to_log(store, key, settings.head_marker_path)
+    try:
+        guard = _head_guard(settings, store)
+        # A missing key is created only for an empty log; otherwise it is an operator's mistake to fix.
+        key = issuer_key(settings.issuer_key_path, create=store.tree_size() == 0)
+        bind_key_to_log(store, key, settings.head_marker_path)
+        logbook = Logbook(store, key, settings.head_marker_path, head_guard=guard)
+        if serving and guard is not None:
+            logbook.publish_sth(check_existing=True)
+            store.set_meta_value("head_witness_vkey", settings.head_witness_vkey)
+        if serving:
+            store.mark_interrupted_runs(datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    except Exception:
+        if owns_backend:
+            backend.close()
+        raise
     issuer = LabelIssuer(key)
-    logbook = Logbook(store, key, settings.head_marker_path)
     scanner = Scanner(settings.scanner_dir, settings.node_bin)
     kwargs = dict(crawler_kwargs or {})
     if settings.classifier_enabled and "classifier" not in kwargs:

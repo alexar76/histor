@@ -65,5 +65,22 @@
     "format": "heldfast",
     "github": {"repo": "rufat325/heldfast-feed", "ref": "main", "folder": "state", "prefix": "remote__"},
     "max_rows": 1000
+  },
+  {
+    "slug": "mcpwatch",
+    "name": "mcpwatch",
+    "contact": "hello@mcpwatch.io",
+    "page": "https://www.mcpwatch.io",
+    "since": "2026-12-09",
+    "method": "digest",
+    "schedule": "daily 12:00 UTC (histor-peers.timer)",
+    "window_hours": 24,
+    "max_rows": 1000,
+    "sources": [
+      {
+        "name": "list",
+        "url": "https://www.mcpwatch.io/digests.jsonl"
+      }
+    ]
   }
 ]

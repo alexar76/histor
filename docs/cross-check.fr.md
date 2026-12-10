@@ -2,6 +2,8 @@
 
 [English](cross-check.md) · [Русский](cross-check.ru.md) · [Español](cross-check.es.md) · [Français](cross-check.fr.md) · [中文](cross-check.zh.md)
 
+Qui recoupe avec HISTOR, témoins et implémentations compris: [who-checks.fr.md](who-checks.fr.md).
+
 HISTOR n'est pas le seul service à lire les listes d'outils des serveurs du MCP Registry. Des observateurs qui lisent
 les mêmes serveurs indépendamment se vérifient l'un l'autre : quand ils divergent, un serveur leur a répondu
 différemment (selon le client, la région ou le moment), ou l'un d'eux a un bogue. HISTOR recoupe ses enregistrements
@@ -16,6 +18,7 @@ https://histor.modelmarket.dev/datasets/peers/.
 | ScraperWatch (scraperwatch.com) | changements par champ | chaque jour, 12:00 UTC | `/datasets/peers/scraperwatch/` | 2026-11-01 |
 | MCP Transparency Log (yassinht/mcp-transparency-log) | empreintes d'ensembles d'outils, 1 000 serveurs par jour | chaque jour, 12:00 UTC | `/datasets/peers/mcp-transparency-log/` | 2026-11-27 |
 | heldfast (rufat325/heldfast-feed) | empreintes par outil, 1 000 serveurs par jour | chaque jour, 12:00 UTC | `/datasets/peers/heldfast/` | 2026-11-27 |
+| mcpwatch (mcpwatch.io) | empreintes d'ensembles d'outils, 1 000 serveurs par jour | chaque jour, 12:00 UTC | `/datasets/peers/mcpwatch/` | 2026-12-09 |
 
 La liste est un seul fichier de configuration, `/etc/histor/peers.json` sur l'hôte (`deploy/peers.json` dans ce
 dépôt). Sa forme publique est https://histor.modelmarket.dev/datasets/peers/index.json : chaque observateur, sa
@@ -79,6 +82,7 @@ Chaque ligne publiée par l'observateur est comparée à l'historique de HISTOR 
 | `differ_other_revision` | différentes, et la ligne nomme la révision du protocole dans laquelle elle a été lue (`protocol_version`), qui n'est pas celle de la lecture de HISTOR à ce moment ; HISTOR n'a pas de lecture dans la révision de la ligne à lui opposer. Le serveur peut donner d'autres définitions selon la révision, et rien ici ne distingue cela d'une vraie différence : la ligne n'est donc pas comptée comme un désaccord |
 | `disagree` | HISTOR avait des empreintes dans la fenêtre et jamais celle-ci |
 | `histor_no_digest` | HISTOR n'a pas d'empreinte pour le serveur dans la fenêtre (pas lu, ou une liste que MTL/1 ne peut pas condenser), ou sa tentative au moment de l'autre lecture n'en a donné aucune (robots.txt interdit l'adresse, une erreur) et il n'en a pas de plus récente dans la fenêtre : celle qu'il détient date d'avant |
+| `histor_robots` | comme `histor_no_digest`, et la raison est le robots.txt du serveur : il interdit l’adresse à HISTOR ou ne répond pas (le RFC 9309 dit alors de la supposer interdite). HISTOR laisse ce serveur tranquille, donc la lecture de l’autre observateur est la seule qui existe ; la ligne garde la règle qu’HISTOR a notée (`robots`). Depuis le 2026-12-09 ; avant, ces lignes comptaient comme `histor_no_digest` |
 | `histor_out_of_reach` | la lecture est plus ancienne que l'historique que HISTOR renvoie pour le serveur, elle n'a donc pas été comparée (seulement avec un HISTOR sans la forme `?at=`, voir plus bas) |
 | `not_listed` | HISTOR ne connaît pas ce nom et cette adresse |
 | `theirs_no_digest` | l'autre observateur n'a pas pu lire la liste (`digest` null, `outcome` dit pourquoi) |

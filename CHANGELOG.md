@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- **Servers closed to HISTOR by robots.txt are counted, named and shown with other observers' reads.** On 2026-12-09
+  robots.txt kept HISTOR out of 11,349 of 63,051 remote servers (18%, on 9,519 sites); none of those files names
+  HISTOR, every rule is in a `User-agent: *` group. HISTOR keeps following RFC 9309 and says so out loud:
+  `GET /api/v1/stats/robots` gives the count and the rules (with servers and sites per rule), and
+  `/api/v1/stats/robots/servers` lists the servers. The cross-check names such a row `histor_robots` instead of
+  `histor_no_digest`, with the rule. Each `digest` run of `histor.peers` now also writes
+  `/datasets/peers/unread/<id>.json`: every other observer's newest digest of a server HISTOR leaves alone, which the
+  server's page shows as theirs, unsigned by HISTOR (`deploy/peers_check.sh` swaps the folder in whole).
+- **docs/who-checks.md** (five languages): the observers, witnesses, implementations and specifications that check
+  against HISTOR or name it, each linked to their own publication.
+
+- **Cross-checks: mcpwatch is the fifth observer.** mcpwatch (mcpwatch.io) asked to join in
+  [histor#15](https://github.com/alexar76/histor/issues/15). It reads the remote servers of the registry once a day
+  and publishes one MTL/1 digest per server, computed with the reference implementation of mcp-tool-set-digest. One
+  entry in `deploy/peers.json` (`method` digest, `max_rows` 1000: its file of about 33,000 rows is compared in 37
+  daily parts), a row in `docs/cross-check.md` and its translations. No code change.
+
 ## 0.14.3 — 2026-12-09
 
 - **A proof that needs a tree node the log does not hold is refused with 410, not 500.** After the host move of

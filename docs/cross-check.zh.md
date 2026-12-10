@@ -2,6 +2,8 @@
 
 [English](cross-check.md) · [Русский](cross-check.ru.md) · [Español](cross-check.es.md) · [Français](cross-check.fr.md) · [中文](cross-check.zh.md)
 
+谁在与 HISTOR 核对（包括见证者和实现）: [who-checks.zh.md](who-checks.zh.md).
+
 读取 MCP Registry 中服务器工具列表的服务不只有 HISTOR。独立读取同一批服务器的观察者可以互相核对：出现分歧，说明服务器
 给它们返回了不同的内容（因客户端、地区或时间而异），或者其中一方有缺陷。HISTOR 按计划与这些观察者核对自己的记录，并把
 每一次核对（包括分歧）发布在 https://histor.modelmarket.dev/datasets/peers/ 。
@@ -14,6 +16,7 @@
 | ScraperWatch（scraperwatch.com） | 按字段的变更 | 每天 UTC 12:00 | `/datasets/peers/scraperwatch/` | 2026-11-01 |
 | MCP Transparency Log（yassinht/mcp-transparency-log） | 工具集摘要，每天 1000 台服务器 | 每天 UTC 12:00 | `/datasets/peers/mcp-transparency-log/` | 2026-11-27 |
 | heldfast（rufat325/heldfast-feed） | 逐个工具的指纹，每天 1000 台服务器 | 每天 UTC 12:00 | `/datasets/peers/heldfast/` | 2026-11-27 |
+| mcpwatch（mcpwatch.io） | 工具集摘要，每天 1000 台服务器 | 每天 UTC 12:00 | `/datasets/peers/mcpwatch/` | 2026-12-09 |
 
 这个列表是一个配置文件：主机上的 `/etc/histor/peers.json`（本仓库中的 `deploy/peers.json`）。它的公开形式是
 https://histor.modelmarket.dev/datasets/peers/index.json ：每个观察者、其方法、来源和计划，以及最近一次核对的日期。
@@ -69,6 +72,7 @@ HISTOR API 的一次请求，因此每天的份额有上限。
 | `differ_other_revision` | 不同，且该行给出了读取时的协议修订版（`protocol_version`），与 HISTOR 当时那次读取的修订版不同；HISTOR 没有该行修订版下的读取可供比较。服务器可能按修订版给出不同的定义，这里无法把它与真正的差异区分开，因此该行不计为分歧 |
 | `disagree` | HISTOR 在窗口内有摘要，但从未见过这一个 |
 | `histor_no_digest` | HISTOR 在窗口内没有该服务器的摘要（未读取，或 MTL/1 无法计算摘要的列表），或者在对方读取的时刻 HISTOR 的尝试没有得到摘要（robots.txt 禁止该地址，或出错），且窗口内没有更晚的摘要：它持有的摘要是此前的 |
+| `histor_robots` | 与 `histor_no_digest` 相同，但原因是服务器的 robots.txt：它禁止 HISTOR 访问该地址，或无响应（RFC 9309 此时要求视为禁止）。HISTOR 不碰这样的服务器，因此另一位观察者的读取是唯一的读取；该行保留 HISTOR 记录的规则（`robots`）。自 2026-12-09 起；此前这类行计为 `histor_no_digest` |
 | `histor_out_of_reach` | 该次读取早于 HISTOR 为该服务器返回的历史，因此未作比较（仅见于没有下文 `?at=` 形式的 HISTOR） |
 | `not_listed` | HISTOR 未收录这个名称和地址 |
 | `theirs_no_digest` | 对方观察者未能读取该列表（`digest` 为 null，原因见 `outcome`） |

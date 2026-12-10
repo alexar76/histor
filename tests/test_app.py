@@ -1079,3 +1079,19 @@ def test_server_api_says_why_there_is_no_digest(world):
     nd = page["server"]["noDigest"]
     assert nd["reason"] == "not_digestible" and nd["code"] == "MTL-SUBJ-001"
     assert nd["profileRevision"] == "1.3.0" and nd["decidedAt"] == listed["io.example/bad"]["lastAttempt"]
+
+
+def test_servers_closed_by_robots_txt_are_counted_with_their_rule(api):
+    """2026-12-09: 18% of the remote servers keep HISTOR out with robots.txt; the API says how many and why."""
+    client, world = api
+    tid = target_id(world, "io.example/weather")
+    detail = ("http://127.0.0.1/robots.txt disallows /a for HISTOR: 'Disallow: /a' in the 'User-agent: *' group "
+              "(RFC 9309). To let HISTOR read it, add 'User-agent: histor' with 'Allow: /a'.")
+    with world["services"].store.db.transaction() as tx:
+        tx.execute("UPDATE targets SET last_status = ?, last_detail = ? WHERE id = ?", ("robots-disallowed", detail, tid))
+    body = client.get("/api/v1/stats/robots").json()
+    assert body["remote"] == 2 and body["robotsDisallowed"] == 1 and body["robotsUnreachable"] == 0
+    assert body["rules"] == [{"rule": "Disallow: /a", "group": "User-agent: *", "servers": 1, "origins": 1}]
+    assert body["namingHistor"] == 0 and body["howToAllow"].endswith("#crawler") and "servers" not in body
+    listed = client.get("/api/v1/stats/robots/servers").json()
+    assert listed["total"] == 1 and listed["servers"][0]["id"] == tid and listed["servers"][0]["rule"] == "Disallow: /a"

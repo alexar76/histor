@@ -72,9 +72,10 @@ class _SQLiteTx:
 class SQLiteBackend:
     backend_type = "sqlite"
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, synchronous_full: bool = False) -> None:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.path = path
+        self._synchronous = "FULL" if synchronous_full else "NORMAL"
         self._write_lock = threading.RLock()
         conn = self._connect()
         try:
@@ -86,7 +87,7 @@ class SQLiteBackend:
         conn = sqlite3.connect(self.path, timeout=15, isolation_level=None, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=15000")
-        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute(f"PRAGMA synchronous={self._synchronous}")
         conn.execute("PRAGMA foreign_keys=ON")
         return conn
 

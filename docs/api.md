@@ -314,6 +314,8 @@ The copy holds the latest version of every server and each newer version as it a
 |---|---|
 | `/api/v1/stats` | the last crawl (registry size, what the endpoints answered, what was not dialled, labels issued), current counts, changes in the last 24 h / 7 d / 30 d, log size, client reports in 7 d; `lastRun.declaredToolSets`: servers that declare tool sets, and entries skipped with the reason |
 | `/api/v1/stats/hosts?limit=` | endpoints per host among dialled ones |
+| `/api/v1/stats/robots` | remote servers HISTOR does not read because their robots.txt disallows it (or does not answer), and the rules that do it, with the number of servers and sites each |
+| `/api/v1/stats/robots/servers?offset=&limit=` | those servers: id, name, endpoint, status, the rule and its group, HISTOR's note; the other observers' reads of each are in `/datasets/peers/unread/<id>.json` |
 | `/api/v1/badges/log` · `pinned` · `changes` · `sth` | [shields.io endpoint](https://shields.io/badges/endpoint-badge) JSON for README badges |
 | `/health` | liveness, store backend, tree size, whether a crawl is running, last crawl error |
 

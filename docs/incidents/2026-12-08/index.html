@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>8 December 2026 log fork · HISTOR incident report</title>
+  <meta name="description" content="Two histories were signed during a HISTOR host move. Signed evidence, impact on proofs, and guidance for clients.">
+  <link rel="canonical" href="https://histor.modelmarket.dev/datasets/log-fork-2026-12-08/">
+  <link rel="stylesheet" href="/assets/fonts/fonts.css">
+  <link rel="stylesheet" href="/assets/histor.css">
+  <style>
+    .incident { max-width: 760px; padding-block: 36px 64px; }
+    .incident section { margin-block: 2rem; }
+    .incident h1 { font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.15; }
+    .incident p, .incident li { line-height: 1.6; }
+    .incident li + li { margin-top: .55rem; }
+    .incident a { text-decoration: underline; text-underline-offset: .15em; }
+    .incident code, .incident a { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main class="wrap incident">
+  <p><a href="/log">HISTOR transparency log</a></p>
+  <h1>8 December 2026 log fork</h1>
+  <p>Published <time datetime="2026-12-10">10 December 2026</time></p>
+  <p>During a host move, our signing key signed two different histories for <code>histor.modelmarket.dev/log</code>.
+    We restored the history that six independent witnesses had cosigned. Clients that saved a checkpoint
+    of the other history cannot establish continuity to the log we serve today.</p>
+
+  <section aria-labelledby="timeline">
+    <h2 id="timeline">What happened</h2>
+    <ul>
+      <li><strong>08:15 UTC.</strong> Six witnesses cosigned the new host’s checkpoint at tree size 4,419,348.</li>
+      <li><strong>08:21–08:36 UTC.</strong> A second copy pass overwrote database files on the new host with
+        an older copy and restarted the service on the old host. That service began signing a second history
+        at 08:38 UTC. We have not established what started the second copy pass.</li>
+      <li><strong>09:45–15:08 UTC.</strong> After a clean copy, the public endpoint served the second history.
+        The six witnesses refused it. GDB Security’s witness independently followed it to size 4,458,015.</li>
+      <li><strong>15:14 UTC.</strong> After we rebuilt the tree from recovered nodes, the six cosigned
+        <a href="/api/v1/log/checkpoint/4458657">the checkpoint at size 4,458,657</a>.
+        GDB Security’s witness kept its earlier checkpoint and continues to withhold its signature for this origin.</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="impact">
+    <h2 id="impact">What was lost</h2>
+    <ul>
+      <li><strong>642 leaf positions</strong> from 4,418,706 through 4,419,347 remain committed by recovered
+        tree nodes, but we have no label documents at those positions. At least 951 further labels
+        issued on the first branch after the witnessed checkpoint are absent from the restored tree.
+        We recovered individual leaf hashes for 148 of the 642 positions.</li>
+      <li><strong>146 earlier labels</strong> remain available with inclusion proofs under their historical head
+        at size 4,418,706. Some nodes needed to connect these proofs to current heads were lost.
+        Requests that require a missing node now return HTTP 410.</li>
+      <li><strong>39,309 labels</strong> from the second branch were available and appended again at new
+        positions. Their signed documents can be checked with fresh inclusion proofs when available.
+        Proofs saved against a checkpoint of the abandoned branch still refer to that branch.</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="clients">
+    <h2 id="clients">If you saved a checkpoint</h2>
+    <p>Keep the original checkpoint, proof and verifier state. If consistency verification fails,
+      record the size and root and treat continuity as unproven. A valid signature on a saved
+      checkpoint proves that our key signed it, even when the current log cannot extend it.
+      For a re-appended label, retain its original proof and verify any replacement proof separately
+      against the head it names.</p>
+    <p>We are preparing a separate origin and signing key. We will publish its verification details here
+      when they are available. The next log will have its own trust anchor. Its checkpoints cannot serve
+      as consistency proofs for the old origin.</p>
+  </section>
+
+  <section aria-labelledby="evidence">
+    <h2 id="evidence">Verify the evidence</h2>
+    <p><a href="fork-heads.json">Download the two signed tree heads</a>. They carry the same HISTOR
+      signing identity and tree size of 4,419,696, with different roots. Both Ed25519 signatures verify.
+      This establishes the fork directly from the signed records.</p>
+    <p>For the surviving branch, download the <a href="cosignatures-4419348.txt">witness signatures
+      at size 4,419,348</a> and the <a href="recovered-leaf-hashes.tsv">148 recovered leaf hashes</a>.
+      Run <code>python3 check_witnessed.py</code> after downloading
+      <a href="check_witnessed.py">the proof-checking script</a>. It fetches the latest head and checks
+      its Merkle consistency proof against the root the six witnesses cosigned. The script checks
+      the proof. HISTOR’s auditor can also verify the served head’s signature.</p>
+  </section>
+
+  <section aria-labelledby="followup">
+    <h2 id="followup">Operational changes</h2>
+    <p>We disabled the old service’s automatic start and the copy script’s access to the new host.
+      The two histories and the recovery evidence are being retained. Before switching to a new
+      origin, we will verify its first checkpoint and the independent witness signatures that
+      clients will rely on.</p>
+  </section>
+</main>
+</body>
+</html>

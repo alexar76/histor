@@ -83,7 +83,8 @@ def test_a_read_while_histor_could_not_read_the_server_is_not_a_disagreement():
     report = run([row(B, "2026-11-28T23:25:34Z"), row(A, "2026-11-28T23:25:34Z"), row(B, "2026-11-28T15:00:00Z")],
                  {tid: {"timeline": timeline}})
     blind, same, earlier = report["rows"]
-    assert blind["verdict"] == "histor_no_digest" and "robots-disallowed" in blind["note"]
+    assert blind["verdict"] == "histor_robots" and "robots-disallowed" in blind["note"]
+    assert blind["robots"] == "robots-disallowed"           # no current detail in this record: the status at the time
     assert blind["histor_at_read"] == A                      # still shown: it is what HISTOR holds, from before
     assert same["verdict"] == "agree"                        # HISTOR's last digest, 8.5 h earlier: the neighbour
     assert earlier["verdict"] == "disagree"                  # read after HISTOR's last digest, before its first refusal
@@ -541,3 +542,19 @@ def test_a_counter_change_older_than_the_record_is_read_from_the_change_feed():
     report = xc.xcheck([row(C, "2026-11-04T00:00:00Z"), row(C, "2026-11-04T01:00:00Z")], fetch, HISTOR, 24)
     assert [r["verdict"] for r in report["rows"]] == ["differ_numbers_only", "differ_numbers_only"]
     assert sum("/api/v1/changes?" in u for u in asked) == 2      # one page and the empty end, kept for the next row
+
+
+def test_a_server_histor_never_read_because_of_robots_txt_is_named_as_such():
+    """mcpwatch, 2026-12-09: 96 of 896 rows had no HISTOR digest because the server's robots.txt disallows the path.
+    They were counted with every other row HISTOR had no digest for; the report now says why."""
+    tid = xc.target_id(NAME, URL)
+    rule = (f"https://example.org/robots.txt disallows /mcp for HISTOR: 'Disallow: /mcp' in the 'User-agent: *' group "
+            "(RFC 9309). To let HISTOR read it, add 'User-agent: histor' with 'Allow: /mcp'.")
+    blocked = {"server": {"lastStatus": "robots-disallowed", "lastDetail": rule}, "timeline": []}
+    report = run([row(A, "2026-12-09T05:00:00Z")], {tid: blocked})
+    only = report["rows"][0]
+    assert only["verdict"] == "histor_robots" and only["robots"] == rule
+    assert report["counts"]["histor_robots"] == 1 and report["counts"]["histor_no_digest"] == 0
+    # A server HISTOR simply has not read yet stays histor_no_digest.
+    unread = run([row(A, "2026-12-09T05:00:00Z")], {tid: {"server": {"lastStatus": None}, "timeline": []}})
+    assert unread["rows"][0]["verdict"] == "histor_no_digest" and "robots" not in unread["rows"][0]

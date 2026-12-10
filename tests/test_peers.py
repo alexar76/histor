@@ -37,11 +37,12 @@ def test_the_shipped_config_is_valid_and_lists_both_peers():
         "scraperwatch": "field-diff",
         "mcp-transparency-log": "digest",
         "heldfast": "fingerprints",
+        "mcpwatch": "digest",
     }
-    # Censuses of the whole registry (~51,000 rows, ~44,000 files): compared a bounded share a day, one HISTOR
-    # request per row.
+    # Censuses of the whole registry (~51,000 rows, ~44,000 files, ~33,000 rows): compared a bounded share a day,
+    # one HISTOR request per row.
     rows = {p["slug"]: p.get("max_rows") for p in peers}
-    assert rows["mcp-transparency-log"] == 1000 and rows["heldfast"] == 1000
+    assert rows["mcp-transparency-log"] == 1000 and rows["heldfast"] == 1000 and rows["mcpwatch"] == 1000
 
 
 @pytest.mark.parametrize("config, message", [
@@ -244,3 +245,50 @@ def test_a_bounded_digest_peer_asks_histor_only_for_its_share(tmp_path):
     index = pr.build_index([peer], {"obs": res}, "2026-11-27", None, "2026-11-27T12:00:00Z")
     assert index["peers"][0]["max_rows"] == 1000
 
+
+
+def test_the_other_observers_reads_of_servers_histor_leaves_alone_are_kept_per_server(tmp_path):
+    """2026-12-09: 11,349 remote servers are closed to HISTOR by robots.txt, and 6,740 of them were read by another
+    observer. Their newest read per observer is kept for the server's page, as theirs."""
+    blocked = {"id": "abc0000000000001", "name": "io.example/closed", "endpoint": "https://closed.example/mcp",
+               "status": "robots-disallowed", "rule": "Disallow: /mcp", "group": "User-agent: *",
+               "detail": "https://closed.example/robots.txt disallows /mcp for HISTOR"}
+    gone = {"id": "abc0000000000002", "name": "io.example/open-again", "endpoint": "https://open.example/mcp"}
+    unread = {(blocked["name"], blocked["endpoint"]): blocked}
+    published = tmp_path / "published"
+    (published / pr.UNREAD).mkdir(parents=True)
+    old = {"observers": [{"observer": "mcpwatch", "name": "mcpwatch", "digest": "sha256-OLD", "read_at": "2026-12-08T05:00:00Z",
+                          "source": "https://www.mcpwatch.io/digests.jsonl"}]}
+    (published / pr.UNREAD / f"{blocked['id']}.json").write_text(json.dumps(old))
+    (published / pr.UNREAD / f"{gone['id']}.json").write_text(json.dumps(old))
+    mw = {"slug": "mcpwatch", "name": "mcpwatch"}
+    mtl = {"slug": "mcp-transparency-log", "name": "MCP Transparency Log"}
+    digest = "sha256-" + "A" * 43 + "="
+    collected = [
+        (mw, {"name": "list", "url": "https://www.mcpwatch.io/digests.jsonl"},
+         [{"name": blocked["name"], "endpoint": blocked["endpoint"], "digest": digest, "read_at": "2026-12-09T05:00:00Z"},
+          {"name": "io.example/readable", "endpoint": "https://readable.example/mcp", "digest": digest,
+           "read_at": "2026-12-09T05:00:00Z"}]),
+        (mtl, {"name": "list", "url": "https://example.org/mtl.jsonl"},
+         [{"name": blocked["name"], "endpoint": blocked["endpoint"], "digest": None, "read_at": "2026-12-09T03:00:00Z"}]),
+    ]
+    out = tmp_path / "out"
+    index = pr.write_unread(out, published, collected, unread, "2026-12-09T12:00:00Z")
+    files = sorted(p.name for p in (out / pr.UNREAD).iterdir())
+    assert files == [f"{blocked['id']}.json", "index.json"]          # the server HISTOR reads again is dropped
+    entry = json.loads((out / pr.UNREAD / f"{blocked['id']}.json").read_text())
+    assert [(o["observer"], o["digest"]) for o in entry["observers"]] == [("mcpwatch", digest)]  # newer read wins
+    assert entry["histor"]["rule"] == "Disallow: /mcp" and "does not sign" in entry["note"]
+    assert index["histor_unread"] == 1 and index["read_by_others"] == 1 and index["by_observer"] == {"mcpwatch": 1}
+
+
+def test_the_unread_list_is_read_in_pages():
+    pages = {0: {"total": 3, "servers": [{"id": "a", "name": "n1", "endpoint": "e1"}, {"id": "b", "name": "n2", "endpoint": "e2"}]},
+             2: {"total": 3, "servers": [{"id": "c", "name": "n3", "endpoint": "e3"}]}}
+    calls = []
+
+    def get(url):
+        calls.append(url)
+        return pages[int(url.split("offset=")[1].split("&")[0])]
+    found = pr.histor_unread("https://h.example", get)
+    assert sorted(v["id"] for v in found.values()) == ["a", "b", "c"] and len(calls) == 2

@@ -45,6 +45,9 @@ services:
       # The logs HISTOR's witness co-signs (c2sp.org/tlog-witness): a JSON file [{"origin", "vkey"}] on the data
       # volume, e.g. /data/witness-logs.json. Empty: the witness knows no log and answers 404.
       HISTOR_WITNESS_LOGS: "${HISTOR_WITNESS_LOGS:-}"
+      # A separate witness reserves each tree head before the public issuer signs it.
+      HISTOR_HEAD_WITNESS_URL: "${HISTOR_HEAD_WITNESS_URL:-}"
+      HISTOR_HEAD_WITNESS_VKEY: "${HISTOR_HEAD_WITNESS_VKEY:-}"
       # Package sandbox (npm/PyPI MCP servers run under gVisor on another host; histor/sandbox/).
       # Off unless all three are set; the token stays in the host .env, the pin is the sandbox
       # certificate's SHA-256 (install.sh prints it).

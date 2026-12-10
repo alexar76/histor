@@ -200,6 +200,8 @@ Une déclaration est la parole de l’éditeur : le registre garantit qu’elle 
 |---|---|
 | `/api/v1/stats` | la dernière exploration (crawl) — taille du registre, ce qu’ont répondu les points de terminaison, ce qui n’a pas été contacté, étiquettes émises —, les décomptes actuels, les changements des dernières 24 h / 7 j / 30 j, la taille du journal, les signalements de clients sur 7 j ; `lastRun.declaredToolSets` : serveurs qui déclarent des ensembles d’outils, et entrées ignorées avec la raison |
 | `/api/v1/stats/hosts?limit=` | points de terminaison par hôte, parmi ceux contactés |
+| `/api/v1/stats/robots` | serveurs distants qu’HISTOR ne lit pas parce que leur robots.txt l’interdit (ou ne répond pas), et les règles qui le font, avec le nombre de serveurs et de sites pour chacune |
+| `/api/v1/stats/robots/servers?offset=&limit=` | ces serveurs : id, nom, endpoint, statut, la règle et son groupe, la note d’HISTOR ; les lectures des autres observateurs sont dans `/datasets/peers/unread/<id>.json` |
 | `/api/v1/badges/log` · `pinned` · `changes` · `sth` | JSON au format [endpoint de shields.io](https://shields.io/badges/endpoint-badge) pour les badges de README |
 | `/health` | vivacité, backend de stockage, taille de l’arbre, exploration en cours ou non, dernière erreur d’exploration |
 

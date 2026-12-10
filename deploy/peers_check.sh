@@ -68,6 +68,16 @@ publish() {
   local stage="$1" peer_dir slug out
   chown -R root:root "$stage"
   chmod -R a+rX,go-w "$stage"
+  # unread/: the other observers' reads of the servers HISTOR leaves alone (histor.peers write_unread), one file per
+  # server, rewritten whole by each "digest" run. Swapped in as a folder so a page never reads half of it.
+  if [[ -d "$stage/unread" ]]; then
+    rm -rf "$DIR/peers/unread.new" "$DIR/peers/unread.old"
+    mv "$stage/unread" "$DIR/peers/unread.new"
+    [[ -d "$DIR/peers/unread" ]] && mv "$DIR/peers/unread" "$DIR/peers/unread.old"
+    mv "$DIR/peers/unread.new" "$DIR/peers/unread"
+    rm -rf "$DIR/peers/unread.old"
+    echo "histor peers: $DIR/peers/unread"
+  fi
   for peer_dir in "$stage"/*/; do
     [[ -d "$peer_dir" ]] || continue
     slug="$(basename "$peer_dir")"

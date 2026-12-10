@@ -187,6 +187,8 @@ npx -y @aimarket/warden declare --when "runner 1.4, macOS" --out mcp-tool-sets.j
 |---|---|
 | `/api/v1/stats` | 最近一次抓取（注册表规模、各端点如何应答、哪些未连接、签发了多少标签）、当前计数、最近 24 小时 / 7 天 / 30 天的变更、日志大小、7 天内的客户端报告；`lastRun.declaredToolSets`：声明了工具集的服务器，以及被跳过的条目及原因 |
 | `/api/v1/stats/hosts?limit=` | 在已连接的端点中，按主机统计的端点数 |
+| `/api/v1/stats/robots` | 因 robots.txt 禁止（或无响应）而 HISTOR 不读取的远程服务器，以及造成这种情况的规则，并给出每条规则涉及的服务器数和站点数 |
+| `/api/v1/stats/robots/servers?offset=&limit=` | 这些服务器本身：id、名称、端点、状态、规则及其分组、HISTOR 的说明；其他观察者对每个服务器的读取在 `/datasets/peers/unread/<id>.json` |
 | `/api/v1/badges/log` · `pinned` · `changes` · `sth` | 供 README 徽章使用的 [shields.io endpoint](https://shields.io/badges/endpoint-badge) JSON |
 | `/health` | 存活状态、存储后端、树大小、是否正在抓取、上次抓取的错误 |
 

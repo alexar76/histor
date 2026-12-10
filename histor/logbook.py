@@ -26,6 +26,7 @@ from cryptography.exceptions import InvalidSignature
 
 from histor import merkle
 from histor.db import Tx
+from histor.head_guard import HeadGuard, HeadGuardError
 from histor.keys import write_head_marker
 from histor.store import Store, dumps
 
@@ -76,10 +77,12 @@ def verify_document(document: dict[str, Any], did: str, expected_type: str) -> b
 
 
 class Logbook:
-    def __init__(self, store: Store, key: SigningKey, marker_path: Path | None = None) -> None:
+    def __init__(self, store: Store, key: SigningKey, marker_path: Path | None = None,
+                 *, head_guard: HeadGuard | None = None) -> None:
         self.store = store
         self.key = key
         self.marker_path = marker_path
+        self.head_guard = head_guard
         self._head_lock = threading.Lock()
 
     def append(self, tx: Tx, document: dict[str, Any], *, target_id: str | None) -> dict[str, Any]:
@@ -106,22 +109,33 @@ class Logbook:
         )
         return row
 
-    def publish_sth(self, *, timestamp: str | None = None) -> dict[str, Any] | None:
+    def publish_sth(self, *, timestamp: str | None = None, check_existing: bool = False) -> dict[str, Any] | None:
         """Sign a head over the current tree if it grew. Returns the latest head either way."""
         # Keep marker replacement in publication order across the two observation lanes.
         with self._head_lock:
-            return self._publish_sth(timestamp=timestamp)
+            return self._publish_sth(timestamp=timestamp, check_existing=check_existing)
 
-    def _publish_sth(self, *, timestamp: str | None = None) -> dict[str, Any] | None:
+    def _publish_sth(self, *, timestamp: str | None, check_existing: bool) -> dict[str, Any] | None:
         with self.store.db.transaction() as tx:
             tx.lock_log()
             size = Store.log_size(tx)
             last = tx.one("SELECT tree_size, body FROM sths ORDER BY tree_size DESC LIMIT 1")
-            if size == 0:
-                return None
-            if last and int(last["tree_size"]) == size:
-                return json.loads(last["body"])
-            root = merkle.tree_root(size, Store.reader(tx))
+            published_size = int(last["tree_size"]) if last else 0
+            existing = json.loads(last["body"]) if last and published_size == size else None
+            if (size == 0 or existing is not None) and not check_existing:
+                return existing
+            read = Store.reader(tx)
+            root = merkle.tree_root(size, read)
+            if self.head_guard is not None:
+                if check_existing and last:
+                    signed = json.loads(last["body"])
+                    if (published_size > size or signed["treeSize"] != published_size
+                            or signed["rootHash"] != merkle.tree_root(published_size, read).hex()
+                            or not verify_document(signed, self.key.did, STH_TYPE)):
+                        raise HeadGuardError("the last signed head does not match the stored tree")
+                self.head_guard.reserve(size, root, read, published_size=published_size)
+            if size == 0 or existing is not None:
+                return existing
             sth = sign_document(self.key, {
                 "type": STH_TYPE,
                 "log": self.key.did,

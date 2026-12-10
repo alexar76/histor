@@ -144,6 +144,8 @@ class Settings:
     log_origin: str = ""
     witness_name: str = ""
     witness_logs: str = ""
+    head_witness_url: str = ""
+    head_witness_vkey: str = ""
     # Pages the deployment serves beside the app that sitemap-site.xml should name too, e.g.
     # /datasets/ (nginx, from deploy/export_dataset.sh). Paths only, comma-separated.
     sitemap_extra: tuple[str, ...] = ()
@@ -205,6 +207,10 @@ class Settings:
     @property
     def head_marker_path(self) -> Path:
         return self.data_dir / "sth-marker.json"
+
+    @property
+    def head_proposal_key_path(self) -> Path:
+        return self.data_dir / "head-proposal.key"
 
     @property
     def witness_key_path(self) -> Path:
@@ -305,6 +311,8 @@ def load_settings() -> Settings:
         log_origin=os.environ.get("HISTOR_LOG_ORIGIN", "").strip(),
         witness_name=os.environ.get("HISTOR_WITNESS_NAME", "").strip(),
         witness_logs=os.environ.get("HISTOR_WITNESS_LOGS", "").strip(),
+        head_witness_url=os.environ.get("HISTOR_HEAD_WITNESS_URL", "").strip(),
+        head_witness_vkey=os.environ.get("HISTOR_HEAD_WITNESS_VKEY", "").strip(),
         sitemap_extra=tuple(
             p.strip() for p in os.environ.get("HISTOR_SITEMAP_EXTRA", "").split(",") if p.strip().startswith("/")
         ),

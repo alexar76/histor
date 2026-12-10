@@ -1,0 +1,26 @@
+[
+  {
+    "type": "histor.sth/v1",
+    "log": "did:key:z6Mkw1CVxsPj9utYp7VXWEbuuGM9Ev47itwKu1UfKd5ByxR9",
+    "treeSize": 4419696,
+    "rootHash": "574153852b75071fc3926e48e1ef82ff47480e4a93517e1b24b0e92b3e74b238",
+    "timestamp": "2026-12-08T08:18:27Z",
+    "signature": {
+      "alg": "Ed25519",
+      "verificationMethod": "did:key:z6Mkw1CVxsPj9utYp7VXWEbuuGM9Ev47itwKu1UfKd5ByxR9#z6Mkw1CVxsPj9utYp7VXWEbuuGM9Ev47itwKu1UfKd5ByxR9",
+      "value": "tZKjuX7IpUuX1_hBdnUdL4C6F-DMEqoCfygcyVPtPJ3O238mjL1vOnX2uKUZepdlNyLUO79ujZTOQj7s_kQmDQ"
+    }
+  },
+  {
+    "type": "histor.sth/v1",
+    "log": "did:key:z6Mkw1CVxsPj9utYp7VXWEbuuGM9Ev47itwKu1UfKd5ByxR9",
+    "treeSize": 4419696,
+    "rootHash": "43f13aa6a1055fe5ddd22d8024c73c3a3bc0ae7f9b6d258f242104a2bfe9f8e4",
+    "timestamp": "2026-12-08T09:00:34Z",
+    "signature": {
+      "alg": "Ed25519",
+      "verificationMethod": "did:key:z6Mkw1CVxsPj9utYp7VXWEbuuGM9Ev47itwKu1UfKd5ByxR9#z6Mkw1CVxsPj9utYp7VXWEbuuGM9Ev47itwKu1UfKd5ByxR9",
+      "value": "ka6ZIQ220Gwi9fI6G9xBXuAqHX-tvnw1MSLS7vEAIE3B4jcQPBoVPyQSch4UIHpwccIEMvSPV8Nt9OaCPGrRAQ"
+    }
+  }
+]

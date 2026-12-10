@@ -48,6 +48,10 @@ disagreement only when HISTOR did not see the other one at all in the window aro
     histor_no_digest  HISTOR lists the endpoint but has no digest in the window (not read, or a list MTL/1 cannot
                       digest), or its attempt in force at read_at gave none (robots.txt disallows the endpoint, an
                       error) and it has no later digest in the window: the digest it holds is from before
+    histor_robots     as histor_no_digest, and the reason is the server's robots.txt: it disallows the endpoint to
+                      HISTOR, or could not be read (RFC 9309 then says to assume it disallows). HISTOR leaves such a
+                      server alone, so the other observer's read is the only one there is. The row keeps the rule
+                      HISTOR recorded (`robots`)
     histor_out_of_reach  the read is older than the history this HISTOR returns for the server, so it was not
                       compared (a HISTOR without the `?at=` form of the server route)
     not_listed        HISTOR does not list this name and endpoint
@@ -84,7 +88,7 @@ from typing import Any
 
 UA = "histor-xcheck/1 (+https://histor.modelmarket.dev/)"
 VERDICTS = ("agree", "agree_nearby", "agree_other_revision", "differ_numbers_only", "differ_other_revision", "disagree",
-            "histor_no_digest", "histor_out_of_reach", "not_listed", "theirs_no_digest", "bad_row")
+            "histor_no_digest", "histor_robots", "histor_out_of_reach", "not_listed", "theirs_no_digest", "bad_row")
 AGREE = ("agree", "agree_nearby", "agree_other_revision")
 # Pauses before another try of a request that failed on the connection or with 502, 503 or 504: a restart of the
 # service during a run (a deploy) takes about half a minute and must not cost the run.
@@ -319,6 +323,27 @@ def unread_at(read_at: datetime, timeline: list[dict], window: timedelta) -> str
     return before[-1][3]
 
 
+ROBOTS_STATUSES = ("robots-disallowed", "robots-unreachable")
+
+
+def robots_reason(read_at: datetime, timeline: list[dict], server: dict) -> str | None:
+    """robots-disallowed or robots-unreachable when that is why HISTOR had no digest at read_at: the status of its
+    attempt in force then (the last run starting at or before read_at, when that run gave no digest), or, with no
+    run before read_at, the server's current status. Else None."""
+    runs = []
+    for row in timeline:
+        start, end = parse_time(row.get("from")), parse_time(row.get("until"))
+        if start and end:
+            runs.append((start, end, row.get("toolSetDigest"), str(row.get("status") or "")))
+    runs.sort(key=lambda r: r[:2])
+    before = [r for r in runs if r[0] <= read_at]
+    if before:
+        status = "" if before[-1][2] else before[-1][3]
+    else:
+        status = str(server.get("lastStatus") or "")
+    return status if status in ROBOTS_STATUSES else None
+
+
 def rate_limit_wait(exc: urllib.error.HTTPError, now: float | None = None) -> float | None:
     """Seconds until the rate limit this answer states is over (five more for the clocks), or None when it states
     none or one longer than RATE_LIMIT_WAIT_MAX. 429 with Retry-After or X-RateLimit-Reset; 403 only with
@@ -475,7 +500,7 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
                          "note": "the set HISTOR read after initialize"
                                  + (f" ({other['protocolVersion']})" if other.get("protocolVersion") else "")}
             elif unread:
-                verdict = "histor_no_digest"
+                verdict = "histor_robots" if unread in ROBOTS_STATUSES else "histor_no_digest"
                 extra = {"note": f"HISTOR's attempt at that time gave no digest ({unread}); the one shown is from before"}
             elif (len({x["digest"] for x in seen}) > 1 and numbers_only_between(
                     sorted(seen, key=lambda x: x["from"]), changes_back_to(tid, record, read_at - window))):
@@ -484,6 +509,12 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
             elif their_protocol and our_protocol and our_protocol != their_protocol:
                 verdict = "differ_other_revision"
                 extra = {"note": f"read in {their_protocol}; HISTOR's read at that time was in {our_protocol}"}
+        server = record.get("server") if isinstance(record.get("server"), dict) else {}
+        if verdict == "histor_no_digest" and robots_reason(read_at, timeline, server):
+            verdict = "histor_robots"
+        if verdict == "histor_robots":
+            detail = server.get("lastDetail") if server.get("lastStatus") in ROBOTS_STATUSES else None
+            extra = {**extra, "robots": detail or robots_reason(read_at, timeline, server) or "robots.txt"}
         if their_protocol:
             extra = {"protocol": {"theirs": their_protocol, "histor": our_protocol}, **extra}
         # Some servers change their list on every read (HISTOR reads a changing server about every 30 minutes),

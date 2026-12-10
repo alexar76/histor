@@ -14,6 +14,8 @@ from pathlib import Path
 
 from awr import SigningKey
 
+from histor import merkle
+
 
 class KeyMismatch(RuntimeError):
     """The key on disk and the log in the database do not belong together. Refuse to serve."""
@@ -96,8 +98,15 @@ def bind_key_to_log(store, key: SigningKey, marker_path: Path) -> None:
             "restore or a reset). Serving it would sign a second history under the same key. Restore the "
             "current database, or delete the marker only if you are starting a new log with a new key."
         )
-    if marker and latest and int(latest["treeSize"]) == int(marker["treeSize"]) and latest["rootHash"] != marker["rootHash"]:
-        raise KeyMismatch("the database's newest tree head differs from the one this key signed at the same size")
+    if marker and latest:
+        marker_size = int(marker["treeSize"])
+        if int(latest["treeSize"]) == marker_size:
+            root = latest["rootHash"]
+        else:
+            with store.db.read() as tx:
+                root = merkle.tree_root(marker_size, store.reader(tx)).hex()
+        if root != marker["rootHash"]:
+            raise KeyMismatch("the database's history differs from the tree head recorded by this key")
 
 
 def checkpoint_mldsa44_seed(store, path: Path) -> tuple[bytes, int]:

@@ -148,15 +148,15 @@ the daily crawl window (~19:00–07:00 UTC) and after `histor-offhost-backup` (~
 crawl on the 4-core host. Run `sudo histor-backup` by hand any time. The local copies survive a
 dropped volume or a botched restore, not the loss of the host — copy `/var/backups/histor` somewhere else too.
 
-**Restore** onto a fresh host: deploy once (it creates an empty log and a key), stop the service, restore both
-halves, start it again. The key and the database must come from the SAME backup night:
+Restore the database and keys into isolated storage with the application stopped. Keep the current volumes
+and checkpoint intact until the candidate is verified. For a host move, stop and disable the source
+signer before enabling the destination. Remove access used by one-off copy jobs so a repeat run cannot
+replace a live database or start the source service.
 
-```bash
-docker compose -p histor stop histor
-docker compose -p histor exec -T histor-postgres pg_restore -U histor -d histor --clean --if-exists < histor-<stamp>.dump
-mkdir -p /tmp/histor-keys && tar -xf keys-<stamp>.tar -C /tmp/histor-keys && docker cp /tmp/histor-keys/data/. histor-histor-1:/data/
-docker compose -p histor start histor
-```
+The matching key and database backup can both be stale. Use the independent head witness before bringing
+up a restored signer. If the restored tree fails the witness check, recover the missing committed tree
+data or prepare a separate origin with a new key. Keep the witness's checkpoint and the existing volumes
+while investigating. The witness database and its key have their own storage and recovery procedures.
 
 ## The key and the log belong together
 
@@ -166,15 +166,39 @@ the key). It refuses to start, with the reason, when:
 
 - `issuer.key` is missing but the log already holds labels — a new key would start a second log over the old tree;
 - the key is not the log's key (`meta.issuer_did`);
-- the database's newest head is smaller than, or differs from, the one the marker records — a stale restore or a
-  reset, which would make the same key sign a second history.
+- the database's newest head is smaller than the marker, or the tree at the marker's size has a different root;
 - `HISTOR_CHECKPOINT_MLDSA44=1` and `checkpoint-mldsa44.key` is missing, or is not the key the database recorded
   (`meta.checkpoint_mldsa44_key_id`, with the first tree size it signed in `meta.checkpoint_mldsa44_from_size`) — a
   fresh key under the same origin would be a second verifier key for one log. The file sits on the data volume
   beside `issuer.key` and is in the same nightly backup.
 
-Fix the cause (restore the matching key or database from the same backup night). Start a new log only on
-purpose: move the database AND the key and marker aside, together.
+### Independent head witness
+
+Set `HISTOR_HEAD_WITNESS_URL` to the HTTPS base URL for the witness routes and
+`HISTOR_HEAD_WITNESS_VKEY` to its pinned Ed25519 cosignature verifier. The witness app serves the routes
+under `/witness/v1`. Its reverse proxy can map a different prefix to that path. Keep both settings in
+the deployment config outside the log backup. Run the witness on a separate host with a persistent
+data directory and no access to the log's issuer key. The reservation origin appends `/head-guard`
+to the public origin. Its proposal key is `head-proposal.key` on the log's data volume.
+
+Initialize the witness with the proposal verifier in its `known-logs.json`. Use a separate witness seed
+in `witness.key` and set `HISTOR_WITNESS_NAME` to the name used in its verifier. Serve it with
+`uvicorn histor.witness_api:create_witness_app --factory` behind a TLS proxy that allows the signer
+to reach the two witness routes. Its SQLite commits use synchronous FULL.
+
+For an existing log, authenticate its latest issued checkpoint and verify it extends the retained
+witnessed history before seeding the reservation witness. The first request consists of `old 0`, a blank
+line and a checkpoint with the same size and root signed by the proposal key under the reservation origin.
+Read back and verify the resulting cosignature before enabling the guarded signer. A brand new origin
+starts from the authenticated empty checkpoint. Keep the initial checkpoint in the operator record.
+
+At startup and before signing a new head, HISTOR checks that the current tree extends the remote
+checkpoint and that the witness has reached the last published head. The witness atomically reserves
+the proposed root and returns its cosignature before the public issuer signs. An unavailable witness
+blocks new heads. If the witness has accepted a head and its response or the local commit is lost,
+the same committed tree can retry. Keep the retired signer
+disabled and the witness state outside log restores. Restoring the witness to an earlier checkpoint or
+running an older signer that bypasses it defeats the protection.
 
 ## Monitoring
 

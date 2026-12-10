@@ -198,6 +198,8 @@ Una declaración es la palabra del editor: el registro garantiza que viene de qu
 |---|---|
 | `/api/v1/stats` | el último rastreo (tamaño del registro de MCP, qué respondieron los endpoints, qué no se contactó, etiquetas emitidas), recuentos actuales, cambios en las últimas 24 h / 7 d / 30 d, tamaño del registro de transparencia, informes de clientes en 7 d; `lastRun.declaredToolSets`: servidores que declaran conjuntos de herramientas y entradas omitidas con el motivo |
 | `/api/v1/stats/hosts?limit=` | endpoints por host entre los contactados |
+| `/api/v1/stats/robots` | servidores remotos que HISTOR no lee porque su robots.txt lo prohíbe (o no responde), y las reglas que lo hacen, con el número de servidores y sitios de cada una |
+| `/api/v1/stats/robots/servers?offset=&limit=` | esos servidores: id, nombre, endpoint, estado, la regla y su grupo, la nota de HISTOR; las lecturas de otros observadores están en `/datasets/peers/unread/<id>.json` |
 | `/api/v1/badges/log` · `pinned` · `changes` · `sth` | JSON de [endpoint de shields.io](https://shields.io/badges/endpoint-badge) para insignias de README |
 | `/health` | estado de vida (liveness), backend de almacenamiento, tamaño del árbol, si hay un rastreo en curso, último error de rastreo |
 

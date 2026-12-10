@@ -2,6 +2,8 @@
 
 [English](cross-check.md) · [Русский](cross-check.ru.md) · [Español](cross-check.es.md) · [Français](cross-check.fr.md) · [中文](cross-check.zh.md)
 
+Who checks against HISTOR, witnesses and implementations included: [who-checks.md](who-checks.md).
+
 HISTOR is not the only service that reads the tool lists of the servers in the MCP Registry. Observers that read the
 same servers independently check each other: when they disagree, a server answered them differently (by client,
 region or time), or one of them has a bug. HISTOR compares its records with such observers on a schedule and
@@ -15,6 +17,7 @@ publishes every comparison, disagreements included, under https://histor.modelma
 | ScraperWatch (scraperwatch.com) | field-level changes | daily, 12:00 UTC | `/datasets/peers/scraperwatch/` | 2026-11-01 |
 | MCP Transparency Log (yassinht/mcp-transparency-log) | tool-set digests, 1,000 servers a day | daily, 12:00 UTC | `/datasets/peers/mcp-transparency-log/` | 2026-11-27 |
 | heldfast (rufat325/heldfast-feed) | per-tool fingerprints, 1,000 servers a day | daily, 12:00 UTC | `/datasets/peers/heldfast/` | 2026-11-27 |
+| mcpwatch (mcpwatch.io) | tool-set digests, 1,000 servers a day | daily, 12:00 UTC | `/datasets/peers/mcpwatch/` | 2026-12-09 |
 
 The list is one configuration file, `/etc/histor/peers.json` on the host (`deploy/peers.json` in this repository).
 Its public form is https://histor.modelmarket.dev/datasets/peers/index.json: every observer, its method, sources
@@ -76,6 +79,7 @@ Each row the observer published is compared with HISTOR's timeline for that serv
 | `differ_other_revision` | different, and the row names the protocol revision it was read in (`protocol_version`), which is not the one of HISTOR's read at that time; HISTOR holds no reading in the row's revision to set against it. The server may list other definitions per revision, and nothing here can tell that from a real difference, so the row is not counted as a disagreement |
 | `disagree` | HISTOR had comparable digests within the window and none matched. If the peer names an MCP revision and HISTOR has a read in that revision within the window, the comparison uses those reads, including a reading after `initialize` when available |
 | `histor_no_digest` | HISTOR has no digest for the server within the window (not read, or a list MTL/1 cannot digest), or its attempt at the time of the other read gave none (robots.txt disallows the endpoint, an error) and it has no later digest within the window: the digest it holds is from before |
+| `histor_robots` | as `histor_no_digest`, and the reason is the server's robots.txt: it disallows the endpoint to HISTOR, or does not answer (RFC 9309 then says to assume it disallows). HISTOR leaves such a server alone, so the other observer's read is the only one there is; the row keeps the rule HISTOR recorded (`robots`). Since 2026-12-09; before, these rows were counted as `histor_no_digest` |
 | `histor_out_of_reach` | the read is older than the history that HISTOR returns for the server, so it was not compared (only a HISTOR without the `?at=` form below) |
 | `not_listed` | HISTOR does not list this name and endpoint |
 | `theirs_no_digest` | the other observer could not read the list (`digest` null, with an `outcome` saying why) |

@@ -212,7 +212,8 @@ def daily_share(rows: list[dict], max_rows: int | None, day: str, key: Callable[
 
 
 def run_peer(peer: dict, out: Path, *, histor: str, get_text: Callable[[str], str] = fetch_text,
-             get_json: Callable[[str], Any] = dx.fetch_json, pause: float = 0.2, day: str | None = None) -> dict:
+             get_json: Callable[[str], Any] = dx.fetch_json, pause: float = 0.2, day: str | None = None,
+             collect: list | None = None) -> dict:
     """Run one "digest" peer into OUT: each source fetched, kept as read, and compared. Returns the index entry's
     result part: per source the counts, or the error that stopped it."""
     out.mkdir(parents=True, exist_ok=True)
@@ -222,7 +223,10 @@ def run_peer(peer: dict, out: Path, *, histor: str, get_text: Callable[[str], st
         try:
             text = get_text(source["url"])
             (out / _input_name(source)).write_text(text, encoding="utf-8")
-            rows, sample = daily_share(dx.read_rows(text), peer.get("max_rows"),
+            all_rows = dx.read_rows(text)
+            if collect is not None:
+                collect.append((peer, source, all_rows))
+            rows, sample = daily_share(all_rows, peer.get("max_rows"),
                                        day or dt.datetime.now(dt.UTC).strftime("%Y-%m-%d"))
             report = dx.xcheck(rows, get_json, histor, float(peer.get("window_hours", 24)), pause)
             if sample:
@@ -241,6 +245,80 @@ def run_peer(peer: dict, out: Path, *, histor: str, get_text: Callable[[str], st
     sums = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files)
     (out / "SHA256SUMS").write_text(sums, encoding="utf-8")
     return results
+
+
+UNREAD = "unread"
+
+
+def histor_unread(histor: str, get_json: Callable[[str], Any] | None = None) -> dict[tuple[str, str], dict]:
+    """The remote servers HISTOR leaves alone because of robots.txt (/api/v1/stats/robots/servers), by name and
+    endpoint."""
+    get_json = get_json or dx.fetch_json
+    found: dict[tuple[str, str], dict] = {}
+    offset = 0
+    while True:
+        page = get_json(f"{histor.rstrip('/')}/api/v1/stats/robots/servers?offset={offset}&limit=2000") or {}
+        rows = [r for r in page.get("servers") or [] if isinstance(r, dict) and r.get("id")]
+        for r in rows:
+            found[(r.get("name") or "", r.get("endpoint") or "")] = r
+        offset += len(rows)
+        if not rows or offset >= int(page.get("total") or 0):
+            return found
+
+
+def write_unread(out: Path, published: Path | None, collected: list, unread: dict[tuple[str, str], dict],
+                 now: str) -> dict:
+    """OUT/unread/<id>.json for every server HISTOR does not read that another observer did: each observer's newest
+    digest of it, as published, with the rule that keeps HISTOR out. The server's page shows them as the other
+    observers' reads, not HISTOR's. Entries already published are carried over and updated, since a census is
+    compared in daily parts but read here whole; a server HISTOR reads again (or no longer lists) is dropped.
+    Returns OUT/unread/index.json."""
+    by_id = {u["id"]: u for u in unread.values()}
+    entries: dict[str, dict] = {}
+    old = published / UNREAD if published else None
+    if old and old.is_dir():
+        for f in old.glob("*.json"):
+            if f.name == "index.json" or f.stem not in by_id:
+                continue
+            try:
+                entry = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            entries[f.stem] = {o["observer"]: o for o in entry.get("observers") or [] if isinstance(o, dict) and o.get("observer")}
+    for peer, source, rows in collected:
+        for row in rows:
+            server = unread.get((dx._pick(row, "name") or "", dx._pick(row, "endpoint") or ""))
+            digest = dx.normalise_digest(dx._pick(row, "digest"))
+            read_at = dx.parse_time(dx._pick(row, "read_at"))
+            if not server or not digest or read_at is None:
+                continue
+            seen = entries.setdefault(server["id"], {})
+            prev = seen.get(peer["slug"])
+            if prev and (dx.parse_time(prev.get("read_at")) or read_at) >= read_at:
+                continue
+            seen[peer["slug"]] = {"observer": peer["slug"], "name": peer.get("name") or peer["slug"], "digest": digest,
+                                  "read_at": read_at.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                  "source": source["url"]}
+    folder = out / UNREAD
+    folder.mkdir(parents=True, exist_ok=True)
+    per_observer: dict[str, int] = {}
+    for tid, seen in sorted(entries.items()):
+        server = by_id[tid]
+        observers = sorted(seen.values(), key=lambda o: o["observer"])
+        for o in observers:
+            per_observer[o["observer"]] = per_observer.get(o["observer"], 0) + 1
+        (folder / f"{tid}.json").write_text(json.dumps({
+            "id": tid, "name": server.get("name"), "endpoint": server.get("endpoint"),
+            "histor": {k: server.get(k) for k in ("status", "rule", "group", "detail")},
+            "observers": observers, "updated": now,
+            "note": "Other public observers' reads of this server, as they publish them. HISTOR does not read it "
+                    "(its robots.txt does not allow HISTOR) and does not sign these digests.",
+        }, indent=1) + "\n", encoding="utf-8")
+    index = {"generated_at": now, "histor_unread": len(unread), "read_by_others": len(entries),
+             "by_observer": dict(sorted(per_observer.items())),
+             "about": "Servers HISTOR leaves alone because of robots.txt that another observer read: unread/<id>.json"}
+    (folder / "index.json").write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+    return index
 
 
 def run_fingerprints(peer: dict, out: Path, *, histor: str, get_text: Callable[[str], str] = fetch_text,
@@ -394,6 +472,7 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     ran: dict[str, dict] = {}
+    collected: list = []
     failed = False
     for p in peers:
         if (a.peer and p["slug"] not in a.peer) or (a.method and p["method"] not in a.method):
@@ -412,7 +491,8 @@ def main(argv: list[str] | None = None) -> int:
         if p["method"] == "fingerprints":
             ran[p["slug"]] = run_fingerprints(p, out / p["slug"], histor=a.histor, pause=a.pause, day=a.day)
         else:
-            ran[p["slug"]] = run_peer(p, out / p["slug"], histor=a.histor, pause=a.pause, day=a.day)
+            ran[p["slug"]] = run_peer(p, out / p["slug"], histor=a.histor, pause=a.pause, day=a.day,
+                                      collect=collected)
         for src, res in ran[p["slug"]].items():
             if "error" in res:
                 failed = True
@@ -424,6 +504,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{p['slug']}/{src}: {res['rows']} rows{share}, {c['agree']} agree, {nearby}"
                       f"{c['disagree']} disagree")
     now = dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    if collected:
+        try:
+            u = write_unread(out, Path(a.published) if a.published else None, collected, histor_unread(a.histor), now)
+            print(f"unread by HISTOR: {u['histor_unread']} servers, {u['read_by_others']} read by another observer")
+        except Exception as exc:  # noqa: BLE001 - the comparisons above stand without it; not a failed run
+            print(f"unread: not written ({type(exc).__name__}: {str(exc)[:200]})", file=sys.stderr)
     index = build_index(peers, ran, a.day, Path(a.published) if a.published else None, now)
     (out / "index.json").write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
     return 1 if failed else 0

@@ -64,6 +64,7 @@ from histor.server_page_text import APPROVAL_GLOBAL_TEXT, CARD_TEXT, WATCH_TEXT
 from histor.service import Services, crawl_in_background, scheduler
 from histor.tiles import TileError, TileIntegrityError, parse_tile_path, read_tile
 from histor.untrusted import TooDeep, loads_cut, loads_limited
+from histor.witness_api import read_bounded_body, witness_router
 
 # Prerender cards are intentional HTML; bleach.clean is the sanitizer CodeQL py/reflective-xss models.
 _VIEW_TAGS = frozenset({
@@ -129,16 +130,6 @@ PRODUCT_ID = "histor"
 #: How often server cards differ from what their servers serve, and where the card lives (2026-11-28).
 CARD_STUDY = "https://modelmarket.dev/blog/more-than-one-in-three-mcp-server-cards-disagrees-with-its-own-server/"
 MAX_CHECK_BYTES = 2 * 1024 * 1024
-
-
-async def read_bounded_body(request: Request, limit: int) -> bytes:
-    """Stop reading an untrusted stream as soon as it exceeds its budget."""
-    body = bytearray()
-    async for chunk in request.stream():
-        if len(body) + len(chunk) > limit:
-            raise HTTPException(status_code=413, detail=f"body larger than {limit} bytes")
-        body.extend(chunk)
-    return bytes(body)
 
 
 SPA_ROUTES = ("/", "/servers", "/changes", "/log", "/check", "/about", "/stats", "/watch")
@@ -1141,6 +1132,63 @@ def create_app(services: Services) -> FastAPI:
         body = hosts_cache["body"]
         return {"hosts": body["hosts"][:limit], "distinctHosts": body["distinctHosts"]}
 
+    # Remote servers HISTOR does not read because their robots.txt says so (histor.robots). Said out loud: how many,
+    # under which rule, and which servers, so a reader of HISTOR's coverage sees the gap and why it is there.
+    robots_cache: dict[str, Any] = {"at": 0.0, "body": None}
+    robots_rule = re.compile(r"'([^']*)' in the '(User-agent: [^']*)' group")
+
+    def _robots_body() -> dict[str, Any]:
+        if robots_cache["body"] is None or time.monotonic() - robots_cache["at"] > 600:
+            from collections import Counter
+            from urllib.parse import urlsplit
+
+            remote = 0
+            blocked: list[dict[str, Any]] = []
+            for t in store.all_targets():
+                if t["delisted"] or t["transport"] == "stdio":
+                    continue
+                remote += 1
+                if t["last_status"] in ("robots-disallowed", "robots-unreachable"):
+                    m = robots_rule.search(t["last_detail"] or "")
+                    blocked.append({"id": t["id"], "name": t["name"], "endpoint": t["endpoint"],
+                                    "status": t["last_status"], "rule": m.group(1) if m else None,
+                                    "group": m.group(2) if m else None, "detail": t["last_detail"],
+                                    "since": t["last_attempt"]})
+            origin = lambda b: "{0.scheme}://{0.netloc}".format(urlsplit(b["endpoint"]))  # noqa: E731
+            rules = Counter((b["rule"], b["group"]) for b in blocked if b["status"] == "robots-disallowed")
+            rule_origins: dict[tuple, set] = {}
+            for b in blocked:
+                rule_origins.setdefault((b["rule"], b["group"]), set()).add(origin(b))
+            robots_cache.update(at=time.monotonic(), body={
+                "generatedAt": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "remote": remote,
+                "robotsDisallowed": sum(b["status"] == "robots-disallowed" for b in blocked),
+                "robotsUnreachable": sum(b["status"] == "robots-unreachable" for b in blocked),
+                "origins": len({origin(b) for b in blocked}),
+                "namingHistor": sum(b["group"] == "User-agent: histor" for b in blocked),
+                "rules": [{"rule": r, "group": g, "servers": n, "origins": len(rule_origins[(r, g)])}
+                          for (r, g), n in rules.most_common(30)],
+                "servers": blocked,
+            })
+        return robots_cache["body"]
+
+    @app.get("/api/v1/stats/robots")
+    def stats_robots() -> dict[str, Any]:
+        """Remote servers HISTOR leaves alone because of robots.txt, and the rules that keep it out. Cached 10 minutes."""
+        body = _robots_body()
+        return {k: v for k, v in body.items() if k != "servers"} | {
+            "howToAllow": "https://histor.modelmarket.dev/#crawler",
+            "list": "/api/v1/stats/robots/servers"}
+
+    @app.get("/api/v1/stats/robots/servers")
+    def stats_robots_servers(offset: int = Query(0, ge=0, le=10_000_000),
+                             limit: int = Query(500, ge=1, le=2000)) -> dict[str, Any]:
+        """The servers themselves, paged: id, name, endpoint, status, the rule and its group, HISTOR's note."""
+        body = _robots_body()
+        rows = body["servers"]
+        return {"generatedAt": body["generatedAt"], "total": len(rows), "offset": offset, "limit": limit,
+                "servers": rows[offset:offset + limit]}
+
     # -- servers --------------------------------------------------------------------
 
     def target_summary(t: dict[str, Any]) -> dict[str, Any]:
@@ -1737,24 +1785,8 @@ def create_app(services: Services) -> FastAPI:
                 raise HTTPException(status_code=400, detail="bad signature line") from None
         return {"treeSize": size, "stored": store.store_cosignatures(size, parsed)}
 
-    @app.post("/witness/v1/add-checkpoint")
-    async def witness_add_checkpoint(request: Request) -> Response:
-        if services.witness is None:
-            raise HTTPException(status_code=404, detail="unknown log origin")
-        raw = await read_bounded_body(request, 16384)
-        try:
-            body = raw.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise HTTPException(status_code=400, detail="body is UTF-8 text") from exc
-        reply = await run_in_threadpool(services.witness.add_checkpoint, body)
-        return Response(reply.body, status_code=reply.status, media_type=reply.media_type)
-
-    @app.get("/witness/v1/logs/{origin_hex}/checkpoint")
-    def witness_checkpoint(origin_hex: str) -> Response:
-        checkpoint = services.witness.checkpoint_for(origin_hex.lower()) if services.witness else None
-        if checkpoint is None:
-            raise HTTPException(status_code=404, detail="this witness has not co-signed that log")
-        return Response(checkpoint, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-cache"})
+    if services.witness is not None:
+        app.include_router(witness_router(services.witness))
 
     @app.get("/api/v1/log/proof/inclusion")
     def inclusion(leaf_index: int = Query(..., ge=0), tree_size: int = Query(..., ge=1)) -> dict[str, Any]:
