@@ -48,6 +48,8 @@ services:
       # A separate witness reserves each tree head before the public issuer signs it.
       HISTOR_HEAD_WITNESS_URL: "${HISTOR_HEAD_WITNESS_URL:-}"
       HISTOR_HEAD_WITNESS_VKEY: "${HISTOR_HEAD_WITNESS_VKEY:-}"
+      # Require the dedicated off-host PostgreSQL receiver before signing new log heads.
+      HISTOR_WAL_DURABLE_SLOT: "${HISTOR_WAL_DURABLE_SLOT:-}"
       # Package sandbox (npm/PyPI MCP servers run under gVisor on another host; histor/sandbox/).
       # Off unless all three are set; the token stays in the host .env, the pin is the sandbox
       # certificate's SHA-256 (install.sh prints it).

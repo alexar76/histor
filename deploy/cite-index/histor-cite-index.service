@@ -1,0 +1,7 @@
+[Unit]
+Description=HISTOR: rebuild /datasets/cite/ from the snapshots published on Zenodo and Hugging Face
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/histor-cite-index.py --datasets /var/lib/histor-datasets

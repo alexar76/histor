@@ -146,6 +146,7 @@ class Settings:
     witness_logs: str = ""
     head_witness_url: str = ""
     head_witness_vkey: str = ""
+    wal_durable_slot: str = ""
     # Pages the deployment serves beside the app that sitemap-site.xml should name too, e.g.
     # /datasets/ (nginx, from deploy/export_dataset.sh). Paths only, comma-separated.
     sitemap_extra: tuple[str, ...] = ()
@@ -156,6 +157,15 @@ class Settings:
     remote_interval_s: int = 21600
     remote_changed_interval_s: int = 1800
     remote_change_window_s: int = 604800
+    # The remote lane signs a head at most this often (and whenever its queue runs dry): each head is a witness
+    # reservation and an off-host WAL wait, too costly after every 24-target batch.
+    remote_publish_every_s: int = 30
+    # One remote run keeps its read pool fed from the queue for this long, then finishes the reads it started.
+    # 0 = one batch per run, as before 0.14.12 (each batch waited for its slowest server before the next began).
+    remote_run_s: int = 60
+    # The next read after a good one lands within ±this percent of the interval, so a wave of servers read in one
+    # burst (a catch-up) does not come due again as one wave every interval (2026-12-13: 3,200 due in 10 minutes).
+    remote_spread_pct: int = 10
     # HISTOR Watch for teams (histor.watch_paid): push delivery sold by card through Stripe
     # Checkout. Closed unless both Stripe values are set; a test key opens only outside the prod
     # profile and a live key only in it.
@@ -254,6 +264,9 @@ def load_settings() -> Settings:
         remote_interval_s=_int("HISTOR_REMOTE_INTERVAL_S", 21600),
         remote_changed_interval_s=_int("HISTOR_REMOTE_CHANGED_INTERVAL_S", 1800, minimum=60),
         remote_change_window_s=_int("HISTOR_REMOTE_CHANGE_WINDOW_S", 604800, minimum=60),
+        remote_publish_every_s=_int("HISTOR_REMOTE_PUBLISH_EVERY_S", 30, minimum=0),
+        remote_run_s=min(600, _int("HISTOR_REMOTE_RUN_S", 60, minimum=0)),
+        remote_spread_pct=min(50, _int("HISTOR_REMOTE_SPREAD_PCT", 10, minimum=0)),
         crawl_on_start=_truthy("HISTOR_CRAWL_ON_START", "1"),
         crawl_workers=_int("HISTOR_CRAWL_WORKERS", 12, minimum=1),
         crawl_per_host=_int("HISTOR_CRAWL_PER_HOST", 2, minimum=1),
@@ -313,6 +326,7 @@ def load_settings() -> Settings:
         witness_logs=os.environ.get("HISTOR_WITNESS_LOGS", "").strip(),
         head_witness_url=os.environ.get("HISTOR_HEAD_WITNESS_URL", "").strip(),
         head_witness_vkey=os.environ.get("HISTOR_HEAD_WITNESS_VKEY", "").strip(),
+        wal_durable_slot=os.environ.get("HISTOR_WAL_DURABLE_SLOT", "").strip(),
         sitemap_extra=tuple(
             p.strip() for p in os.environ.get("HISTOR_SITEMAP_EXTRA", "").split(",") if p.strip().startswith("/")
         ),

@@ -1,0 +1,16 @@
+[Unit]
+Description=HISTOR PostgreSQL reverse SSH tunnel
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/histor-wal-primary/host.conf
+ExecStart=/usr/local/sbin/histor-wal-tunnel
+Restart=always
+RestartSec=10
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

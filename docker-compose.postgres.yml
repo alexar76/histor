@@ -17,7 +17,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    mem_limit: 512m
+    # 512m by default; production sets HISTOR_PG_MEM_LIMIT=1536m (2026-12-13: 418 of 512 MiB used under remote polling).
+    mem_limit: "${HISTOR_PG_MEM_LIMIT:-512m}"
     restart: unless-stopped
   histor:
     depends_on:

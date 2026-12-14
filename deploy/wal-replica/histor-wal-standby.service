@@ -1,0 +1,18 @@
+[Unit]
+Description=HISTOR PostgreSQL physical standby
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/histor-wal-replica/image.conf
+ExecStartPre=/usr/bin/test -f /srv/histor-wal-replica/pgdata/standby.signal
+ExecStart=/usr/bin/docker run --rm --name histor-wal-standby --network host --pull never --mount type=bind,src=/srv/histor-wal-replica/pgdata,dst=/var/lib/postgresql/data --mount type=bind,src=/etc/histor-wal-replica/pgpass,dst=/run/histor-wal-pgpass,readonly ${HISTOR_WAL_REPLICA_IMAGE} postgres -c listen_addresses= -c wal_receiver_status_interval=1s
+ExecStop=/usr/bin/docker stop --time 30 histor-wal-standby
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target

@@ -2,6 +2,87 @@
 
 ## Unreleased
 
+## 0.14.13 — 2026-12-14
+
+- **A remote read and its schedule update commit in one transaction**, and the remote lane asks the queue for four
+  batches at a time. A thread profile of production on 2026-12-14 showed the read workers idle 93 % of the time while
+  the one thread that stores the results was busy 92 %, mostly waiting on the database: the observation's commit
+  (18 %), the queue query (15 %) and the schedule's own separate commit (13 %). `RemoteSchedule.record_in` runs inside
+  `Crawler._commit`; the separate `record` remains for sandbox and internal errors and for legacy observations.
+
+## 0.14.12 — 2026-12-14
+
+- **A remote run keeps its read pool fed** (`HISTOR_REMOTE_RUN_S`, default 60, 0 = one batch per run as before). A run
+  was one batch of twice the workers, and the next began only after the slowest server of the batch answered, so the
+  pool idled on the tail of every batch (2026-12-14: 96 reads took 23 s with 48 workers). Now, whenever a read
+  settles, the run takes more due targets from the queue until the budget has passed, then finishes the reads it
+  started. Targets taken in the run are not taken twice; the per-host limit still holds, because targets in flight
+  keep their host's places in the queue. While a run lasts, a head is signed every `HISTOR_REMOTE_PUBLISH_EVERY_S`.
+
+## 0.14.11 — 2026-12-14
+
+- **Event-stream lines are split in linear time** (`McpReader._read_sse`). Each chunk re-scanned the whole pending line
+  byte by byte in Python and copied the buffer, so a tools/list sent as one large `data:` line in small chunks was
+  quadratic under the GIL (480 KB: 4.5 s, 2.5 MB: about two minutes on a laptop). On 2026-12-14 a 30-second GIL profile
+  of production had one such read holding the GIL 87 % of the time, stalling the other reads of the remote lane. The
+  buffer is now a `bytearray`, line ends are found with `find` from where the last search stopped, and lines are cut
+  off the front in place. Line handling (LF, CRLF, CR, a CR at a chunk edge, the size cap) is unchanged.
+
+## 0.14.10 — 2026-12-14
+
+- **One TLS client context for every outbound read** (`histor/tls.py`). httpx built a new context, loading the whole
+  CA bundle under the GIL, for each client; HISTOR opens one per read (server card, robots.txt, the MCP observation,
+  declared tool sets, signed revisions). In a 60-second profile of the nightly crawl on 2026-12-13, 28 % of samples
+  were in `ssl.create_default_context`; the crawl and the remote lane share the process, and remote runs slowed from
+  2–3 s to 15–18 s, leaving 9,562 servers overdue by 05:30 UTC. A client now costs 0.14 ms instead of 9 ms here. The
+  context is the one httpx would build (`SSL_CERT_FILE`, `SSL_CERT_DIR`, else certifi), so what is trusted is unchanged.
+
+## 0.14.9 — 2026-12-13
+
+- **The next read after a good one is spread by ±10 % of the interval** (`HISTOR_REMOTE_SPREAD_PCT`, default 10, 0 =
+  exact). Next times were exactly read time + 6 h, so the 46k servers read in the catch-up of 2026-12-13 came due
+  again as one wave: up to 3,200 in ten minutes against about 2,450 read. The offset is a hash of the server and the
+  read time, so it is reproducible. Failures, 429 pauses and the paid/login floor keep their exact backoffs.
+
+## 0.14.8 — 2026-12-13
+
+- **Lineage leaves tie a log that ends to the log that follows** (histor-tlog/2 §3.4). `histor lineage successor`
+  appends, as a log's last leaf, a signed statement naming its successor's origin and keys with a checkpoint the
+  successor signed; after it the log appends nothing. `histor lineage predecessor` appends to the successor the
+  predecessor's final checkpoint with the witness cosignatures verified on it. Both check every signature before
+  issuing, refuse a second leaf of the same kind, and have `--dry-run`. Made for the switch from
+  `histor.modelmarket.dev/log`, forked on 2026-12-08, to `logs.modelmarket.dev/log/v2`.
+
+## 0.14.7 — 2026-12-13
+
+- **A differing signed statement is re-read before it stands.** When a server's signed statement differs from what
+  HISTOR last read and that read is older than the statement's check, the server moves to the front of the remote
+  queue at the hourly statement check. `/api/v1/declared` adds `observedAt`, `issuedAt` and `readBeforeStatement`, and
+  `/declared` says when a reading predates the statement and a new one is queued. On 2026-12-13 servers of HISTOR's
+  own operator showed as differing for half a day on reads two days old while they agreed.
+
+## 0.14.6 — 2026-12-13
+
+- **Choosing the next remote batch no longer ranks the whole queue.** Each batch of 48 ranked every due server by
+  host with its full target row: 27k pages read and 30 MB sorted on disk per batch (0.7 s on 2026-12-13, Postgres at
+  150 % CPU with 44,673 servers overdue). The batch is now drawn from a prefix of the schedule in the same order, widened
+  until it is full, and only the chosen rows are read whole: 77 ms on the same data. The choice is the same row for row
+  (tested against the former query on random queues with a dominant host, host back-offs, delisted and hot servers).
+
+## 0.14.5 — 2026-12-13
+
+- **Remote polling keeps pace with off-host WAL durability.** With `HISTOR_WAL_DURABLE_SLOT` set, a head waits up to
+  three seconds for the off-host receiver. When it did not answer in time, the remote lane treated the batch as a
+  failure and paused for a minute, although the batch's observations were stored and the head was published on the
+  next attempt. On 2026-12-13 that cost half of every hour (90 pauses in three hours) and left 46,642 of 63,787
+  remote servers overdue, so signed declarations were compared with day-old observations. The lane now retries after
+  two seconds, and signs a head at most every `HISTOR_REMOTE_PUBLISH_EVERY_S` (30 s) and when its queue runs dry
+  instead of after every 24-server batch: each head is a witness reservation and a WAL wait.
+- **The WAL gate waits for the flush position, not the insert position.** The insert position also counts WAL of
+  transactions that have not committed, and its last partial page is not flushed even on the primary until something
+  commits, so the receiver could not reach it and the three-second wait timed out whenever a write transaction was
+  open. With `synchronous_commit` on, the flush position covers every committed append; the guarantee is unchanged.
+
 ## 0.14.4 — 2026-12-10
 
 - **Guard HISTOR's signing key against a stale restore.** Set `HISTOR_HEAD_WITNESS_URL` and

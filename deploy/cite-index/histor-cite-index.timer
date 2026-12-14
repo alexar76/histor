@@ -1,0 +1,10 @@
+[Unit]
+Description=HISTOR: rebuild the citation page daily (weekly snapshots on Mondays, monthly Zenodo archives)
+
+[Timer]
+OnCalendar=*-*-* 11:00:00 UTC
+Persistent=true
+AccuracySec=1m
+
+[Install]
+WantedBy=timers.target

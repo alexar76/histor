@@ -29,7 +29,7 @@ import re
 import threading
 import time
 from collections import Counter, defaultdict, deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -45,7 +45,7 @@ from histor.exit_reasons import NODE_RUNTIMES, classify, excerpt
 from histor.extras import extras_diff, tool_extras
 from histor.labels import DIGEST_RULES_REVISION, LabelIssuer
 from histor.launch_profiles import package_launch_defaults
-from histor.logbook import Logbook, utcnow
+from histor.logbook import Logbook, WalDurabilityError, utcnow
 from histor.mcpclient import USER_AGENT, McpReader, Observation
 from histor.packages import (
     SANDBOX_ERROR,
@@ -115,6 +115,8 @@ class Prepared:
     signals: dict[str, Any] | None = None
     # For a server read in MCP 2026-07-28: what it listed to a handshake client right after (_other_revision).
     other_revision: OtherRevision | None = None
+    # Set when the remote schedule was updated in the observation's own transaction (Crawler._settle).
+    scheduled: bool = False
 
 
 PACKAGE_SANDBOX = "package-sandbox"
@@ -372,6 +374,8 @@ class Crawler:
         # Hold through observe, scan and commit: overlapping reads of one endpoint must not
         # commit in reverse order. Packages have their own lane and never take this lock.
         self._remote_lock = threading.Lock()
+        self._remote_published_at = float("-inf")  # time.monotonic() of the remote lane's last signed head
+        self._remote_head_due = False  # the remote lane appended entries it has not yet signed a head over
         self.remote_schedule = RemoteSchedule(store, settings)
         self.remote_running_since: str | None = None
         self.running_since: str | None = None
@@ -539,8 +543,8 @@ class Crawler:
             self.store.db.maintenance()
         return stats
 
-    def _remote_batch(self, targets: list[Target], run_id: int, rulesets: RuleSets, sets: str,
-                      tally: _Tally) -> int:
+    def _remote_batch(self, targets: Iterable[Target], run_id: int, rulesets: RuleSets, sets: str,
+                      tally: _Tally, settled: set[str] | None = None) -> int:
         processed = 0
         if self.robots is not None and not self.robots.loaded:
             self.robots.load(self.store.robots_rows())
@@ -551,32 +555,67 @@ class Crawler:
                     classifications, tally.classify_budget = self._classify(prepared, tally.classify_budget)
                 for item in prepared:
                     # A package failure in the parallel lane must not back off this remote.
-                    status = self._settle(item, run_id, rulesets, scans, scan_failed, sets, classifications, tally)
-                    self.remote_schedule.record(item.target.id, item.observed_at, status)
+                    status = self._settle(item, run_id, rulesets, scans, scan_failed, sets, classifications, tally,
+                                          schedule=True)
+                    if not item.scheduled:
+                        self.remote_schedule.record(item.target.id, item.observed_at, status)
+                    if settled is not None:
+                        settled.add(item.target.id)
                 processed += len(prepared)
         finally:
             if self.robots is not None:
                 self.store.save_robots(self.robots.take_dirty())
         return processed
 
+    def _due_remote(self, limit: int, skip: set[str], in_flight: int = 0) -> tuple[list[Target], bool]:
+        """Up to *limit* due targets not in *skip*, with opt-outs applied; and whether any opt-out was applied.
+        *in_flight* targets of *skip* are still due (taken, not yet recorded), so that many more are asked for."""
+        targets = [t for t in self.remote_schedule.due(self.clock(), limit + in_flight) if t.id not in skip][:limit]
+        opt_out = load_opt_out(self.settings.opt_out, self.settings.opt_out_path)
+        excluded = [t for t in targets if opted_out(t.endpoint, opt_out)]
+        if excluded:
+            # Apply a new opt-out immediately and drain past it, rather than letting these
+            # oldest entries hold the entire queue until the next registry harvest.
+            with self.store.db.transaction() as tx:
+                for target in excluded:
+                    tx.execute("UPDATE targets SET skip_reason=? WHERE id=?", (OPT_OUT, target.id))
+            targets = [t for t in targets if t not in excluded]
+        return targets, bool(excluded)
+
+    def _remote_feed(self, first: list[Target], size: int, settled: set[str], counted: list[int]) -> Iterator[Target]:
+        """The run's targets: *first*, then more due ones whenever the read pool asks, until ``remote_run_s`` has
+        passed or nothing is due. Until 0.14.12 a run was one batch and the next began only after its slowest server
+        answered, so the pool idled on the tail of every batch (2026-12-14: 96 reads took 23 s). Targets already
+        taken in this run are skipped; while it runs, a head is signed every ``remote_publish_every_s``."""
+        started = time.monotonic()
+        taken: set[str] = set()
+        batch = first
+        while batch:
+            for target in batch:
+                taken.add(target.id)
+                counted[0] += 1
+                yield target
+            if time.monotonic() - started >= self.settings.remote_run_s:
+                return
+            if settled and time.monotonic() - self._remote_published_at >= self.settings.remote_publish_every_s:
+                try:
+                    self._publish_remote_head()
+                except WalDurabilityError:
+                    pass  # the head stays due: signed at the end of the run or by the next one
+            # Four batches per query: the queue query was 15 % of the lane thread's time when it ran per batch.
+            batch, _ = self._due_remote(4 * size, taken, len(taken - settled))
+
     def poll_remote(self) -> dict[str, Any] | None:
-        """One short batch from the persistent queue, without registry or sandbox work."""
+        """Read due remote targets from the persistent queue for up to ``remote_run_s``, without registry or
+        sandbox work."""
         if not self._remote_lock.acquire(blocking=False):
             return None
         run_id = None
         stats: dict[str, Any] = {"started_at": self.clock()}
         tally = _Tally(self.settings.classifier_max_per_crawl if self.classifier else 0)
         try:
-            targets = self.remote_schedule.due(self.clock(), min(self.settings.crawl_batch, self.settings.crawl_workers * 2))
-            opt_out = load_opt_out(self.settings.opt_out, self.settings.opt_out_path)
-            excluded = [t for t in targets if opted_out(t.endpoint, opt_out)]
-            if excluded:
-                # Apply a new opt-out immediately and drain past it, rather than letting these
-                # oldest entries hold the entire queue until the next registry harvest.
-                with self.store.db.transaction() as tx:
-                    for target in excluded:
-                        tx.execute("UPDATE targets SET skip_reason=? WHERE id=?", (OPT_OUT, target.id))
-                targets = [t for t in targets if t not in excluded]
+            size = min(self.settings.crawl_batch, self.settings.crawl_workers * 2)
+            targets, excluded = self._due_remote(size, set())
             if not targets:
                 return {"attempted": 0} if excluded else None
             self.remote_running_since = self.clock()
@@ -585,10 +624,17 @@ class Crawler:
                                     (self.remote_running_since,))["id"])
             rulesets = self.scanner.rulesets()
             sets = self._register_rulesets(rulesets)
-            self._remote_batch(targets, run_id, rulesets, sets, tally)
-            stats.update(self._tally_stats(tally), attempted=len(targets))
-            sth = self.logbook.publish_sth()
-            stats["tree_size"] = sth["treeSize"] if sth else 0
+            settled: set[str] = set()
+            counted = [0]
+            self._remote_batch(self._remote_feed(targets, size, settled, counted), run_id, rulesets, sets, tally,
+                               settled)
+            stats.update(self._tally_stats(tally), attempted=counted[0])
+            self._remote_head_due = True
+            if time.monotonic() - self._remote_published_at >= self.settings.remote_publish_every_s:
+                sth = self._publish_remote_head()
+                stats["tree_size"] = sth["treeSize"] if sth else 0
+            else:
+                stats["head_deferred"] = True  # signed by a later batch, or when the queue runs dry
             return stats
         except Exception as exc:
             stats["error"] = f"{type(exc).__name__}: {exc}"[:500]
@@ -601,6 +647,23 @@ class Crawler:
                     tx.execute("UPDATE runs SET finished_at=?, stats=? WHERE id=?",
                                (stats["finished_at"], dumps(stats), run_id))
             self.remote_running_since = None
+            self._remote_lock.release()
+
+    def _publish_remote_head(self) -> dict[str, Any] | None:
+        """Sign a head over what the remote lane appended. A WalDurabilityError leaves the head due: the entries are
+        stored and the next attempt publishes them."""
+        sth = self.logbook.publish_sth()
+        self._remote_published_at = time.monotonic()
+        self._remote_head_due = False
+        return sth
+
+    def flush_remote_head(self) -> dict[str, Any] | None:
+        """Publish a head the remote lane deferred, when its queue has run dry."""
+        if not self._remote_head_due or not self._remote_lock.acquire(blocking=False):
+            return None
+        try:
+            return self._publish_remote_head()
+        finally:
             self._remote_lock.release()
 
     def _read_declaration_files(self, urls: dict[str, dict[str, Any] | None]) -> dict[str, tuple[Any, ...]]:
@@ -703,7 +766,30 @@ class Crawler:
         files = self._read_declaration_files(pointing)
         with self._declarations_lock:
             result = self.store.refresh_declarations(rows, files, self.clock())
+        queued = self.recheck_differing_doors()
+        if queued:
+            result = {**result, "recheckQueued": queued}
         return {**result, "registryUpdates": taken} if taken else result
+
+    def recheck_differing_doors(self) -> int:
+        """Re-read before reporting: a server whose signed statement differs from what HISTOR last read, and whose
+        last read is older than the check of that statement, is moved to the front of the remote queue. Its
+        difference then stands only once a read made after the statement confirms it. On 2026-12-13 our doors
+        showed as differing for half a day because their reads were two days old, while the doors agreed."""
+        from histor.pages import verified_rows  # the page's own definition of "agrees"
+
+        now = self.clock()
+        stale = [row["id"] for row in verified_rows(self.store.signed_declarations())
+                 if not row["agrees"] and row.get("declared") and row.get("checkedAt")
+                 and str(row.get("last_ok") or "") < str(row["checkedAt"])]
+        if not stale:
+            return 0
+        moved = 0
+        with self.store.db.transaction() as tx:
+            for target_id in stale:
+                moved += len(tx.execute("UPDATE remote_schedule SET next_due=? WHERE target_id=? AND next_due>? "
+                                        "RETURNING target_id", (now, target_id, now)))
+        return moved
 
     def take_registry_updates(self) -> int:
         """Apply what the mirror just stored, right after it stored it. Waiting for the hourly declaration read
@@ -1280,7 +1366,8 @@ class Crawler:
         return out
 
     def _settle(self, item: Prepared, run_id: int, rulesets: RuleSets, scans: dict[str, dict[str, Any]],
-                scan_failed: set[str], sets: str, classifications: dict[str, dict[str, Any]], tally: _Tally) -> str:
+                scan_failed: set[str], sets: str, classifications: dict[str, dict[str, Any]], tally: _Tally,
+                schedule: bool = False) -> str:
         """Record one observation. One target must never take the crawl down: whatever a stranger's
         server made us do, it is recorded against that target and the crawl moves on."""
         with tally.lock:
@@ -1301,8 +1388,13 @@ class Crawler:
                 tally.internal["scan-failed"] += 1
             self._commit_internal(item, run_id, "the WARDEN sidecar failed on this tool set")
             return "internal-error"
+        in_tx = None
+        if schedule:
+            def in_tx(tx: Any) -> None:
+                self.remote_schedule.record_in(tx, item.target.id, item.observed_at, item.obs.status)
         try:
-            result = self._commit(item, run_id, rulesets, scans, sets, classifications)
+            result = self._commit(item, run_id, rulesets, scans, sets, classifications, in_tx)
+            item.scheduled = in_tx is not None
         except Exception as exc:  # noqa: BLE001
             log.exception("commit failed for target %s", item.target.id)
             with tally.lock:
@@ -1525,7 +1617,10 @@ class Crawler:
     # -- per-target commit -----------------------------------------------------------
 
     def _commit(self, p: Prepared, run_id: int, rulesets: RuleSets, scans: dict[str, dict[str, Any]],
-                sets: str, classifications: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+                sets: str, classifications: dict[str, dict[str, Any]] | None = None,
+                in_tx: Callable[[Any], None] | None = None) -> dict[str, Any]:
+        """Store one observation and its labels in one transaction; *in_tx* runs last inside it (the remote
+        schedule's update, so a read costs one commit instead of two)."""
         issued_at = self.clock()
         labels: list[str] = []
         changed = 0
@@ -1613,6 +1708,8 @@ class Crawler:
                     ))
                     update["failure_reported"] = 1
                 self._update_target(tx, t.id, update)
+                if in_tx is not None:
+                    in_tx(tx)
                 return {"labels": labels, "changed": 0}
 
             if p.subject_error is not None:
@@ -1656,6 +1753,8 @@ class Crawler:
                         scan_sets=None,
                     )
                 self._update_target(tx, t.id, update)
+                if in_tx is not None:
+                    in_tx(tx)
                 return {"labels": labels, "changed": changed, "classified": 0}
 
             assert subject is not None
@@ -1765,6 +1864,8 @@ class Crawler:
             if new_subject:
                 update["unchanged_since"] = p.observed_at
             self._update_target(tx, t.id, update)
+            if in_tx is not None:
+                in_tx(tx)
         return {"labels": labels, "changed": changed, "classified": classified}
 
     @staticmethod

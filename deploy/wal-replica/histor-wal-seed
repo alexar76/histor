@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+
+root=/srv/histor-wal-replica
+. /etc/histor-wal-replica/image.conf
+test ! -e "$root/pgdata"
+stage=$(mktemp -d "$root/seed.XXXXXXXX")
+trap 'rmdir "$stage" 2>/dev/null || true' EXIT
+chown 70:70 "$stage"
+
+docker run --rm --pull never --network host --user 70:70 \
+    --mount "type=bind,src=$stage,dst=/var/lib/postgresql/data" \
+    --mount type=bind,src=/etc/histor-wal-replica/pgpass,dst=/run/histor-wal-pgpass,readonly \
+    --entrypoint pg_basebackup "$HISTOR_WAL_REPLICA_IMAGE" \
+    --dbname 'host=127.0.0.1 port=15432 user=histor_wal_receiver dbname=replication passfile=/run/histor-wal-pgpass application_name=histor-wal-standby connect_timeout=10' \
+    --pgdata /var/lib/postgresql/data --write-recovery-conf --slot histor_wal_replica \
+    --wal-method stream --checkpoint spread --max-rate 40M --progress --no-password
+
+test -f "$stage/standby.signal"
+grep -q 'passfile=/run/histor-wal-pgpass' "$stage/postgresql.auto.conf"
+docker run --rm --pull never --network none --user 70:70 \
+    --mount "type=bind,src=$stage,dst=/var/lib/postgresql/data,readonly" \
+    --entrypoint pg_verifybackup "$HISTOR_WAL_REPLICA_IMAGE" /var/lib/postgresql/data
+mv -T -- "$stage" "$root/pgdata"

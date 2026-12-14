@@ -65,9 +65,24 @@
       checkpoint proves that our key signed it, even when the current log cannot extend it.
       For a re-appended label, retain its original proof and verify any replacement proof separately
       against the head it names.</p>
-    <p>We are preparing a separate origin and signing key. We will publish its verification details here
-      when they are available. The next log will have its own trust anchor. Its checkpoints cannot serve
-      as consistency proofs for the old origin.</p>
+    <p>Use the <a href="#successor">successor’s verification details</a> to configure a separate trust
+      anchor for HISTOR log v2. Keep the saved verifier state for the original origin.</p>
+  </section>
+
+  <section aria-labelledby="successor">
+    <h2 id="successor">Successor log</h2>
+    <p>HISTOR log v2 started on 11 December 2026 with a new origin and an Ed25519 key. We verified
+      the signature and recomputed the Merkle root of its first checkpoint from the public tiles.</p>
+    <dl>
+      <dt>Origin</dt>
+      <dd><code>logs.modelmarket.dev/log/v2</code></dd>
+      <dt>Ed25519 vkey (type 0x01)</dt>
+      <dd><code>logs.modelmarket.dev/log/v2+029c1018+AX82UMMn49ALancRfpcUuCmmwbQqNkw4QgrjY6PgutHE</code></dd>
+      <dt>Checkpoint endpoint</dt>
+      <dd><a href="https://logs.modelmarket.dev/log/v2/checkpoint">https://logs.modelmarket.dev/log/v2/checkpoint</a></dd>
+      <dt>First checkpoint</dt>
+      <dd>Tree size 3. Merkle root <code>abQ2I6Ds5R4oY3TRaFUB0hcGio3i4CLuFnXOFkOPXXE=</code> (base64).</dd>
+    </dl>
   </section>
 
   <section aria-labelledby="evidence">
@@ -86,9 +101,27 @@
   <section aria-labelledby="followup">
     <h2 id="followup">Operational changes</h2>
     <p>We disabled the old service’s automatic start and the copy script’s access to the new host.
-      The two histories and the recovery evidence are being retained. Before switching to a new
-      origin, we will verify its first checkpoint and the independent witness signatures that
-      clients will rely on.</p>
+      The two histories and the recovery evidence are being retained. Before switching clients
+      to the new origin, we will verify the external witness signatures they will rely on.</p>
+    <p>Since 06:57 UTC on 10 December, HISTOR no longer signs a new public head on its own. It first
+      sends the proposed head to an independent head witness on a separate host, with its own storage
+      and its own key, and signs only after the witness has reserved that root. The witness accepts only
+      a head that extends the last one it reserved, so a second machine started from a copy of the
+      database and key, as on 8 December, cannot get a head of its own history reserved. In a test,
+      a restored older database, key and marker failed at startup. If the witness cannot be reached,
+      no new head is signed. The protection holds as long as the witness’s state stays out of log
+      restores and the retired signer stays disabled.</p>
+    <p>On 11 December we added a physical PostgreSQL standby on a separate server and hosting network.
+      HISTOR now waits for the standby to confirm that the WAL containing the signed head is on disk
+      before publishing it. We verified that the initial archive transfer and the live WAL stream
+      each resumed after a disconnect.</p>
+    <p>The migration guide covers cutover, rollback and recovery with the independent witness and
+      the standby. Read it in
+      <a href="migration-guide/" hreflang="en" lang="en">English</a>,
+      <a href="migration-guide/ru.html" hreflang="ru" lang="ru">Русский</a>,
+      <a href="migration-guide/es.html" hreflang="es" lang="es">Español</a>,
+      <a href="migration-guide/fr.html" hreflang="fr" lang="fr">Français</a> or
+      <a href="migration-guide/zh.html" hreflang="zh-Hans" lang="zh-Hans">简体中文</a>.</p>
   </section>
 </main>
 </body>

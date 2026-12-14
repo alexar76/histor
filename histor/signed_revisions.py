@@ -26,6 +26,7 @@ from histor.db import Tx
 from histor.logbook import sign_document, utcnow
 from histor.mcpclient import USER_AGENT
 from histor.netguard import BlockedAddress, resolve_public
+from histor.tls import client_context
 from histor.store import Store, dumps
 
 log = logging.getLogger("histor.signed_revisions")
@@ -116,7 +117,7 @@ def _fetch_bytes(url: str, *, max_bytes: int, allow_private: bool = False,
     extensions = {"sni_hostname": pinned.sni_hostname} if pinned.sni_hostname else {}
     try:
         with httpx.Client(timeout=httpx.Timeout(FETCH_TIMEOUT_S, connect=min(FETCH_TIMEOUT_S, 5.0)),
-                          follow_redirects=False, transport=transport) as client:
+                          follow_redirects=False, transport=transport, verify=client_context()) as client:
             request = client.build_request("GET", pinned.url, headers=headers, extensions=extensions)
             response = client.send(request, stream=True)
             try:

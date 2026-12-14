@@ -1,0 +1,8 @@
+[Unit]
+Description=Submit HISTOR log v2 checkpoints to configured witnesses
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/histor-log-v2/witness-push.sh

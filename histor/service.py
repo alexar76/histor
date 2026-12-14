@@ -22,7 +22,7 @@ from histor.delivery_links import DeliveryLinks
 from histor.head_guard import HeadGuard, HeadGuardError
 from histor.keys import KeyMismatch, bind_key_to_log, checkpoint_mldsa44_seed, issuer_key, load_or_create_seed
 from histor.labels import LabelIssuer
-from histor.logbook import Logbook
+from histor.logbook import Logbook, WalDurabilityError, require_durable_wal
 from histor.migrations import apply_migrations
 from histor.receipts import ReceiptLog
 from histor.scanner import Scanner
@@ -114,10 +114,21 @@ def build(settings: Settings, *, crawler_kwargs: dict | None = None, backend: Ba
     store = Store(backend)
     try:
         guard = _head_guard(settings, store)
+        wal_slot = settings.wal_durable_slot
+        recorded_slot = store.get_meta("wal_durable_slot")
+        if recorded_slot is not None and recorded_slot != wal_slot:
+            raise WalDurabilityError("this log requires its configured off-host WAL slot")
+        if wal_slot and (store.backend_type != "postgresql" or guard is None):
+            raise WalDurabilityError("off-host WAL durability requires PostgreSQL and an independent head witness")
         # A missing key is created only for an empty log; otherwise it is an operator's mistake to fix.
         key = issuer_key(settings.issuer_key_path, create=store.tree_size() == 0)
         bind_key_to_log(store, key, settings.head_marker_path)
-        logbook = Logbook(store, key, settings.head_marker_path, head_guard=guard)
+        logbook = Logbook(store, key, settings.head_marker_path, head_guard=guard, wal_durable_slot=wal_slot)
+        if serving and wal_slot and recorded_slot is None:
+            with backend.transaction() as tx:
+                tx.lock_log()
+                require_durable_wal(tx, wal_slot)
+            store.set_meta_value("wal_durable_slot", wal_slot)
         if serving and guard is not None:
             logbook.publish_sth(check_existing=True)
             store.set_meta_value("head_witness_vkey", settings.head_witness_vkey)
@@ -191,6 +202,9 @@ def crawl_in_background(services: Services, *, include_remote: bool = True) -> b
     return True
 
 
+WAL_RETRY_WAIT_S = 2.0
+
+
 def remote_worker(services: Services, *, idle_wait: float = 30.0) -> None:
     """Drain due remote work without waiting for the daily package run or its scheduler tick."""
     while not services.stop.is_set():
@@ -200,6 +214,15 @@ def remote_worker(services: Services, *, idle_wait: float = 30.0) -> None:
             services.remote_error = None
             if result is not None:
                 wait = 0.1  # another batch may already be due; no multi-minute queue stall
+            else:
+                services.crawler.flush_remote_head()  # the queue ran dry: sign what the lane deferred
+        except WalDurabilityError as exc:
+            # The batch's observations are committed and its head is staged or still due: only the off-host
+            # receiver was slower than the publication wait. Retry soon; a minute's pause halved remote polling
+            # (2026-12-13: 90 such pauses in three hours, the queue 46,642 targets overdue).
+            services.remote_error = f"{type(exc).__name__}: {exc}"[:500]
+            log.warning("remote polling: %s; the head is published on the next attempt", exc)
+            wait = WAL_RETRY_WAIT_S
         except Exception as exc:  # noqa: BLE001 - retry infrastructure failures, without spinning
             services.remote_error = f"{type(exc).__name__}: {exc}"[:500]
             log.exception("remote polling failed")

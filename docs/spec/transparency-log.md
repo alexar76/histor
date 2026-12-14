@@ -58,7 +58,7 @@ Labels (§3) are signed differently: as W3C Verifiable Credentials 2.0 with a Da
 
 A leaf is one **label**: an AWR/2 `VerificationVerdict` under the MCP Trust Label profile MTL/1, issued by the log's key, whose subject is an MCP Server Descriptor (server identity + tool-set digest) and whose `method` is one of the four MTL/1 methods (`tool-set-observation`, `tool-set-continuity`, `pattern-match`, `name-threat-match`). The label document is served, immutable, at `GET /api/v1/labels/<id>` with media type `application/vc`.
 
-The log MUST append every label it issues, in issue order, and MUST NOT append anything that is not a label it issued. Leaf index 0 is the first label ever issued.
+The log MUST append every label it issues, in issue order, and MUST NOT append anything that is not a label it issued, except the two lineage leaves of §3.4. Leaf index 0 is the first label ever issued.
 
 ### 3.2 Leaf input and leaf hash
 
@@ -73,6 +73,21 @@ as RFC 9162 §2.1.1 prescribes for leaves. Because the input is the served docum
 ### 3.3 The label digest
 
 Each label also has a **digest**, `canonical_sri(label)`: the Subresource-Integrity encoding (`sha256-<base64>`) of SHA-256 over the same canonical bytes. The log indexes labels by it (`GET /api/v1/log/entries` returns it next to `leaf_index`). The leaf hash and the digest are two encodings of a hash over the same bytes, differing only in the `0x00` domain-separation prefix the tree uses; a verifier MUST NOT confuse the two.
+
+### 3.4 Lineage leaves: successor and predecessor
+
+A log that ends — because its history forked, as the public instance's did on 2026-12-08, or because its operator replaces it — is tied to the log that follows by two leaves. Each is an AWR/2 `VerificationVerdict` issued by its own log's key, like a label, and becomes a leaf, is served at `GET /api/v1/labels/<id>`, is listed by `GET /api/v1/log/entries` (with `target_id` null) and is proven exactly as §3.2–§4.5 describe. It is not an MTL/1 label: its `type` adds `HistorLogLineage` instead of the label type, and its subject carries `historLineage` instead of `mcpTrustLabel`.
+
+| `method.id` | Appended to | `historLineage.checkpoint` is |
+|---|---|---|
+| `urn:histor:tlog:2:method:successor-log` | the log that ends, as its **last** leaf | a checkpoint of the successor, signed by the successor's key |
+| `urn:histor:tlog:2:method:predecessor-log` | the successor | the predecessor's final checkpoint, the one over its successor leaf, with witness cosignatures |
+
+- `credentialSubject.verifiedWork` = `{"id": "https://<other origin>", "digestSRI": <SRI of SHA-256 over the other checkpoint's note text>}`, the note text being the origin, size and root lines (§4.3), whatever lines sign it. `verdict` is `pass`: the issuer verified the other log's signature on that checkpoint.
+- `historLineage`: `relation` (`successor` or `predecessor`), `observedAt` (when it was verified), `log.origin`, `log.vkeys` (the other log's verifier keys, its Ed25519 key first; the signature was checked with that one), `checkpoint.treeSize`, `checkpoint.rootHash` (base64), `checkpoint.note` (the whole signed note as received), `scope` (what the leaf claims, in words). A predecessor leaf also lists `cosigners`: each witness (`name`, `keyId`, `keyType`, `time`) whose cosignature on that checkpoint verified under a key the successor's operator configured. A configured witness whose line did not verify stops the issue; lines under keys nobody configured are not listed.
+- A log has at most one leaf of each relation. After its successor leaf a log MUST NOT append anything: the head over that leaf is its final head. It keeps serving its checkpoint, proofs and tiles, and witnesses can keep cosigning that size.
+
+A reader crossing from the new log to the old one takes the predecessor leaf, verifies the final checkpoint in it under the predecessor's key and witnesses of its own choosing, and checks in the old log that the leaf before that head is the successor leaf naming the new log's origin and key. The two leaves are signed by different keys, so neither log can claim the other alone. The reference implementation is `histor lineage successor|predecessor` (`histor/lineage.py`).
 
 ## 4. The tree and its signed head
 

@@ -45,6 +45,7 @@ import httpx
 
 from histor.mcpclient import MAX_TOOLS, USER_AGENT
 from histor.netguard import BlockedAddress, resolve_public
+from histor.tls import client_context
 
 PUBLISHER_PROVIDED = "io.modelcontextprotocol.registry/publisher-provided"
 FIELD = "dev.modelmarket.histor/tool-sets"
@@ -235,7 +236,7 @@ class DeclarationFetcher:
         extensions = {"sni_hostname": pinned.sni_hostname} if pinned.sni_hostname else {}
         try:
             with httpx.Client(timeout=httpx.Timeout(self.timeout, connect=min(self.timeout, 5.0)),
-                              follow_redirects=False, transport=self.transport) as client:
+                              follow_redirects=False, transport=self.transport, verify=client_context()) as client:
                 request = client.build_request("GET", pinned.url, headers=headers, extensions=extensions)
                 response = client.send(request, stream=True)
                 try:

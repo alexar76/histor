@@ -35,6 +35,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from histor.netguard import BlockedAddress, resolve_public
+from histor.tls import client_context
 
 AGENT = "histor"
 MAX_BYTES = 512 * 1024
@@ -177,7 +178,7 @@ class Fetcher:
         url = f"{origin}/robots.txt"
         try:
             with httpx.Client(timeout=httpx.Timeout(self.timeout, connect=min(self.timeout, 10.0)),
-                              follow_redirects=False, transport=self.transport,
+                              follow_redirects=False, transport=self.transport, verify=client_context(),
                               # identity: a small text file, and no compressed body to inflate past the cap
                               headers={"User-Agent": self.user_agent, "Accept-Encoding": "identity"}) as client:
                 for _hop in range(MAX_REDIRECTS + 1):

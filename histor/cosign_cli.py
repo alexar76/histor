@@ -57,8 +57,10 @@ import argparse
 import base64
 import json
 import os
+import sqlite3
 import sys
 import time
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -87,6 +89,35 @@ class RateLimited(Exception):
     def __init__(self, retry_after: int, text: str):
         super().__init__(text)
         self.retry_after = retry_after
+
+
+class BudgetExhausted(Exception):
+    """The local budget is exhausted before sending this request."""
+
+
+@dataclass(frozen=True)
+class RequestBudget:
+    path: Path
+    max_qpd: int
+
+    def claim(self, origin: str, target_url: str) -> None:
+        """Persist a request before dispatch, including retries and failed connections."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.path, timeout=15)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS requests "
+                "(origin TEXT NOT NULL, target TEXT NOT NULL, sent REAL NOT NULL)"
+            )
+            db.execute("CREATE INDEX IF NOT EXISTS requests_by_target ON requests(origin, target, sent)")
+            now = time.time()
+            db.execute("DELETE FROM requests WHERE sent <= ?", (now - 86400,))
+            used = db.execute(
+                "SELECT count(*) FROM requests WHERE origin=? AND target=?", (origin, target_url)
+            ).fetchone()[0]
+            if used >= self.max_qpd:
+                raise BudgetExhausted
+            db.execute("INSERT INTO requests VALUES (?, ?, ?)", (origin, target_url, now))
 
 
 def retry_after_seconds(value: str | None) -> int:
@@ -137,7 +168,7 @@ def load_witnesses(path: Path) -> list[WitnessTarget]:
 
 
 def submit_one(http: httpx.Client, log: str, note_text: str, target: WitnessTarget,
-               old: int) -> tuple[int, list[str], str]:
+               old: int, *, budget: RequestBudget | None = None) -> tuple[int, list[str], str]:
     """Returns (new size the witness holds, cosignature lines to keep, problem or "")."""
     note = parse_note(note_text)
     cp = parse_checkpoint_text(note.text)
@@ -151,6 +182,8 @@ def submit_one(http: httpx.Client, log: str, note_text: str, target: WitnessTarg
             r.raise_for_status()
             proof = [base64.b64encode(bytes.fromhex(h)).decode() for h in r.json()["proof"]]
         body = f"old {old}\n" + "".join(f"{h}\n" for h in proof) + "\n" + note_text
+        if budget is not None:
+            budget.claim(cp.origin, target.url)
         resp = http.post(f"{target.url}/add-checkpoint", content=body.encode(),
                          headers={"Content-Type": "text/plain; charset=utf-8"})
         if resp.status_code == 409 and attempt == 0:
@@ -198,7 +231,14 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--submit-to-log", action="store_true", help="store the cosignature lines in the log")
     ap.add_argument("--operator-token-env", default="HISTOR_OPERATOR_TOKEN")
     ap.add_argument("--timeout", type=float, default=30.0)
+    ap.add_argument("--budget-db", type=Path, help="persistent SQLite budget shared by scheduled and manual runs")
+    ap.add_argument("--max-qpd", type=int, help="maximum add-checkpoint requests per witness in any 24 hours")
     args = ap.parse_args(argv)
+    if (args.budget_db is None) != (args.max_qpd is None):
+        ap.error("--budget-db and --max-qpd must be supplied together")
+    if args.max_qpd is not None and not 1 <= args.max_qpd < 2**31:
+        ap.error("--max-qpd must be between 1 and 2147483647")
+    budget = RequestBudget(args.budget_db, args.max_qpd) if args.budget_db and args.max_qpd else None
 
     targets = [WitnessTarget(url=w.rstrip("/")) for w in args.witness]
     if args.witnesses_file:
@@ -246,7 +286,12 @@ def main(argv: list[str]) -> int:
             if target.min_interval:
                 state[asked] = now
             try:
-                new_size, kept, problem = submit_one(http, log, note_text, target, int(state.get(target.url, 0)))
+                new_size, kept, problem = submit_one(
+                    http, log, note_text, target, int(state.get(target.url, 0)), budget=budget,
+                )
+            except BudgetExhausted:
+                print(f"{label}: local 24-hour request budget exhausted", file=sys.stderr)
+                continue
             except RateLimited as exc:
                 state[hold] = now + exc.retry_after
                 print(f"{label}: 429 ({exc}); not asked for {exc.retry_after // 60} min", file=sys.stderr)

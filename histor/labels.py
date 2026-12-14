@@ -52,7 +52,9 @@ METHOD_NAMES = {
     CONTINUITY: "MTL/1 tool-set continuity",
     NAME_THREAT: "MTL/1 name and coordinate threat match (ARGUS WARDEN built-in records)",
 }
-SHORT = {OBSERVATION: "observation", PATTERN_SCAN: "pattern-scan", CONTINUITY: "continuity", NAME_THREAT: "name-threat"}
+SHORT = {OBSERVATION: "observation", PATTERN_SCAN: "pattern-scan", CONTINUITY: "continuity", NAME_THREAT: "name-threat",
+         # histor-tlog/2 §3.4 lineage leaves (histor.lineage): not labels, but listed by the same endpoints.
+         "urn:histor:tlog:2:method:successor-log": "successor", "urn:histor:tlog:2:method:predecessor-log": "predecessor"}
 ALLOWED_VERDICTS = {
     OBSERVATION: {"pass", "inconclusive"},
     PATTERN_SCAN: {"pass", "inconclusive"},

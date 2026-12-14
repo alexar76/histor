@@ -1,0 +1,12 @@
+[Unit]
+Description=Reverse SSH tunnel for the HISTOR log v2 PostgreSQL standby
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/ssh -NT -i /opt/histor-log-v2/wal-tunnel -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/opt/histor-log-v2/wal-known-hosts -o ExitOnForwardFailure=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -R 127.0.0.1:16432:127.0.0.1:15433 histor-log-v2-tunnel@108.165.236.84
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

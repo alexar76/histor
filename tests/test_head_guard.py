@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 
 import httpx
@@ -12,6 +13,7 @@ from histor.checkpoint import COSIGNATURE_V1_TYPE, LOG_KEY_TYPE, origin_hash, si
 from histor.db import open_backend
 from histor.head_guard import HeadGuard, HeadGuardError
 from histor.keys import KeyMismatch, write_head_marker
+from histor.logbook import PENDING_DURABLE_STH, WalDurabilityError
 from histor.migrations import apply_migrations
 from histor.service import build
 from histor.store import Store
@@ -138,6 +140,56 @@ def test_a_witness_older_than_the_last_published_head_is_refused(settings, indep
         build(guarded, serving=True)
 
 
+def test_wal_must_be_durable_before_the_witness_reserves_a_new_head(settings, independent_witness, monkeypatch):
+    guarded, witness, guard, bootstrap, _ = independent_witness
+    bootstrap(0, merkle.EMPTY_ROOT.hex())
+    service = build(guarded, serving=True)
+    append(service, "first")
+    first = service.logbook.publish_sth()
+
+    def offline(tx, slot):
+        assert slot == "test_slot"
+        raise WalDurabilityError("receiver is offline")
+
+    monkeypatch.setattr("histor.logbook.require_durable_wal", offline)
+    service.logbook.wal_durable_slot = "test_slot"
+    assert service.logbook.publish_sth() == first
+    append(service, "pending")
+    with pytest.raises(WalDurabilityError, match="receiver is offline"):
+        service.logbook.publish_sth()
+    assert service.store.latest_sth() == first
+    assert witness.state(guard.origin)["tree_size"] == 1
+    service.close()
+
+
+def test_a_staged_signature_waits_for_off_host_wal_before_publication(settings, independent_witness, monkeypatch):
+    guarded, witness, guard, bootstrap, _ = independent_witness
+    bootstrap(0, merkle.EMPTY_ROOT.hex())
+    service = build(guarded, serving=True)
+    append(service, "first")
+    first = service.logbook.publish_sth()
+
+    def offline_after_signing(tx, slot):
+        if service.store.get_meta(PENDING_DURABLE_STH):
+            raise WalDurabilityError("signature WAL not yet durable")
+
+    monkeypatch.setattr("histor.logbook.require_durable_wal", offline_after_signing)
+    service.logbook.wal_durable_slot = "test_slot"
+    append(service, "next")
+    with pytest.raises(WalDurabilityError, match="signature WAL not yet durable"):
+        service.logbook.publish_sth(timestamp="2026-12-11T08:00:00Z")
+    pending = json.loads(service.store.get_meta(PENDING_DURABLE_STH))
+    assert pending["treeSize"] == 2
+    assert service.store.latest_sth() == first
+    assert witness.state(guard.origin)["tree_size"] == 2
+
+    monkeypatch.setattr("histor.logbook.require_durable_wal", lambda tx, slot: None)
+    assert service.logbook.publish_sth(timestamp="2026-12-11T08:01:00Z") == pending
+    assert service.store.latest_sth() == pending
+    assert service.store.get_meta(PENDING_DURABLE_STH) is None
+    service.close()
+
+
 def test_a_concurrent_reservation_wins_before_the_public_issuer_signs(settings, independent_witness, monkeypatch):
     guarded, witness, guard, bootstrap, faults = independent_witness
     bootstrap(0, merkle.EMPTY_ROOT.hex())
@@ -192,3 +244,29 @@ def test_standalone_witness_persists_its_checkpoint_across_restart(tmp_path, mon
         assert response.headers["cache-control"] == "no-store"
         assert checkpoint in response.text
         assert restarted.post("/witness/v1/add-checkpoint", content=f"old 0\n\n{checkpoint}").status_code == 409
+
+
+def test_durable_wal_waits_for_the_flush_position_not_the_insert_position():
+    """The insert position counts WAL of uncommitted transactions, which the receiver cannot have; waiting on it
+    made every remote polling run fail from 2026-12-11 to 2026-12-13. Committed appends are covered by the flush
+    position (synchronous_commit on)."""
+    from histor.logbook import require_durable_wal
+
+    class FakeTx:
+        def __init__(self):
+            self.sql = []
+
+        def execute(self, sql, params=()):
+            self.sql.append(sql)
+
+        def one(self, sql, params=()):
+            self.sql.append(sql)
+            if "AS lsn" in sql:
+                return {"lsn": "6A/10"}
+            return {"?column?": 1}
+
+    tx = FakeTx()
+    require_durable_wal(tx, "histor_wal_replica", wait_s=0.1)
+    assert "pg_current_wal_flush_lsn()" in tx.sql[0]
+    assert "insert_lsn" not in " ".join(tx.sql)
+

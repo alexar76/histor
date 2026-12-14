@@ -38,6 +38,7 @@ import httpx
 
 from histor import __version__
 from histor.netguard import BlockedAddress, PinnedTarget, resolve_public
+from histor.tls import client_context
 from histor.untrusted import TooDeep, loads_cut
 
 PROTOCOL_VERSION = "2025-06-18"
@@ -234,6 +235,7 @@ class McpReader:
             timeout=httpx.Timeout(self.timeout, connect=min(self.timeout, 10.0)),
             follow_redirects=False,
             transport=self._transport,
+            verify=client_context(),
             headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip, deflate"},
         )
 
@@ -496,29 +498,37 @@ class McpReader:
     def _read_sse(cls, response: httpx.Response, want_id: int, decoder: _Decoder, deadline: _Deadline,
                   budget: int) -> tuple[Any, int]:
         total = 0
-        buffer = b""
+        # A bytearray grows and drops its front in place, and the search for a line end resumes where the last one
+        # stopped. Until 0.14.11 every chunk re-scanned the whole pending line byte by byte in Python and copied it:
+        # a large tools/list sent as one `data:` line in small chunks was quadratic under the GIL. On 2026-12-14
+        # one such read held the GIL for 87 % of 30 s and stalled every other read of the remote lane.
+        buffer = bytearray()
+        scanned = 0  # buffer[:scanned] holds no CR or LF
         data: list[bytes] = []
 
         def lines(final: bool):
-            nonlocal buffer
+            nonlocal scanned
             while True:
-                cut = -1
-                for i, byte in enumerate(buffer):
-                    if byte in (10, 13):
-                        cut = i
-                        break
+                lf = buffer.find(b"\n", scanned)
+                cr = buffer.find(b"\r", scanned, lf if lf >= 0 else len(buffer))
+                cut = cr if cr >= 0 else lf
                 if cut < 0:
+                    scanned = len(buffer)
                     if len(buffer) > MAX_SSE_LINE:
                         raise _Stop("too-large", f"an event-stream line exceeded {MAX_SSE_LINE} bytes")
                     if final and buffer:
-                        line, buffer = buffer, b""
+                        line = bytes(buffer)
+                        buffer.clear()
+                        scanned = 0
                         yield line
                     return
                 if buffer[cut] == 13 and cut == len(buffer) - 1 and not final:
+                    scanned = cut
                     return  # a CR at the edge of a chunk may be the first half of CRLF
-                line = buffer[:cut]
+                line = bytes(buffer[:cut])
                 step = 2 if buffer[cut] == 13 and buffer[cut + 1 : cut + 2] == b"\n" else 1
-                buffer = buffer[cut + step :]
+                del buffer[: cut + step]
+                scanned = 0
                 yield line
 
         def event(line: bytes) -> Any:
@@ -539,7 +549,7 @@ class McpReader:
 
         for chunk in cls._decoded(response, decoder, deadline, budget, "event stream"):
             total += len(chunk)
-            buffer += chunk
+            buffer.extend(chunk)
             for line in lines(final=False):
                 found = event(line)
                 if found is not None:

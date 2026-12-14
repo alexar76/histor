@@ -253,8 +253,11 @@ The id is the one HISTOR gives the same name and endpoint, so the link works onc
 last check passed, publisher by publisher, each with whether the signed contract digest is the tool set HISTOR reads
 now; then the unsigned declarations, counted per publisher. `GET /api/v1/declared` is the same list as JSON
 (`type` `histor.declared-index/v1`; `signed[]` with `agrees`, `declaredToolSetDigest`, `observedToolSetDigest`,
-`keyDomain`, `checkedAt`, `statement`; `unsigned[]` with `agrees`, `sets`, `since`). It records what was declared and
-what was read; it does not rate a server.
+`keyDomain`, `checkedAt`, `statement`, `observedAt` (HISTOR's last successful read), `issuedAt` and
+`readBeforeStatement`; `unsigned[]` with `agrees`, `sets`, `since`). It records what was declared and what was read;
+it does not rate a server. A difference is confirmed by a fresh read: when a statement differs and HISTOR's last read
+of the server is older than the statement's check, the server goes to the front of the remote queue, and while the
+read predates the statement (`readBeforeStatement`) the page says that a new reading is queued.
 
 ## Publisher pages and the week in numbers
 

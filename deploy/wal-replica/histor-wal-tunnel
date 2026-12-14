@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+
+postgres_address() {
+    docker inspect --format '{{with index .NetworkSettings.Networks "histor_default"}}{{.IPAddress}}{{end}}' \
+        histor-histor-postgres-1
+}
+
+address=$(postgres_address)
+test -n "$address"
+
+ssh -NT \
+    -i /etc/histor-wal-primary/tunnel-key \
+    -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+    -o UserKnownHostsFile=/etc/histor-wal-primary/known_hosts \
+    -o ExitOnForwardFailure=yes -o ConnectTimeout=10 \
+    -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+    -R "127.0.0.1:15432:$address:5432" "histor-wal-tunnel@$HISTOR_WAL_REPLICA_HOST" &
+tunnel=$!
+trap 'kill "$tunnel" 2>/dev/null || true' EXIT
+trap 'exit 0' INT TERM
+
+while kill -0 "$tunnel" 2>/dev/null; do
+    sleep 10
+    if [ "$(postgres_address)" != "$address" ]; then
+        echo "HISTOR PostgreSQL changed address; reconnecting the WAL tunnel" >&2
+        exit 1
+    fi
+done
+wait "$tunnel"

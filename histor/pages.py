@@ -77,10 +77,15 @@ def verified_rows(signed: list[dict[str, Any]]) -> list[dict[str, Any]]:
         digests = in_force.get("toolSetDigest") if isinstance(in_force.get("toolSetDigest"), dict) else {}
         key = in_force.get("key") if isinstance(in_force.get("key"), dict) else {}
         declared = digests.get("contract")
+        read_at, issued = row.get("last_ok"), in_force.get("issuedAt")
         out.append({**row, "checkedAt": statement.get("checkedAt"), "format": in_force.get("format"),
-                    "statementVersion": in_force.get("version"), "issuedAt": in_force.get("issuedAt"),
+                    "statementVersion": in_force.get("version"), "issuedAt": issued,
                     "keyDomain": key.get("domain"), "keyAlg": key.get("alg"), "declared": declared,
-                    "agrees": bool(declared) and declared == row.get("current_toolset")})
+                    "agrees": bool(declared) and declared == row.get("current_toolset"),
+                    # A read older than the statement compares the new statement with the old door: HISTOR re-reads
+                    # such a door at once (crawler.recheck_differing_doors) and says so until it has.
+                    "observedAt": read_at,
+                    "readBeforeStatement": bool(read_at and issued and str(read_at) < str(issued))})
     return out
 
 
@@ -115,8 +120,12 @@ def declared_page(signed: list[dict[str, Any]], declared: list[dict[str, Any]], 
                        + (f" · key at {_t(domain)}" if domain else "") + own + "</p><ul>")
             for row in rows:
                 verdict = ("agrees with the tool set HISTOR reads" if row["agrees"] else
+                           "HISTOR's reading predates this statement; a new reading is queued"
+                           if row.get("readBeforeStatement") else
                            "differs from the tool set HISTOR reads" if row.get("current_toolset") else
                            "HISTOR has no reading of this server to compare with")
+                if row.get("observedAt"):
+                    verdict += f" (read {_day(row['observedAt'])})"
                 out.append(f"<li>{_server_link(row)} — version {_t(row['statementVersion'] or row.get('version') or '—')}, "
                            f"{_t(row['format'] or 'signed statement')}, checked {_day(row['checkedAt'])}: {verdict}</li>")
             out.append("</ul></article>")
@@ -154,7 +163,9 @@ def declared_json(signed: list[dict[str, Any]], declared: list[dict[str, Any]], 
         "signed": [{"id": r["id"], "name": r["name"], "endpoint": r["endpoint"], "version": r["statementVersion"],
                     "format": r["format"], "keyDomain": r["keyDomain"], "checkedAt": r["checkedAt"],
                     "declaredToolSetDigest": r["declared"], "observedToolSetDigest": r.get("current_toolset"),
-                    "agrees": r["agrees"], "statement": r["url"]} for r in verified],
+                    "agrees": r["agrees"], "observedAt": r.get("observedAt"), "issuedAt": r.get("issuedAt"),
+                    "readBeforeStatement": r.get("readBeforeStatement", False), "statement": r["url"]}
+                   for r in verified],
         "unsigned": [{"id": r["id"], "name": r["name"], "endpoint": r["endpoint"], "sets": int(r["sets"]),
                       "observedToolSetDigest": r.get("current_toolset"), "agrees": bool(r["agrees"]),
                       "since": r["since"]} for r in declared if r["id"] not in signed_ids],

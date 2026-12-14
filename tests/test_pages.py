@@ -208,3 +208,37 @@ def test_week_arithmetic():
 def test_publisher_namespaces_skip_single_servers_and_odd_names():
     names = ["io.a/x", "io.a/y", "io.b/z", "no-namespace", "bad name/x", "bad name/y", "io.c/1", "io.c/2", "io.c/3"]
     assert pages.publisher_namespaces(names) == [("io.c", 3), ("io.a", 2)]
+
+
+def test_a_differing_statement_with_an_older_read_is_re_read_first_and_says_so(site):
+    """2026-12-13: our doors showed as differing for half a day on two-day-old reads while they agreed. A difference
+    stands only once a read made after the statement's check confirms it; until then the door is queued first."""
+    client, world, targets, digest = site
+    s = world["services"]
+    other, units = targets["other"].id, targets["units"].id
+    with s.store.db.transaction() as tx:
+        tx.execute("UPDATE targets SET last_ok=? WHERE id=?", ("2026-11-20T00:00:00Z", other))
+        for tid in (other, units):
+            tx.execute("INSERT INTO remote_schedule(target_id, host, next_due) VALUES(?, 'h.example', ?) "
+                       "ON CONFLICT(target_id) DO UPDATE SET next_due=excluded.next_due", (tid, "2026-12-31T00:00:00Z"))
+    now = world["clock"]()
+    assert s.crawler.recheck_differing_doors() == 1
+    with s.store.db.read() as tx:
+        due = {r["target_id"]: r["next_due"] for r in tx.execute("SELECT target_id, next_due FROM remote_schedule")}
+    assert due[other] == now and due[units] == "2026-12-31T00:00:00Z"   # the agreeing one keeps its turn
+    assert s.crawler.recheck_differing_doors() == 0                     # already at the front: nothing more to do
+    row = next(r for r in pages.verified_rows(s.store.signed_declarations()) if r["id"] == other)
+    assert row["readBeforeStatement"] and row["observedAt"] == "2026-11-20T00:00:00Z"
+    doc = pages.declared_json(s.store.signed_declarations(), s.store.registry_declarations(), now)
+    signed = {r["name"]: r for r in doc["signed"]}
+    assert signed["com.other/thing"]["readBeforeStatement"] is True and signed["com.other/thing"]["agrees"] is False
+    assert signed["io.example/units"]["readBeforeStatement"] is False and signed["io.example/units"]["observedAt"]
+    view = pages.declared_page(s.store.signed_declarations(), s.store.registry_declarations(), now).html
+    assert "HISTOR's reading predates this statement; a new reading is queued (read" in view
+    # A read made after the check that still differs is a difference, and stays where the schedule put it.
+    with s.store.db.transaction() as tx:
+        tx.execute("UPDATE targets SET last_ok=? WHERE id=?", ("2026-11-24T13:00:00Z", other))
+        tx.execute("UPDATE remote_schedule SET next_due=? WHERE target_id=?", ("2026-12-31T00:00:00Z", other))
+    assert s.crawler.recheck_differing_doors() == 0
+    view = pages.declared_page(s.store.signed_declarations(), s.store.registry_declarations(), now).html
+    assert "differs from the tool set HISTOR reads (read" in view

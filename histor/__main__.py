@@ -137,6 +137,11 @@ def main(argv: list[str] | None = None) -> int:
             from histor.dataset import main as export_dataset
 
             return export_dataset(services.store, services.key, settings, args[1:])
+        if command == "lineage":
+            # The successor / predecessor leaf of histor-tlog/2 §3.4: run inside the log's own container.
+            from histor.lineage import main as lineage
+
+            return lineage(services, args[1:])
         if command == "issuer":
             print(services.key.did)
             return 0
@@ -149,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(services.revisions.sync(), indent=2, ensure_ascii=False))
             return 0
         print("usage: histor [serve|mcp|crawl|migrate [up|status]|issuer|audit URL|tool-cost|revision|"
-              "revision-sync|payer-audit|upgrade-brief|sandboxes|export-dataset DIR]", file=sys.stderr)
+              "revision-sync|lineage|payer-audit|upgrade-brief|sandboxes|export-dataset DIR]", file=sys.stderr)
         return 2
     finally:
         services.close()

@@ -200,6 +200,39 @@ the same committed tree can retry. Keep the retired signer
 disabled and the witness state outside log restores. Restoring the witness to an earlier checkpoint or
 running an older signer that bypasses it defeats the protection.
 
+### Off-host WAL before signing
+
+With an independent head witness already configured, set `HISTOR_WAL_DURABLE_SLOT` to the physical replication
+slot of a PostgreSQL receiver on another host. Seed the receiver from a physical base backup, authenticate the
+replication connection as the dedicated `histor_wal_receiver` role over a private or encrypted link, and verify
+that WAL can be replayed before enrolling the signer. Give the primary a bounded WAL retention budget with
+`max_slot_wal_keep_size` and monitor the slot's lag and disk space on both hosts.
+
+For a seed over an intermittent link, keep the completed physical archive unchanged on the source
+and transfer it with `rsync --partial --append-verify`. A retry reads the saved prefix to verify
+the transfer checksum, so the file size can stay flat while the receiver reads from disk. Transfer
+the `READY` marker last. The [import helper](../deploy/wal-replica/histor-wal-import) verifies the
+archive checksums, extracts a physical backup and runs `pg_verifybackup` before installing the
+standby data directory.
+
+Once running, PostgreSQL resumes streaming from its retained WAL position on reconnect. If the
+primary has recycled the segments the standby still needs, reseed the standby from a new physical
+backup. Keep the publication gate enabled throughout recovery.
+
+The signer samples the local WAL flush position under the log append lock (with `synchronous_commit` on it covers
+every committed append; the insert position would also count uncommitted writes the receiver cannot have yet) and
+requires the connected receiver for that slot to report a flush through that position before reserving the root with the witness and signing. It commits
+the exact signed head as `meta.pending_durable_sth`, then confirms that the receiver has flushed the WAL through
+that commit before promoting it into the public `sths` table. Each WAL check waits up to three seconds. If the
+receiver goes offline, the running service can continue to serve its last published head. On retry it reuses
+the staged signature and original timestamp. The deployment records the selected slot on enrollment.
+
+During recovery, keep the signer stopped and verify that the replayed tree extends the retained public checkpoint
+and the independent witness reservation. After losing the primary, the exact most recent durable head can be in
+`sths` or still in `meta.pending_durable_sth`. A staged head remains private until the guarded publisher verifies
+the root, witness and WAL again. Keep the nightly logical backups for recovery from logical errors and for the
+issuer key and local marker.
+
 ## Monitoring
 
 - `/health` — `crawl_running`, `last_crawl_error` (read from the runs table, so a failed or interrupted crawl
