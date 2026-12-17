@@ -31,9 +31,28 @@ def after(ts: str, seconds: int) -> str:
 
 
 class RemoteSchedule:
+    # How often the list of mass hosts (more endpoints than remote_hot_host_max) is recounted, in read-clock seconds.
+    MASS_HOSTS_EVERY_S = 600
+
     def __init__(self, store: Store, settings: Settings) -> None:
         self.store = store
         self.settings = settings
+        self._mass_hosts: frozenset[str] = frozenset()
+        self._mass_hosts_at: str | None = None
+
+    def mass_hosts(self, tx: Any, now: str) -> frozenset[str]:
+        """Hosts with more scheduled endpoints than remote_hot_host_max, recounted at most every
+        MASS_HOSTS_EVERY_S. One grouped count per ten minutes instead of a count per read: the storing thread that
+        runs record_in is HISTOR's busiest (2026-12-14: 92 %)."""
+        limit = self.settings.remote_hot_host_max
+        if limit <= 0:
+            return frozenset()
+        if self._mass_hosts_at is None or now < self._mass_hosts_at or now >= after(self._mass_hosts_at,
+                                                                                  self.MASS_HOSTS_EVERY_S):
+            rows = tx.execute("SELECT host FROM remote_schedule GROUP BY host HAVING COUNT(*)>?", (limit,))
+            self._mass_hosts = frozenset(row["host"] for row in rows)
+            self._mass_hosts_at = now
+        return self._mass_hosts
 
     def add(self, tx: Tx, target: Target, now: str) -> None:
         if target.skip_reason or target.transport != "streamable-http":
@@ -116,9 +135,14 @@ class RemoteSchedule:
         row = tx.one("SELECT * FROM remote_schedule WHERE target_id=?", (target_id,))
         if not row:
             return
-        changes = tx.one("SELECT COUNT(*) AS n, MAX(observed_at) AS latest FROM changes "
-                         "WHERE target_id=? AND observed_at>=?", (target_id, after(now, -cfg.remote_change_window_s)))
-        hot_until = after(changes["latest"], cfg.remote_change_window_s) if changes["n"] >= 2 else None
+        # An endpoint that changed twice within the window is read every remote_changed_interval_s, unless its host is
+        # a mass host: there the per-host cap could never keep that pace, and the endpoints are not counted at all.
+        hot_until = None
+        if row["host"] not in self.mass_hosts(tx, now):
+            changes = tx.one("SELECT COUNT(*) AS n, MAX(observed_at) AS latest FROM changes "
+                             "WHERE target_id=? AND observed_at>=?",
+                             (target_id, after(now, -cfg.remote_change_window_s)))
+            hot_until = after(changes["latest"], cfg.remote_change_window_s) if changes["n"] >= 2 else None
         interval = min(cfg.remote_interval_s, cfg.remote_changed_interval_s) if hot_until else cfg.remote_interval_s
         failures = 0 if status == "ok" else int(row["failures"]) + 1
         # A failing endpoint backs off to at most a day. A 429 also pauses its whole host.

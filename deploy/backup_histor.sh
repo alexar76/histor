@@ -32,7 +32,11 @@ stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 # An independent witness is required to detect an older database and marker restored together.
 keys="$DIR/keys-$stamp.tar"
 docker cp "$APP:/data" - > "$keys.part"  # a tar stream of the data volume: issuer.key, provider keys, sth-marker.json
-tar -tf "$keys.part" | grep -q 'issuer.key$' || { echo "no issuer.key in the data volume copy" >&2; rm -f "$keys.part"; exit 1; }
+# Read the whole listing, then look. `tar -tf | grep -q` under pipefail failed whenever issuer.key was listed before
+# the last entry: grep -q exits at the first match, tar's next write hits the closed pipe ("tar: stdout: write
+# error"), and the pipeline counts as failed. The run of 2026-12-16 stopped here with issuer.key present.
+listing="$(tar -tf "$keys.part")" || { echo "the data volume copy is not a readable tar" >&2; rm -f "$keys.part"; exit 1; }
+grep -q 'issuer.key$' <<< "$listing" || { echo "no issuer.key in the data volume copy" >&2; rm -f "$keys.part"; exit 1; }
 mv "$keys.part" "$keys"
 
 dump="$DIR/histor-$stamp.dump"

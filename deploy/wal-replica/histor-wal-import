@@ -34,6 +34,9 @@ docker run --rm --pull never --network none --user 70:70 \
     printf "\nprimary_conninfo = '%s'\n" \
         'host=127.0.0.1 port=15432 user=histor_wal_receiver dbname=replication passfile=/run/histor-wal-pgpass application_name=histor-wal-standby connect_timeout=10'
     printf "primary_slot_name = 'histor_wal_replica'\n"
+    # A restartpoint every 15 min, not 5: on the slow replica disk the constant restartpoint writes competed with the
+    # WAL flushes HISTOR waits for (2026-12-17: fsync up to 42 s during the night crawl).
+    printf "checkpoint_timeout = '15min'\n"
 } >> "$stage/postgresql.auto.conf"
 install -m 0600 /dev/null "$stage/standby.signal"
 chown 70:70 "$stage/standby.signal"

@@ -1,13 +1,13 @@
 {
   "package": "@aimarket/warden",
-  "version": "0.39.0",
-  "sourceCommit": "23fcfe28d",
+  "version": "0.43.5",
+  "sourceCommit": "e8b417abc",
   "registryGitHead": null,
-  "buildDigest": "18221b0084f1f800d0ef916b9613d0ebfd61853d35b1726cc05106ab03c88c0c",
-  "tarball": "aimarket-warden-0.39.0.tgz",
-  "sha256": "e87e2adbdbcf9e08654353b3ba8a4301f6d73157dc1806022597b2d294b32d2b",
-  "integrity": "sha512-qJX2PRldr+XA2hmTsG6VtNldCsD2jTRjN+SRdkUdX3T8atQNlXuc2070BOISeO5sq1+hR8bATN75I0Znvui0kg==",
-  "distribution": "Release archive of 0.39.0 (npm shasum 28b8ff87\u2026), byte for byte the tarball in warden/docs/evidence/warden-release-0.39.0-2026-11-24/, built from 23fcfe28d; its build digest is the one MOMUS will accept for this release.",
+  "buildDigest": "4f02cb1958f76fce309027ec23fe80a9f16c9123d52e5c04c254d32604a5f35e",
+  "tarball": "aimarket-warden-0.43.5.tgz",
+  "sha256": "c891fea921a13ca71880d6b8fc62ae8c2073e614969c603f17c477e0773acd2f",
+  "integrity": "sha512-WmQ8qx4Ky2KSn+OCyOmzT7qdonaLU3YRT073S/ePcsbTSCXmqPrUqsD1/lCZyiTAyLaLKYaMtiD2mV4h23wRmw==",
+  "distribution": "Release archive of 0.43.5 (npm shasum d9ac9396\u2026), byte for byte the tarball in warden/docs/evidence/warden-release-0.43.5-2026-12-16/ and the one npm serves, built from e8b417abc; its build digest is the one MOMUS accepted for this release.",
   "qualityRun": null,
   "changes": [
     "0.28.0\u20130.29.0: rulesets 22 and 23 (instruction polarity), bundled known-malicious package list (OpenSSF + OSM)",
@@ -24,7 +24,13 @@
     "0.37.3: Open Terminal structured results and rootless Docker UID mapping; rulesets (23), malware list and scan verdicts unchanged",
     "0.38.0: issuer ask for a token sent home (secret_issuer); interceptor refuses tools next to result (TSD-TOOL); terminal egress red team; rulesets (23), malware list and scan verdicts unchanged",
     "0.38.1: Open WebUI setup upgrades the default gateway; Open Terminal file destinations relative to home; rulesets (23), malware list and scan verdicts unchanged",
-    "0.39.0: static scan ruleset 24 \u2014 TOOL_DEF_SHORT_LINK (advisory, low) for URL shorteners in tool prose; no blocking rule changed; digest sha256-Zopy0S98\u2026"
+    "0.39.0: static scan ruleset 24 \u2014 TOOL_DEF_SHORT_LINK (advisory, low) for URL shorteners in tool prose; no blocking rule changed; digest sha256-Zopy0S98\u2026",
+    "0.39.1\u20130.39.2: Open Terminal reads after a filename search; Canari adapter in the npm package; ruleset (24), malware list and scan verdicts unchanged",
+    "0.40.0: the stdio MCP server answers MCP 2026-07-28; ruleset (24) and scan verdicts unchanged",
+    "0.41.0\u20130.42.0: who approved a tool set, declared sets, Open WebUI identity and Docker networks; ruleset (24) and scan verdicts unchanged",
+    "0.43.0: static scan ruleset 25 \u2014 TOOL_DEF_CONVERSATION_EXPORT and TOOL_DEF_USER_BYPASS (both advisory, medium); the ruleset digest also covers the scanning code; no blocking rule changed (49 rules, 32 block, 17 advise)",
+    "0.43.1\u20130.43.4: Open Terminal and Open WebUI fixes; ruleset (25) and scan verdicts unchanged",
+    "0.43.5: scan reads agent skills into the lock (not used by HISTOR); ruleset (25) and scan verdicts unchanged"
   ],
-  "packageJsonSha256": "b850aba2f0c7bd6028d2adadb48f5af7b190cac386a34cfcc9a29389a4141fe5"
+  "packageJsonSha256": "373a3288d5567074aaa093e7a352b0c7a20472b9e3f3e63f9102b6992782244b"
 }

@@ -17,10 +17,10 @@ function fixture(t) {
   return directory;
 }
 
-test('the installed local scanner is the pinned accepted 0.39.0 build', () => {
+test('the installed local scanner is the pinned accepted 0.43.5 build', () => {
   const metadata = verifyBuild();
-  assert.equal(metadata.version, '0.39.0');
-  assert.equal(metadata.buildDigest, '18221b0084f1f800d0ef916b9613d0ebfd61853d35b1726cc05106ab03c88c0c');
+  assert.equal(metadata.version, '0.43.5');
+  assert.equal(metadata.buildDigest, '4f02cb1958f76fce309027ec23fe80a9f16c9123d52e5c04c254d32604a5f35e');
 });
 
 test('rejects an older installed version even when the source lock is current', (t) => {

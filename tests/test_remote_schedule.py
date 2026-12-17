@@ -75,6 +75,49 @@ def test_independent_checks_detect_changes_and_accelerate_then_expire(world):
     assert state(s, target)["next_due"] == after(world["clock"](), 21600)
 
 
+def test_a_mass_host_keeps_the_normal_interval_however_often_it_changes(world):
+    """2026-12-15: one gateway's 2,075 endpoints were all "hot" (read every 30 minutes), 4,150 reads an hour against
+    the ~700 the per-host cap allows, and kept 2,000 reads overdue. Above remote_hot_host_max a host is never hot."""
+    s = enable(world)
+    s.settings = s.crawler.settings = replace(s.settings, remote_hot_host_max=1)
+    s.crawler.remote_schedule = RemoteSchedule(s.store, s.settings)
+    a, b = make_target("io.example/a", "/a"), make_target("io.example/b", "/b")  # one host, 127.0.0.1
+    world["targets"].extend([a, b])
+    world["mcp"].tools["/a"], world["mcp"].tools["/b"] = [tool("a")], [tool("b")]
+    s.crawler.run(include_remote=False)  # the harvest puts both on the schedule
+    assert s.crawler.poll_remote()["attempted"] == 2
+    for name in ("x", "y"):
+        world["clock"].advance(hours=6)
+        world["mcp"].tools["/a"] = [tool(name)]
+        assert s.crawler.poll_remote()["changes"] == 1
+    assert state(s, a)["hot_until"] is None
+    assert state(s, a)["next_due"] == after(world["clock"](), 21600)
+    # The same history on a host under the limit makes the endpoint hot on its next change.
+    s.settings = s.crawler.settings = replace(s.settings, remote_hot_host_max=50)
+    s.crawler.remote_schedule = RemoteSchedule(s.store, s.settings)
+    world["clock"].advance(hours=6)
+    world["mcp"].tools["/a"] = [tool("z")]
+    assert s.crawler.poll_remote()["changes"] == 1
+    assert state(s, a)["hot_until"] is not None
+    assert state(s, a)["next_due"] == after(world["clock"](), 1800)
+
+
+def test_mass_hosts_are_recounted_every_ten_minutes_not_on_every_read(world):
+    s = enable(world)
+    s.settings = s.crawler.settings = replace(s.settings, remote_hot_host_max=1)
+    sched = RemoteSchedule(s.store, s.settings)
+    now = world["clock"]()
+    with s.store.db.transaction() as tx:
+        tx.execute("INSERT INTO remote_schedule(target_id, host, next_due) VALUES(?, ?, ?)", ("t1", "big.example", now))
+        assert sched.mass_hosts(tx, now) == frozenset()
+        tx.execute("INSERT INTO remote_schedule(target_id, host, next_due) VALUES(?, ?, ?)", ("t2", "big.example", now))
+        assert sched.mass_hosts(tx, after(now, 599)) == frozenset()  # still the count of `now`
+        assert sched.mass_hosts(tx, after(now, 600)) == {"big.example"}
+    off = RemoteSchedule(s.store, replace(s.settings, remote_hot_host_max=0))
+    with s.store.db.read() as tx:
+        assert off.mass_hosts(tx, now) == frozenset()
+
+
 def test_rate_limit_pauses_the_host_and_errors_back_off_durably(world):
     s = enable(world)
     a, b = make_target("io.example/a", "/a"), make_target("io.example/b", "/b")

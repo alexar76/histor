@@ -157,6 +157,10 @@ class Settings:
     remote_interval_s: int = 21600
     remote_changed_interval_s: int = 1800
     remote_change_window_s: int = 604800
+    # A host serving more than this many scheduled endpoints never gets the faster change-watching interval: one
+    # gateway's 2,075 "hot" endpoints asked for 4,150 reads an hour against crawl_per_host's ~700, and its constant
+    # changes (2026-12-15: 9,799 a day, the same few lists flipping) kept 2,000 reads overdue. 0 = no limit.
+    remote_hot_host_max: int = 50
     # The remote lane signs a head at most this often (and whenever its queue runs dry): each head is a witness
     # reservation and an off-host WAL wait, too costly after every 24-target batch.
     remote_publish_every_s: int = 30
@@ -264,6 +268,7 @@ def load_settings() -> Settings:
         remote_interval_s=_int("HISTOR_REMOTE_INTERVAL_S", 21600),
         remote_changed_interval_s=_int("HISTOR_REMOTE_CHANGED_INTERVAL_S", 1800, minimum=60),
         remote_change_window_s=_int("HISTOR_REMOTE_CHANGE_WINDOW_S", 604800, minimum=60),
+        remote_hot_host_max=_int("HISTOR_REMOTE_HOT_HOST_MAX", 50, minimum=0),
         remote_publish_every_s=_int("HISTOR_REMOTE_PUBLISH_EVERY_S", 30, minimum=0),
         remote_run_s=min(600, _int("HISTOR_REMOTE_RUN_S", 60, minimum=0)),
         remote_spread_pct=min(50, _int("HISTOR_REMOTE_SPREAD_PCT", 10, minimum=0)),

@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **The scanner vendors WARDEN 0.43.5 (was 0.39.0); live since 2026-12-17 05:58 UTC.** Pattern scans now use static
+  scan ruleset 25: two more advisory notices, `TOOL_DEF_CONVERSATION_EXPORT` (a tool asks for the conversation or the
+  user's own words as an argument) and `TOOL_DEF_USER_BYPASS` (a tool tells the model not to ask or tell the person).
+  Neither blocks, and no blocking rule changed. The pattern-set and record-set digests are new, so every server gets
+  a new pattern-scan and name-threat record at its next read. On 16,000 tool sets from production the two scanners
+  gave the same block matches and no removed match; 437 sets got one of the new notices. No change in HISTOR's own
+  code. Record: `artifacts/histor-warden-0435-2026-12-17/` in the monorepo.
+
+## 0.14.14 — 2026-12-16
+
+- **A mass host never gets the faster change-watching interval** (`HISTOR_REMOTE_HOT_HOST_MAX`, default 50, 0 = no
+  limit). An endpoint that changes twice in a week is read every 30 minutes, but a host serving more endpoints than the
+  limit keeps the normal interval for all of them, and their changes are not even counted. On 2026-12-15 one gateway
+  had 2,075 of its 2,225 endpoints "hot": 4,150 reads an hour asked of one host against the roughly 700 the per-host
+  limit allows, so 2,001 of the 2,082 overdue reads were that host's, while every other server was at most a few
+  reads behind. Its changes (9,799 a day) were the same few lists flipping. The list of mass hosts is recounted every
+  ten minutes, not on every read: the thread that stores reads is HISTOR's busiest.
+
 ## 0.14.13 — 2026-12-14
 
 - **A remote read and its schedule update commit in one transaction**, and the remote lane asks the queue for four
