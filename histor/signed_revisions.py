@@ -26,8 +26,8 @@ from histor.db import Tx
 from histor.logbook import sign_document, utcnow
 from histor.mcpclient import USER_AGENT
 from histor.netguard import BlockedAddress, resolve_public
-from histor.tls import client_context
 from histor.store import Store, dumps
+from histor.tls import client_context
 
 log = logging.getLogger("histor.signed_revisions")
 

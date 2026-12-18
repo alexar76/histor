@@ -1,14 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.14.15 — 2026-12-17
 
-- **The scanner vendors WARDEN 0.43.5 (was 0.39.0); live since 2026-12-17 05:58 UTC.** Pattern scans now use static
-  scan ruleset 25: two more advisory notices, `TOOL_DEF_CONVERSATION_EXPORT` (a tool asks for the conversation or the
-  user's own words as an argument) and `TOOL_DEF_USER_BYPASS` (a tool tells the model not to ask or tell the person).
-  Neither blocks, and no blocking rule changed. The pattern-set and record-set digests are new, so every server gets
-  a new pattern-scan and name-threat record at its next read. On 16,000 tool sets from production the two scanners
-  gave the same block matches and no removed match; 437 sets got one of the new notices. No change in HISTOR's own
-  code. Record: `artifacts/histor-warden-0435-2026-12-17/` in the monorepo.
+- **Lint only: import order in `histor/lineage.py` and `histor/signed_revisions.py`**, and in the host backup script
+  `deploy/histor_offhost_backup.py`, which also uses `datetime.UTC`. `ruff check .` failed on these five findings,
+  and the CI of the GitHub repository stops at that step: its runs of 14 and 17 December never reached the tests.
+  No behaviour changes: the two package modules import the same names from the same modules. Versions 0.14.5 to
+  0.14.14 were not uploaded to PyPI (it holds 0.14.4), so for a PyPI install the entries below are new as well.
 
 ## 0.14.14 — 2026-12-16
 
@@ -19,6 +17,14 @@
   limit allows, so 2,001 of the 2,082 overdue reads were that host's, while every other server was at most a few
   reads behind. Its changes (9,799 a day) were the same few lists flipping. The list of mass hosts is recounted every
   ten minutes, not on every read: the thread that stores reads is HISTOR's busiest.
+
+- **The scanner vendors WARDEN 0.43.5 (was 0.39.0); live since 2026-12-17 05:58 UTC.** Pattern scans now use static
+  scan ruleset 25: two more advisory notices, `TOOL_DEF_CONVERSATION_EXPORT` (a tool asks for the conversation or the
+  user's own words as an argument) and `TOOL_DEF_USER_BYPASS` (a tool tells the model not to ask or tell the person).
+  Neither blocks, and no blocking rule changed. The pattern-set and record-set digests are new, so every server gets
+  a new pattern-scan and name-threat record at its next read. On 16,000 tool sets from production the two scanners
+  gave the same block matches and no removed match; 437 sets got one of the new notices. No change in HISTOR's own
+  code. Record: `artifacts/histor-warden-0435-2026-12-17/` in the monorepo.
 
 ## 0.14.13 — 2026-12-14
 

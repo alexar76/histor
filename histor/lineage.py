@@ -36,7 +36,6 @@ from typing import Any
 
 from awr import SigningKey, issue_verification_verdict
 
-from histor.labels import ISSUER_NAME
 from histor.checkpoint import (
     Checkpoint,
     Note,
@@ -48,6 +47,7 @@ from histor.checkpoint import (
     verify_cosignature,
     verify_log_signature,
 )
+from histor.labels import ISSUER_NAME
 
 SUCCESSOR = "urn:histor:tlog:2:method:successor-log"
 PREDECESSOR = "urn:histor:tlog:2:method:predecessor-log"

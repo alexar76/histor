@@ -2,28 +2,36 @@
 """Encrypted, HISTOR-only off-host backup; no whole-host or VPN roots."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from pathlib import Path
 
 CONFIG = Path('/etc/histor-backup/config.json')
 REVIEWED_REPO_FILE = Path('/etc/histor-backup/reviewed-repo')
 STATE = Path('/var/lib/histor-backup')
 BORG = '/usr/local/sbin/histor-borg'
 SECONDARY_BORG = '/usr/local/sbin/histor-borg-secondary'
+# Archives kept on the main receiver. Owner, 2026-12-17: 14 daily, 8 weekly and 6 monthly did not fit the
+# receiver: 37 days of archives were 73.5 GiB of an 80 GiB quota and growing by 1 to 2.4 GiB a night.
+RETENTION = ('--keep-daily', '7', '--keep-weekly', '4', '--keep-monthly', '2')
+# The dated weekly open-data snapshots under /var/lib/histor-datasets stay out of the backup (owner, 2026-12-17).
+# They are public at /datasets/<date>/ and each is kept on Hugging Face byte for byte under its tag
+# snapshot-<date>; four of them were 33.7 GiB of a 53.7 GB archive and a new one added 8 to 11 GiB every week.
+# Everything else in that folder (peers/, feeds/, samples/, the latest link) is still backed up.
+WEEKLY_SNAPSHOTS = 'sh:var/lib/histor-datasets/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+    return datetime.now(UTC).isoformat().replace('+00:00', 'Z')
 
 
 def run(args: list[str], *, timeout: int = 120, check: bool = True) -> subprocess.CompletedProcess:
@@ -208,9 +216,9 @@ def main() -> int:
         (stage / 'snapshot.json').write_text(json.dumps(manifest, indent=2) + '\n')
         (stage / 'snapshot.json').chmod(0o600)
         roots = backup_roots()
-        archive = 'files-' + datetime.now(timezone.utc).strftime('%Y-%m-%dT%H%M%SZ')
+        archive = 'files-' + datetime.now(UTC).strftime('%Y-%m-%dT%H%M%SZ')
         args = [BORG, 'create', '--json', '--lock-wait', '600', '--compression', 'zstd,6', '--exclude-caches']
-        for pattern in ['sh:**/.venv', 'sh:**/venv', 'sh:**/node_modules', 'sh:**/__pycache__', 'sh:**/*.pyc', 'sh:**/.git', 'sh:**/.cache']:
+        for pattern in ['sh:**/.venv', 'sh:**/venv', 'sh:**/node_modules', 'sh:**/__pycache__', 'sh:**/*.pyc', 'sh:**/.git', 'sh:**/.cache', WEEKLY_SNAPSHOTS]:
             args += ['--exclude', pattern]
         args += ['::' + archive, *map(str, roots), str(stage)]
         with ThreadPoolExecutor(max_workers=1) as secondary_executor:
@@ -228,7 +236,7 @@ def main() -> int:
                               roots=[str(p) for p in roots], stage_archive_path=str(stage).lstrip('/'))
                 if created.returncode == 1:
                     report['warnings'].append('Borg completed with file-change warnings: ' + created.stderr[-1000:])
-                pruned = run([BORG, 'prune', '--lock-wait', '600', '--glob-archives', 'files-*', '--keep-daily', '14', '--keep-weekly', '8', '--keep-monthly', '6'], timeout=1200, check=False)
+                pruned = run([BORG, 'prune', '--lock-wait', '600', '--glob-archives', 'files-*', *RETENTION], timeout=1200, check=False)
                 if pruned.returncode:
                     report['warnings'].append('Retention prune failed: ' + pruned.stderr[-500:])
             finally:
