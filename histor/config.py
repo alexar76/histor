@@ -170,6 +170,10 @@ class Settings:
     # The next read after a good one lands within ±this percent of the interval, so a wave of servers read in one
     # burst (a catch-up) does not come due again as one wave every interval (2026-12-13: 3,200 due in 10 minutes).
     remote_spread_pct: int = 10
+    # An endpoint that keeps answering "log in first" (HTTP 401) or whose robots.txt keeps HISTOR out is not read
+    # again sooner than this once it has refused three times in a row: it cannot be read until its owner changes
+    # something, and on 2026-12-19 29,000 such endpoints were asked again every day. 0 = keep the daily cap.
+    remote_refused_interval_s: int = 604800
     # HISTOR Watch for teams (histor.watch_paid): push delivery sold by card through Stripe
     # Checkout. Closed unless both Stripe values are set; a test key opens only outside the prod
     # profile and a live key only in it.
@@ -272,6 +276,7 @@ def load_settings() -> Settings:
         remote_publish_every_s=_int("HISTOR_REMOTE_PUBLISH_EVERY_S", 30, minimum=0),
         remote_run_s=min(600, _int("HISTOR_REMOTE_RUN_S", 60, minimum=0)),
         remote_spread_pct=min(50, _int("HISTOR_REMOTE_SPREAD_PCT", 10, minimum=0)),
+        remote_refused_interval_s=_int("HISTOR_REMOTE_REFUSED_INTERVAL_S", 604800, minimum=0),
         crawl_on_start=_truthy("HISTOR_CRAWL_ON_START", "1"),
         crawl_workers=_int("HISTOR_CRAWL_WORKERS", 12, minimum=1),
         crawl_per_host=_int("HISTOR_CRAWL_PER_HOST", 2, minimum=1),

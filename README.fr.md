@@ -65,6 +65,11 @@ Code, tickets et versions : [github.com/alexar76/histor](https://github.com/alex
 **Capacités :** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` ·
 **Port :** `9490`
 
+**Dans la recherche.** [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397) (arXiv, décembre 2026) fonde
+sa mesure des approbations périmées sur l’instantané HISTOR du 20 octobre 2026, et
+[ToolVisor](https://arxiv.org/abs/2612.17637) (arXiv, décembre 2026) cite le décompte HISTOR des serveurs qui ont
+changé leurs définitions d’outils. La liste et le BibTeX de chaque instantané : [datasets/cite](https://histor.modelmarket.dev/datasets/cite/#works).
+
 ## Le problème, en un paragraphe
 
 Un serveur MCP peut passer votre relecture avec des descriptions d’outils inoffensives, puis les

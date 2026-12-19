@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.14.16 — 2026-12-19
+
+- **The remote gap figures cover readable endpoints only.** `remotePolling.lastGapMeanSeconds` and
+  `lastGapMaxSeconds` in `/api/v1/stats` are now measured over endpoints whose last read succeeded. New fields:
+  `readable`, and `failing` (`total`, and `byStatus` by the status of the last read). On 2026-12-19 the mean read
+  15.1 hours, yet the 30,946 readable endpoints on the normal cadence were read every 6.0 hours (90 % within 6.5),
+  and the 2,500 frequent ones every 0.5 hours. The mean was pulled up by 36,000 endpoints that fail on purpose-built
+  backoffs: 15,416 want a login (HTTP 401), 13,353 are closed to HISTOR by robots.txt, the rest are gone or broken.
+- **A login or a robots.txt refusal is asked once a week after three in a row** (`HISTOR_REMOTE_REFUSED_INTERVAL_S`,
+  default 604800; 0 keeps the daily cap). Those endpoints were asked every day, about 29,000 requests a day that could
+  not succeed until the owner changed something. The first two refusals keep the usual backoff, and one good read
+  returns an endpoint to the normal cadence.
+- **A host name that does not resolve is `dns`, not `blocked-address`.** `blocked-address` now means only what it
+  says: an address HISTOR must not connect to (private, loopback, cleartext). 216 endpoints of `server.smithery.ai`,
+  whose name no longer resolves, read as blocked addresses. `netguard.UnresolvedHost` is a subclass of
+  `BlockedAddress`, so every other caller refuses such a host as before.
+
 ## 0.14.15 — 2026-12-17
 
 - **Lint only: import order in `histor/lineage.py` and `histor/signed_revisions.py`**, and in the host backup script

@@ -31,6 +31,9 @@ def after(ts: str, seconds: int) -> str:
 
 
 class RemoteSchedule:
+    # Answers that will not change on their own: the endpoint wants a login, or its robots.txt keeps HISTOR out.
+    REFUSED = frozenset({"http-401", "robots-disallowed"})
+
     # How often the list of mass hosts (more endpoints than remote_hot_host_max) is recounted, in read-clock seconds.
     MASS_HOSTS_EVERY_S = 600
 
@@ -155,6 +158,10 @@ class RemoteSchedule:
         # Behind a login, or asking to be paid for each read (histor.mcpclient): ask again a day later at most.
         if status in {"http-401", "http-403", "pay-per-crawl", "payment-required"}:
             delay = max(delay, 86400)
+        # Still behind a login, or still closed by robots.txt, after three reads in a row: nothing changes until the
+        # owner changes it, so ask once a week (remote_refused_interval_s) rather than every day.
+        if status in self.REFUSED and failures >= 3 and cfg.remote_refused_interval_s > 0:
+            delay = max(delay, cfg.remote_refused_interval_s)
         gap = None
         if row["last_checked"]:
             gap = max(0, int((datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") -
@@ -171,14 +178,30 @@ class RemoteSchedule:
                        "THEN excluded.until_at ELSE remote_host_backoff.until_at END", (row["host"], next_due))
 
     def stats(self, now: str) -> dict:
+        """Counts for /api/v1/stats. The gap figures cover only endpoints whose last read succeeded: an endpoint that
+        wants a login or is closed by robots.txt is asked once a day or once a week on purpose, and averaging those in
+        turned a cadence of 6.0 hours into "15 hours" (2026-12-19). Endpoints that failed are counted by the status
+        of their last read instead (``failing``)."""
         with self.store.db.read() as tx:
             row = tx.one(
                 "SELECT COUNT(*) AS scheduled, SUM(CASE WHEN s.next_due<=? THEN 1 ELSE 0 END) AS overdue, "
                 "SUM(CASE WHEN s.hot_until>? THEN 1 ELSE 0 END) AS frequent, "
-                "MAX(s.last_gap_s) AS max_gap, AVG(s.last_gap_s) AS mean_gap "
+                "SUM(CASE WHEN s.failures=0 THEN 1 ELSE 0 END) AS readable, "
+                "MAX(CASE WHEN s.failures=0 THEN s.last_gap_s END) AS max_gap, "
+                "AVG(CASE WHEN s.failures=0 THEN s.last_gap_s END) AS mean_gap "
                 "FROM remote_schedule s JOIN targets t ON t.id=s.target_id WHERE t.delisted=0 AND t.skip_reason IS NULL",
                 (now, now),
             )
+            failing = tx.execute(
+                "SELECT COALESCE(t.last_status, 'unknown') AS status, COUNT(*) AS n "
+                "FROM remote_schedule s JOIN targets t ON t.id=s.target_id "
+                "WHERE t.delisted=0 AND t.skip_reason IS NULL AND s.failures>0 "
+                "GROUP BY COALESCE(t.last_status, 'unknown')")
+            by_status = {r["status"]: int(r["n"]) for r in failing}
+        mean = row["mean_gap"]
         return {"scheduled": int(row["scheduled"]), "overdue": int(row["overdue"] or 0),
-                "frequent": int(row["frequent"] or 0), "lastGapMaxSeconds": row["max_gap"],
-                "lastGapMeanSeconds": row["mean_gap"]}
+                "frequent": int(row["frequent"] or 0), "readable": int(row["readable"] or 0),
+                "lastGapMaxSeconds": row["max_gap"],
+                "lastGapMeanSeconds": None if mean is None else round(float(mean), 1),
+                "failing": {"total": sum(by_status.values()),
+                            "byStatus": dict(sorted(by_status.items(), key=lambda kv: (-kv[1], kv[0])))}}

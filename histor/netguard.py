@@ -25,6 +25,11 @@ class BlockedAddress(ValueError):
     """The endpoint resolves somewhere the crawler must not go."""
 
 
+class UnresolvedHost(BlockedAddress):
+    """The endpoint's host name does not resolve: the domain is gone or has no address (status ``dns``). A subclass,
+    so every caller that refuses a blocked address refuses this too; only the MCP read names it apart."""
+
+
 @dataclass(frozen=True)
 class PinnedTarget:
     url: str  # the URL with the host replaced by the checked address
@@ -91,10 +96,10 @@ def resolve_public(url: str, *, allow_private: bool = False, resolver=socket.get
         try:
             infos = resolver(ascii_host, port, type=socket.SOCK_STREAM)
         except (socket.gaierror, UnicodeError) as exc:
-            raise BlockedAddress(f"cannot resolve {host}: {exc}") from exc
+            raise UnresolvedHost(f"cannot resolve {host}: {exc}") from exc
         addresses = sorted({info[4][0] for info in infos})
     if not addresses:
-        raise BlockedAddress(f"{host} resolved to nothing")
+        raise UnresolvedHost(f"{host} resolved to nothing")
     if not allow_private:
         bad = [a for a in addresses if not _is_public(a)]
         if bad:

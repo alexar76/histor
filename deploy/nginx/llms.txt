@@ -1,0 +1,45 @@
+# HISTOR
+
+> HISTOR is a public transparency log of MCP (Model Context Protocol) tool definitions. It reads the tool list that
+> every remote server in the official MCP Registry advertises once a day, and installs every published
+> npm and PyPI MCP package version in a sandbox to read its tool list. It records each tool set by digest, logs every
+> change in a signed, append-only Merkle log (RFC 9162) cosigned by independent witnesses, and publishes the data
+> as open weekly snapshots (CC BY 4.0). No account or key is needed for anything below.
+
+Use HISTOR to answer: has this MCP server changed its tool descriptions or input schemas, when, and how; is what a
+client received the same as what everyone else sees; how often do MCP servers change tools without changing version.
+HISTOR respects robots.txt: servers whose robots.txt disallows it have no recent readings.
+
+## Check one server
+
+- [Check an endpoint](https://histor.modelmarket.dev/api/v1/check?endpoint=https://mcp.deepwiki.com/mcp): what HISTOR observed at a remote MCP endpoint (tool count, first pinned, unchanged since, changes, page). Signed with Ed25519 and tied to the current tree head. POST your own `tools/list` result to compare it.
+- [Server pages](https://histor.modelmarket.dev/servers): every listed server, each with its tool sets and the word-level diff of every change.
+- [API reference](https://github.com/alexar76/histor/blob/main/docs/api.md): all routes, request and response fields.
+
+## Changes across the ecosystem
+
+- [Recent changes](https://histor.modelmarket.dev/changes) and [as JSON](https://histor.modelmarket.dev/api/v1/changes?limit=50)
+- [Weekly summary](https://histor.modelmarket.dev/weekly): changes per week, with and without a version change.
+- [Live counts](https://histor.modelmarket.dev/api/v1/stats): servers listed and pinned, changes in the last 24 hours, 7 and 30 days, log size.
+- [Atom feed](https://histor.modelmarket.dev/feed.xml)
+
+## Open data and citation
+
+- [Weekly snapshots](https://histor.modelmarket.dev/datasets/): JSON Lines with a manifest signed by the log key; servers, tool sets, changes, package observations.
+- [How to cite](https://histor.modelmarket.dev/datasets/cite/): BibTeX for each dated snapshot. Series DOI: https://doi.org/10.5281/zenodo.23512759 . Cite the snapshot date your analysis used.
+- [Published work that uses HISTOR](https://histor.modelmarket.dev/datasets/cite/#works)
+- [The same snapshots on Hugging Face](https://huggingface.co/datasets/alexar76/histor-mcp-tool-definitions)
+
+## The log itself
+
+- [Log page](https://histor.modelmarket.dev/log)
+- [Cosigned checkpoint](https://histor.modelmarket.dev/api/v1/log/checkpoint/cosigned): C2SP signed note with the witnesses' cosignatures.
+- [Declared vs observed](https://histor.modelmarket.dev/api/v1/declared): servers that publish a signed statement of their tool set, and whether what they serve agrees.
+- [Cross-checks with other observers](https://histor.modelmarket.dev/datasets/peers/): daily comparison with independent logs of MCP tool lists, every disagreement published.
+- [MCP Registry subregistry](https://histor.modelmarket.dev/v0.1/servers): the official registry's entries, served with HISTOR's readings.
+
+## Source
+
+- [Source code (MIT)](https://github.com/alexar76/histor)
+- [WARDEN](https://warden.modelmarket.dev/): a scanner and lock file for MCP tool definitions; `warden scan --histor` compares a local server with HISTOR's record.
+- Contact: qwezzy721@gmail.com

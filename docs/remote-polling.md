@@ -24,7 +24,11 @@ a backlog; neither the configured cadence nor a worker count establishes achieve
 
 The queue prioritizes endpoints with recent repeated changes, then the oldest due time. State
 survives restarts. Unchanged successful checks use the normal/frequent interval. Failures back
-off exponentially, to at most a day; unauthenticated/forbidden responses wait at least a day.
+off exponentially, to at most a day; unauthenticated/forbidden responses wait at least a day. An endpoint that answered
+HTTP 401 or was closed by its robots.txt three reads in a row is asked once a week
+(`HISTOR_REMOTE_REFUSED_INTERVAL_S`, default 604800; 0 keeps the daily cap): nothing changes until its owner changes
+something. A host name that does not resolve is recorded as `dns`, apart from `blocked-address` (an address HISTOR
+must not connect to).
 HTTP 429 starts an exponential backoff of at least the normal remote interval (six hours by
 default, and at least one hour for shorter configurations) and pauses new batches for the entire hostname.
 The cap is one day, or the configured normal interval when that is longer than a day.
@@ -47,9 +51,12 @@ each call, including failed calls, and survive restarts. Cached verdicts remain 
 independent polling disabled the previous per-cycle budget behavior is retained.
 
 `GET /api/v1/stats` adds `remotePolling`: configuration, running time, last error/run, scheduled
-and overdue counts, number in the frequent group, and the mean/maximum of each endpoint's last
-measured observation gap. These gaps include downtime and capacity delays; they are not a
-historical latency percentile. Compare overdue work and actual gaps before tightening intervals.
+and overdue counts, number in the frequent group, `readable` (endpoints whose last read succeeded), the
+mean/maximum of the last measured observation gap of those readable endpoints, and `failing`: the endpoints whose
+last read failed, counted by its status (`byStatus`). Since 0.14.16 the gap figures leave failing endpoints out: they
+are asked daily or weekly on purpose, and on 2026-12-19 averaging them in turned a cadence of 6.0 hours into
+"15 hours". The gaps still include downtime and capacity delays; they are not a historical latency percentile.
+Compare overdue work and actual gaps before tightening intervals.
 
 Polling records observed transitions, not every transition a server makes. A→B→A between two
 checks remains invisible, regardless of the interval. More frequent polling reduces this gap;

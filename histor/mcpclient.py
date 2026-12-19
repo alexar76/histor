@@ -37,7 +37,7 @@ from typing import Any
 import httpx
 
 from histor import __version__
-from histor.netguard import BlockedAddress, PinnedTarget, resolve_public
+from histor.netguard import BlockedAddress, PinnedTarget, UnresolvedHost, resolve_public
 from histor.tls import client_context
 from histor.untrusted import TooDeep, loads_cut
 
@@ -677,6 +677,10 @@ class McpReader:
                     tools = self._drain(client, pinned, deadline, obs, protocol, session, modern=False)
                 obs.tools = tools
                 obs.status = "ok"
+        except UnresolvedHost as exc:
+            # The name does not resolve: the domain is gone, not refused by our address rules (2026-12-19: 216
+            # endpoints of server.smithery.ai read as "blocked-address").
+            obs.status, obs.detail = "dns", str(exc)
         except BlockedAddress as exc:
             obs.status, obs.detail = "blocked-address", str(exc)
         except _Stop as exc:

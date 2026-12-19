@@ -28,6 +28,35 @@ SERIES_DOI = "10.5281/zenodo.23512759"
 AUTHOR = "Artamokhov, Aleksandr"
 UA = {"User-Agent": "histor-cite-index (+https://histor.modelmarket.dev/datasets/cite/)"}
 
+# Published work that uses HISTOR data, newest first. Added by hand after reading each work; a line says only what the
+# work itself states it took from HISTOR. Found on 2026-12-19 through OpenAlex and the arXiv full text.
+WORKS = (
+    {
+        "authors": "Xuechun Luo, Ray Zhang, Haoyu Zhou, William Yolland, Shashank Kedia, Ximing Chen, Hengji Wang, "
+                   "Sunil Kumar Garg",
+        "title": "The Name Is Not the Tool: Measuring Stale Authority in the Model Context Protocol",
+        "where": "arXiv:2612.25397", "url": "https://arxiv.org/abs/2612.25397", "date": "2026-12-15",
+        "used": "Its measurement data: the 2026-10-20 snapshot (doi:10.5281/zenodo.23512760), whose 21,902 resolvable "
+                "tool-list changes it replays against the approval a host stores under a tool's name.",
+    },
+    {
+        "authors": "Suman Nath, Shilpa Prabandham, Leonardo de Oliveira Nunes, Ranveer Chandra et al.",
+        "title": "ToolVisor: Interface Virtualization for Speculative Tool Execution by AI Agents",
+        "where": "arXiv:2612.17637", "url": "https://arxiv.org/abs/2612.17637", "date": "2026-12-10",
+        "used": "HISTOR's count that 45.1% of 10,929 remote MCP servers changed their tool definitions in 27 days, as "
+                "evidence that mocks of live tools drift.",
+    },
+)
+
+
+def works_html() -> str:
+    items = "".join(
+        f'<li><a href="{html.escape(w["url"])}">{html.escape(w["title"])}</a>. {html.escape(w["authors"].rstrip("."))}. '
+        f'{html.escape(w["where"])}, <time datetime="{w["date"]}">{w["date"]}</time>. '
+        f'<span class="used">Uses: {html.escape(w["used"])}</span></li>' for w in WORKS)
+    return (f'<h2 id="works">Published work that uses HISTOR</h2><ul class="works">{items}</ul>'
+            '<p>Used HISTOR in a paper, a report or a tool? Tell us at qwezzy721@gmail.com and it will be listed here.</p>')
+
 
 def get_json(url: str):
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as r:
@@ -93,13 +122,14 @@ def page(rows: list[tuple[str, str, str, str]], n_zenodo: int, n_hf: int) -> str
 <meta property="og:type" content="website"><meta property="og:url" content="https://histor.modelmarket.dev/datasets/cite/">
 <meta property="og:title" content="Cite the HISTOR snapshot you measured"><meta property="og:description" content="{n} dated snapshots of MCP tool definitions. One BibTeX download, with a permanent source for each snapshot.">
 <meta property="og:image" content="https://histor.modelmarket.dev/assets/og.png"><meta name="twitter:card" content="summary_large_image">
-<style>*{{box-sizing:border-box}}body{{margin:0;background:#101817;color:#eef5ef;font:1.05rem/1.6 system-ui,sans-serif}}main{{max-width:49rem;margin:auto;padding:2rem 1.1rem 4rem}}nav,footer{{font-size:.94rem}}a{{color:#9ce3c0;text-underline-offset:.16em}}h1{{font:600 clamp(2.1rem,6vw,3.8rem)/1.08 Georgia,serif;letter-spacing:-.03em;margin:2.6rem 0 1rem}}p{{max-width:43rem}}.download{{display:inline-block;padding:.65rem 1.1rem;background:#aeedca;color:#10231b;font-weight:700;border-radius:.35rem;text-decoration:none}}table{{width:100%;border-collapse:collapse;margin:1.7rem 0}}td,th{{border-bottom:1px solid #42554d;text-align:left;padding:.55rem .35rem}}code{{font-size:.9em}}footer{{margin-top:2rem}}@media(max-width:30rem){{table{{font-size:.84rem}}td,th{{padding:.5rem .15rem}}main{{padding:1.25rem .85rem 2rem}}}}</style></head>
+<style>*{{box-sizing:border-box}}body{{margin:0;background:#101817;color:#eef5ef;font:1.05rem/1.6 system-ui,sans-serif}}main{{max-width:49rem;margin:auto;padding:2rem 1.1rem 4rem}}nav,footer{{font-size:.94rem}}a{{color:#9ce3c0;text-underline-offset:.16em}}h1{{font:600 clamp(2.1rem,6vw,3.8rem)/1.08 Georgia,serif;letter-spacing:-.03em;margin:2.6rem 0 1rem}}p{{max-width:43rem}}.download{{display:inline-block;padding:.65rem 1.1rem;background:#aeedca;color:#10231b;font-weight:700;border-radius:.35rem;text-decoration:none}}table{{width:100%;border-collapse:collapse;margin:1.7rem 0}}td,th{{border-bottom:1px solid #42554d;text-align:left;padding:.55rem .35rem}}code{{font-size:.9em}}h2{{font:600 1.5rem/1.2 Georgia,serif;margin:2.4rem 0 .6rem}}.works li{{margin:.7rem 0}}.used{{display:block;color:#c3d3ca;font-size:.95rem}}footer{{margin-top:2rem}}@media(max-width:30rem){{table{{font-size:.84rem}}td,th{{padding:.5rem .15rem}}main{{padding:1.25rem .85rem 2rem}}}}</style></head>
 <body><main><nav><a href="/">HISTOR</a> / <a href="/datasets/">Open data</a></nav>
 <h1>Cite the snapshot you measured</h1>
 <p>HISTOR records the tool definitions advertised by MCP servers. Counts change as servers publish updates. If you report a result, choose the snapshot date from your analysis.</p>
 <p><a class="download" href="CITATIONS.bib" download>Download BibTeX</a></p>
 <table><thead><tr><th>Snapshot</th><th>BibTeX key</th><th>Permanent source</th></tr></thead><tbody>{body}</tbody></table>
 <p>{n_zenodo} snapshot{"" if n_zenodo == 1 else "s"} {"is" if n_zenodo == 1 else "are"} archived on Zenodo with a DOI; {n_hf} more link to fixed Hugging Face revisions. To reference the series as a whole, use the <a href="https://doi.org/{SERIES_DOI}">dataset DOI</a>.</p>
+{works_html()}
 <footer><a href="https://huggingface.co/datasets/{HF_REPO}">The dataset on Hugging Face</a> · <a href="https://github.com/alexar76/histor">HISTOR source code</a></footer></main></body></html>
 """
 

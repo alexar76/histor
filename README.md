@@ -70,6 +70,11 @@ Source, issues and releases: [github.com/alexar76/histor](https://github.com/ale
 **Capabilities:** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` ·
 **Port:** `9490`
 
+**Used in research.** [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397) (arXiv, December 2026) builds its
+measurement of stale tool approvals on HISTOR's 20 October 2026 snapshot, and
+[ToolVisor](https://arxiv.org/abs/2612.17637) (arXiv, December 2026) cites HISTOR's count of servers that changed their
+tool definitions. The list, and BibTeX for every snapshot: [datasets/cite](https://histor.modelmarket.dev/datasets/cite/#works).
+
 ## The problem, in one paragraph
 
 An MCP server can pass your review with harmless tool descriptions and change them later —

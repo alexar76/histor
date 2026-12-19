@@ -65,6 +65,10 @@ curl -sS "https://histor.modelmarket.dev/api/v1/check?endpoint=https://mcp.deepw
 **能力：** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` ·
 **端口：** `9490`
 
+**研究中的使用。** [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397)（arXiv，2026 年 12 月）以 HISTOR
+2026 年 10 月 20 日的快照为数据，测量按名称保存的工具批准何时过期；[ToolVisor](https://arxiv.org/abs/2612.17637)（arXiv，2026 年 12 月）
+引用了 HISTOR 关于服务器更改工具定义的统计。完整列表及每个快照的 BibTeX：[datasets/cite](https://histor.modelmarket.dev/datasets/cite/#works)。
+
 ## 一段话说清问题
 
 一个 MCP 服务器可以先用无害的工具描述通过您的审查，之后再改掉它们——提示注入只需要描述里多出一句话，而您的客户端会把它原样交给模型，不会再问您一次。MCP 没有针对工具定义的内容寻址，官方注册表验证的是命名空间而不是内容，而您笔记本电脑上的扫描器只能看到服务器展示给这台电脑的东西。HISTOR 就是缺失的那份公共记忆：它记录每个服务器公布过什么，对其签名，并告诉任何来问的人：他们收到的，是否就是其他所有人看到的。

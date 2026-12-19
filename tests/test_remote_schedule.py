@@ -485,3 +485,58 @@ def test_a_read_and_its_schedule_commit_together(world):
     assert separate == []  # both the good and the failed read updated the schedule in their own transaction
     assert state(s, good)["next_due"] == after(world["clock"](), 21600) and state(s, good)["failures"] == 0
     assert state(s, bad)["failures"] == 1
+
+
+@pytest.mark.parametrize("status, second", [("http-401", 86400), ("robots-disallowed", 43200)])
+def test_a_login_or_robots_refusal_is_asked_weekly_after_three_in_a_row(world, status, second):
+    # 2026-12-19: 15,416 endpoints wanted a login and 13,353 were closed by robots.txt, each asked again every day.
+    s = enable(world)
+    target = make_target("io.example/refuses", "/r")
+    world["targets"].append(target)
+    s.crawler.run(include_remote=False)
+    queue = s.crawler.remote_schedule
+    t0 = world["clock"]()
+    queue.record(target.id, t0, status)
+    t1 = state(s, target)["next_due"]
+    queue.record(target.id, t1, status)
+    assert state(s, target)["next_due"] == after(t1, second)  # the first two refusals keep the usual backoff
+    t2 = state(s, target)["next_due"]
+    queue.record(target.id, t2, status)
+    assert state(s, target)["next_due"] == after(t2, 604800)
+    queue.record(target.id, after(t2, 604800), "ok")
+    assert state(s, target)["failures"] == 0 and state(s, target)["next_due"] == after(t2, 604800 + 21600)
+
+
+def test_other_failures_and_a_zero_setting_keep_the_daily_cap(world):
+    s = enable(world)
+    s.settings = s.crawler.settings = replace(s.settings, remote_refused_interval_s=0)
+    queue = s.crawler.remote_schedule = RemoteSchedule(s.store, s.settings)
+    login, gone = make_target("io.example/login", "/l"), make_target("io.example/gone", "/g")
+    world["targets"].extend([login, gone])
+    s.crawler.run(include_remote=False)
+    now = world["clock"]()
+    for _ in range(4):
+        queue.record(login.id, now, "http-401")
+        queue.record(gone.id, now, "dns")
+    assert state(s, login)["next_due"] == after(now, 86400)
+    assert state(s, gone)["next_due"] == after(now, 86400)
+
+
+def test_stats_average_gaps_over_readable_endpoints_and_count_failures_by_status(world):
+    # The mean gap read "15 hours" while readable endpoints were read every 6.0 hours (2026-12-19).
+    s = enable(world)
+    good, login = make_target("io.example/good", "/g"), make_target("io.example/login", "/l")
+    world["targets"].extend([good, login])
+    s.crawler.run(include_remote=False)
+    queue = s.crawler.remote_schedule
+    t0 = world["clock"]()
+    queue.record(good.id, t0, "ok")
+    queue.record(good.id, after(t0, 21600), "ok")
+    queue.record(login.id, t0, "http-401")
+    queue.record(login.id, after(t0, 86400), "http-401")
+    with s.store.db.transaction() as tx:
+        tx.execute("UPDATE targets SET last_status='http-401' WHERE id=?", (login.id,))
+    st = queue.stats(after(t0, 86400))
+    assert st["lastGapMeanSeconds"] == 21600 and st["lastGapMaxSeconds"] == 21600
+    assert st["failing"] == {"total": 1, "byStatus": {"http-401": 1}}
+    assert st["readable"] == st["scheduled"] - 1

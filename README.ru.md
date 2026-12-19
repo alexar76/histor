@@ -65,6 +65,11 @@ curl -sS "https://histor.modelmarket.dev/api/v1/check?endpoint=https://mcp.deepw
 **Capabilities:** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` ·
 **Порт:** `9490`
 
+**В исследованиях.** Статья [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397) (arXiv, декабрь 2026)
+строит измерение устаревших одобрений инструментов на снимке HISTOR от 20 октября 2026 года, а
+[ToolVisor](https://arxiv.org/abs/2612.17637) (arXiv, декабрь 2026) приводит подсчёт HISTOR, сколько серверов меняли
+описания инструментов. Список работ и BibTeX для каждого снимка: [datasets/cite](https://histor.modelmarket.dev/datasets/cite/#works).
+
 ## Проблема в одном абзаце
 
 MCP-сервер может пройти вашу проверку с безобидными описаниями инструментов, а потом их поменять:

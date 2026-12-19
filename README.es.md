@@ -65,6 +65,11 @@ Código, incidencias y versiones: [github.com/alexar76/histor](https://github.co
 **Capacidades:** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` ·
 **Puerto:** `9490`
 
+**En la investigación.** [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397) (arXiv, diciembre de 2026)
+basa su medición de aprobaciones caducadas en la instantánea de HISTOR del 20 de octubre de 2026, y
+[ToolVisor](https://arxiv.org/abs/2612.17637) (arXiv, diciembre de 2026) cita el recuento de HISTOR de servidores que
+cambiaron sus definiciones de herramientas. La lista y el BibTeX de cada instantánea: [datasets/cite](https://histor.modelmarket.dev/datasets/cite/#works).
+
 ## El problema, en un párrafo
 
 Un servidor MCP puede superar su revisión con descripciones de herramientas inofensivas y cambiarlas

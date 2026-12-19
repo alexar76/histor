@@ -31,3 +31,6 @@ successor's loopback port 9491.
   endpoint per rolling 24 hours, including retries, across process restarts.
   The timer runs every 30 minutes. A 409 can trigger one retry and a 429 pauses
   the endpoint according to the retry policy.
+- Listed on 2026-12-18 (Witness Network commit `37c08434d`, qpd 96). The
+  witness list was written and the timer enabled on 2026-12-19; record in
+  `artifacts/histor-log-v2-witness-push-2026-12-19/`.

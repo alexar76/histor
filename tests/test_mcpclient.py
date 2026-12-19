@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import socket
 
 import httpx
+import pytest
 
 from histor import mcpclient
 from histor.mcpclient import McpReader
@@ -84,3 +86,17 @@ def test_oversized_bodies_are_cut_off(monkeypatch):
 def test_a_private_endpoint_is_blocked_by_default():
     obs = McpReader(timeout=5).list_tools("https://127.0.0.1/mcp")
     assert obs.status == "blocked-address"
+
+
+def test_a_name_that_does_not_resolve_is_dns_not_a_blocked_address():
+    # 2026-12-19: 216 endpoints of server.smithery.ai, whose name no longer resolves, read as "blocked-address".
+    from histor.netguard import BlockedAddress, UnresolvedHost, resolve_public
+
+    def nxdomain(*_a, **_k):
+        raise socket.gaierror(-2, "Name or service not known")
+
+    with pytest.raises(UnresolvedHost) as caught:
+        resolve_public("https://gone.example/mcp", resolver=nxdomain)
+    assert isinstance(caught.value, BlockedAddress)  # every other caller still refuses it
+    obs = McpReader(timeout=5).list_tools("https://histor-test-host-that-does-not-exist.invalid/mcp")
+    assert obs.status == "dns" and "cannot resolve" in obs.detail
