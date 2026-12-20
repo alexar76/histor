@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.19 — 2026-12-20
+
+- **Snapshots know the log's lineage.** A frozen log's snapshot says it is the log's final one, and a successor log's
+  snapshots say their history starts at the switch and link the predecessor's final snapshot
+  (`HISTOR_DATASET_PREDECESSOR_SNAPSHOT`). Both are in the signed manifest (`lineage`) and in the card; a log without a
+  lineage writes the same snapshot as before.
+- **`HISTOR_DATASET_MODULE_FORCE=1`** (`deploy/export_dataset.sh`) mounts the host's `dataset.py` even when the image
+  has one, so a snapshot fix reaches the next export without recreating the service.
+- **The open-data page links Research & Adoption** (`/datasets/research/`: papers citing HISTOR, verified
+  integrations, related IETF work), and its citation link no longer names a fixed range of snapshots.
+
 ## 0.14.18 — 2026-12-20
 
 - **vet402 lookups fit its free allowance.** Since December vet402 answers `402` (`keyless_daily_limit`) after 100

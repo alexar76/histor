@@ -326,10 +326,63 @@ def _write(store: Store, key: Any, d: Path, *, opt_out: tuple[str, ...], now: st
         "counts": tally,
         "files": files,
     }
+    lineage = _lineage(store)
+    if lineage:
+        body["lineage"] = lineage
     manifest = sign_document(key, body)
     (d / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     (d / "README.md").write_text(dataset_card(manifest), encoding="utf-8")
     return manifest
+
+
+#: Where the predecessor log's final snapshot is published (a URL), named by the host that runs the export.
+PREDECESSOR_SNAPSHOT_ENV = "HISTOR_DATASET_PREDECESSOR_SNAPSHOT"
+
+
+def _lineage(store: Store) -> dict[str, Any] | None:
+    """The log's histor-tlog/2 lineage (histor.lineage), when it has one: a frozen log's snapshot is its final
+    one, and a successor log's snapshots hold only what it recorded after the switch."""
+    out: dict[str, Any] = {}
+    for meta_key, name in (("lineage_successor", "successor"), ("lineage_predecessor", "predecessor")):
+        raw = store.get_meta(meta_key)
+        if not raw:
+            continue
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            out[name] = {k: row[k] for k in ("origin", "leafIndex", "id") if row.get(k) is not None}
+    snapshot = os.environ.get(PREDECESSOR_SNAPSHOT_ENV, "").strip()
+    if snapshot and "predecessor" in out:
+        out["predecessor"]["snapshot"] = snapshot
+    return out or None
+
+
+def _lineage_section(m: dict[str, Any]) -> str:
+    lineage = m.get("lineage") or {}
+    parts = []
+    successor = lineage.get("successor")
+    if successor:
+        parts.append(
+            "\n## The final snapshot of this log\n\n"
+            f"This log is frozen: its leaf {successor.get('leafIndex', 0):,} names the successor log "
+            f"`{successor.get('origin', '?')}`, and it appends nothing after it. The tree head in `manifest.json` "
+            "is its final head, so this snapshot holds the whole history of this log. Later HISTOR snapshots come "
+            "from the successor log and record changes from the switch on.\n")
+    predecessor = lineage.get("predecessor")
+    if predecessor:
+        where = predecessor.get("snapshot")
+        parts.append(
+            "\n## History before this log\n\n"
+            f"This log continues `{predecessor.get('origin', '?')}`: its leaf {predecessor.get('leafIndex', 0):,} "
+            "records that log's final head and the witnesses who cosigned it. These files hold only what this log "
+            "recorded itself, so changes, earlier tool sets and package runs from before the switch are in the "
+            "predecessor's final snapshot"
+            + (f": {where}" if where else "")
+            + ". Server ids and tool-set digests are the same in both logs, so the two snapshots' files can be "
+            "concatenated; label ids are checked against the log that issued them.\n")
+    return "".join(parts)
 
 
 def _extras_counting(f: dict[str, Any]) -> str:
@@ -482,7 +535,7 @@ first appears, stays the same, or changes. This snapshot is that record as files
 - **{c['blockTier']:,}** servers with a block-tier WARDEN pattern match, **{c['adviseOnly']:,}** advise-only
 
 Live view and per-server pages: {m['source']} · code: {m['code']}
-
+{_lineage_section(m)}
 ## Files
 
 | File | Rows | Size | SHA-256 |

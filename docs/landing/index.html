@@ -25,7 +25,40 @@
 <meta name="theme-color" content="#05080d"/>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2305080d'/%3E%3Cpath d='M16 6v6M16 12l-6 6M16 12l6 6M10 18l-3 6M10 18l3 6M22 18l-3 6M22 18l3 6' stroke='%235fe3ff' stroke-width='1.6' fill='none'/%3E%3Ccircle cx='16' cy='6' r='2.6' fill='%23ffd58a'/%3E%3C/svg%3E"/>
 <link href="assets/fonts/fonts.css" rel="stylesheet"/>
-<link href="assets/histor.css" rel="stylesheet"/>
+<link rel="stylesheet" href="assets/histor.css"/>
+<style>
+/* Keep a direct link visible beside the collapsed menu. The desk sets html.lang. */
+.research-link{font-size:14px;color:var(--obs);line-height:1.25;text-align:center}
+.research-link a{display:none;text-decoration:none;padding:10px 0}
+.research-link a:hover{text-decoration:underline;text-underline-offset:4px}
+html:lang(en) .research-link [lang=en],html:lang(ru) .research-link [lang=ru],
+html:lang(es) .research-link [lang=es],html:lang(fr) .research-link [lang=fr],
+html:lang(zh) .research-link [lang=zh]{display:block}
+.hero .research-link{max-width:560px;margin:0 0 18px;font-size:15px;line-height:1.5;text-align:left}
+.hero .research-link a{padding:0;color:var(--ink-2)}
+.hero .research-link strong{color:var(--ink)}
+.hero .research-link span{color:var(--obs);white-space:nowrap}
+.hero .research-link span::after{content:" →"}
+.hero .research-link a:hover{text-decoration:none}
+.hero .research-link a:hover span{text-decoration:underline;text-underline-offset:4px}
+@media (min-width:981px) and (max-width:1160px){
+  nav .row{gap:12px}
+  .nav-links{gap:12px}
+}
+@media (min-width:981px) and (max-width:1070px){
+  nav .row,.nav-links{gap:9px}
+  .nav-links a,.research-link{font-size:13px}
+  .langs-bar button{padding-inline:5px}
+}
+@media (max-width:980px){
+  .research-link{margin-left:auto}
+  nav .burger{margin-left:0}
+}
+@media (max-width:420px){
+  nav .row{gap:10px;padding:0 12px}
+  .research-link{font-size:13px}
+}
+</style>
 <!-- three@0.185.0 is vendored under assets/vendor/three and imported by relative path: the page makes
      no third-party request and carries no inline script, so CSP script-src 'self' holds. -->
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://histor.modelmarket.dev/#site","url":"https://histor.modelmarket.dev/","name":"HISTOR — transparency log for MCP tool definitions","description":"A public, signed, append-only record of what MCP servers advertise: tool names, descriptions and schemas, every change, and a /check that says whether what a client received was observed.","publisher":{"@type":"Organization","name":"modelmarket.dev","url":"https://modelmarket.dev/"}},{"@type":"SoftwareApplication","@id":"https://histor.modelmarket.dev/#app","name":"HISTOR","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS","url":"https://histor.modelmarket.dev/","downloadUrl":"https://pypi.org/project/aimarket-histor/","codeRepository":"https://github.com/alexar76/histor","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"isRelatedTo":{"@type":"Dataset","name":"HISTOR snapshot: MCP tool definitions and how they change","url":"https://histor.modelmarket.dev/datasets/","identifier":"https://doi.org/10.5281/zenodo.23512759"}}]}</script>
@@ -47,7 +80,14 @@
       <a href="#how" data-i="nav_how">How it works</a>
       <a href="https://github.com/alexar76/histor" data-i="nav_code">GitHub</a>
     </div>
-    <div class="langs langs-bar" role="group" aria-label="Language">
+    <div class="research-link">
+      <a lang="en" href="https://histor.modelmarket.dev/datasets/research/">Research &amp; Adoption</a>
+      <a lang="ru" href="https://histor.modelmarket.dev/datasets/research/ru.html">Исследования и интеграции</a>
+      <a lang="es" href="https://histor.modelmarket.dev/datasets/research/es.html">Investigación y adopción</a>
+      <a lang="fr" href="https://histor.modelmarket.dev/datasets/research/fr.html">Recherche et intégrations</a>
+      <a lang="zh" href="https://histor.modelmarket.dev/datasets/research/zh.html">研究与应用</a>
+    </div>
+    <div role="group" class="langs langs-bar" aria-label="Language">
       <button type="button" data-lang="en">EN</button><button type="button" data-lang="ru">RU</button><button type="button" data-lang="es">ES</button><button type="button" data-lang="fr">FR</button><button type="button" data-lang="zh">ZH</button>
     </div>
     <button class="burger" id="burger" type="button" aria-label="Open menu" aria-expanded="false">☰</button>
@@ -76,7 +116,14 @@
       <h1 data-i="h1">Every MCP server's tools, <em>on the record</em>.</h1>
       <p class="lead" data-i="lead">Your AI client trusts the tool descriptions an MCP server sends it — and a server can change them after you approved it. HISTOR keeps a public, signed record of what every remote MCP server in the official registry advertised, and tells you the day it changed.</p>
       <p class="sublead" data-i="sublead">Remote endpoints: it lists tools and never calls one. Registry packages: bounded canary calls run inside the isolated sandbox. It never says a server is safe — it tells you what was said, and when.</p>
-      <form class="lookup" id="lookup" role="search">
+      <p class="research-link">
+        <a lang="en" href="https://histor.modelmarket.dev/datasets/research/">Researchers at <strong>Microsoft</strong> and <strong>Meta</strong> cite HISTOR. <span>Research &amp; Adoption</span></a>
+        <a lang="ru" href="https://histor.modelmarket.dev/datasets/research/ru.html">Исследователи из <strong>Microsoft</strong> и <strong>Meta</strong> цитируют HISTOR. <span>Исследования и интеграции</span></a>
+        <a lang="es" href="https://histor.modelmarket.dev/datasets/research/es.html">Investigadores de <strong>Microsoft</strong> y <strong>Meta</strong> citan a HISTOR. <span>Investigación y adopción</span></a>
+        <a lang="fr" href="https://histor.modelmarket.dev/datasets/research/fr.html">Des chercheurs de <strong>Microsoft</strong> et de <strong>Meta</strong> citent HISTOR. <span>Recherche et intégrations</span></a>
+        <a lang="zh" href="https://histor.modelmarket.dev/datasets/research/zh.html"><strong>Microsoft</strong> 和 <strong>Meta</strong> 的研究人员在论文中引用了 HISTOR。 <span>研究与应用</span></a>
+      </p>
+      <form id="lookup" class="lookup" role="search">
         <input id="lookup-q" type="search" autocomplete="off" data-i-ph="lookup_ph" placeholder="Server name or endpoint URL" aria-label="Server name or endpoint URL"/>
         <button class="btn btn-primary" type="submit" data-i="lookup_go">Look up</button>
       </form>

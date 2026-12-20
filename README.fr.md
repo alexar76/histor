@@ -65,10 +65,15 @@ Code, tickets et versions : [github.com/alexar76/histor](https://github.com/alex
 **Capacités :** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` ·
 **Port :** `9490`
 
-**Dans la recherche.** [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397) (arXiv, décembre 2026) fonde
-sa mesure des approbations périmées sur l’instantané HISTOR du 20 octobre 2026, et
-[ToolVisor](https://arxiv.org/abs/2612.17637) (arXiv, décembre 2026) cite le décompte HISTOR des serveurs qui ont
-changé leurs définitions d’outils. La liste et le BibTeX de chaque instantané : [datasets/cite](https://histor.modelmarket.dev/datasets/cite/#works).
+**[Recherche et intégrations](https://histor.modelmarket.dev/datasets/research/fr.html)**
+
+- Dans [ToolVisor](https://arxiv.org/abs/2612.17637), des chercheurs de **Microsoft** citent les mesures de HISTOR
+  sur la fréquence des changements de définition des outils MCP (décembre 2026, [référence 5](https://arxiv.org/pdf/2612.17637v1#page=13)).
+- Dans [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397), des chercheurs de **Meta** citent et utilisent
+  l’instantané de HISTOR du 20 octobre 2026 pour étudier ce qui se passe quand un outil change mais conserve
+  son nom et l’autorisation de l’utilisateur (décembre 2026, [référence 50](https://arxiv.org/pdf/2612.25397v1#page=13)).
+
+[Publications et références BibTeX de chaque instantané](https://histor.modelmarket.dev/datasets/cite/#works)
 
 ## Le problème, en un paragraphe
 

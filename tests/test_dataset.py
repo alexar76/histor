@@ -190,3 +190,30 @@ def test_the_host_export_refuses_a_key_that_is_not_the_logs(world, tmp_path):
     s.settings.issuer_key_path.write_bytes(b"\x01" * 32)
     with pytest.raises(RuntimeError, match="not of the key on disk"):
         dataset.open_readonly(s.settings)
+
+
+def test_a_frozen_log_says_its_snapshot_is_final_and_a_successor_points_back(world, tmp_path, monkeypatch):
+    s = crawl_with_a_change(world)
+    plain = dataset.export(s.store, s.key, tmp_path / "plain")
+    assert "lineage" not in plain
+    assert "## History before this log" not in (tmp_path / "plain" / "README.md").read_text()
+
+    with s.store.db.transaction() as tx:
+        s.store.set_meta(tx, "lineage_successor", json.dumps(
+            {"id": "urn:uuid:1", "leafIndex": 5503828, "origin": "logs.example/log/v2"}))
+    final = dataset.export(s.store, s.key, tmp_path / "final")
+    assert verify_document(final, s.key.did, dataset.DATASET_TYPE)
+    assert final["lineage"] == {"successor": {"origin": "logs.example/log/v2", "leafIndex": 5503828, "id": "urn:uuid:1"}}
+    card = (tmp_path / "final" / "README.md").read_text()
+    assert "## The final snapshot of this log" in card and "leaf 5,503,828" in card
+
+    with s.store.db.transaction() as tx:
+        tx.execute("DELETE FROM meta WHERE key='lineage_successor'")
+        s.store.set_meta(tx, "lineage_predecessor", json.dumps(
+            {"id": "urn:uuid:2", "leafIndex": 58, "origin": "old.example/log"}))
+    monkeypatch.setenv(dataset.PREDECESSOR_SNAPSHOT_ENV, "https://old.example/datasets/2026-12-20/")
+    succ = dataset.export(s.store, s.key, tmp_path / "succ")
+    assert succ["lineage"]["predecessor"]["snapshot"] == "https://old.example/datasets/2026-12-20/"
+    card = (tmp_path / "succ" / "README.md").read_text()
+    assert "## History before this log" in card and "`old.example/log`" in card
+    assert "final snapshot: https://old.example/datasets/2026-12-20/." in card

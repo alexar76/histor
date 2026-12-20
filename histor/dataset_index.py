@@ -237,6 +237,7 @@ p code,li code{{overflow-wrap:anywhere}}.cite a{{overflow-wrap:anywhere}}
 <p class="lead">HISTOR reads the tool list of every remote MCP server in the official MCP registry every six hours (every 30 minutes
 for a week once its tools have changed twice in a week), and runs every new version of npm and PyPI MCP packages in a sandbox. Once a week the whole record is published here as files:
 what each server advertised, and every change, field by field. Free under CC BY 4.0.</p>
+<p><a href="/datasets/research/">Research &amp; Adoption</a> · Papers citing HISTOR, verified integrations and related IETF work.</p>
 <div class="stats">
 <div class="stat"><b>{c['listed']:,}</b><span>listed servers and packages</span></div>
 <div class="stat"><b>{f['toolsets.jsonl.gz']['rows']:,}</b><span>distinct tool lists</span></div>
@@ -265,7 +266,7 @@ GROUP BY s.name ORDER BY changes DESC LIMIT 20;</pre>
 servers = pd.read_json("{BASE}/latest/servers.jsonl.gz", lines=True)</pre>
 <section id="cite">
 <h2>Cite</h2>
-<p><a href="https://histor.modelmarket.dev/datasets/cite/">Get BibTeX for six snapshots from 20 October to 16 November 2026</a>.</p>
+<p><a href="https://histor.modelmarket.dev/datasets/cite/">Get BibTeX by snapshot date</a>.</p>
 {cite_section(day, dois)}
 </section>
 <h2>Check it</h2>

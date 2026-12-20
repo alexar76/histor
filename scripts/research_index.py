@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Build a dated, static /datasets/research/ from reviewed evidence.
+
+Run python3 scripts/research_index.py OUT and deploy OUT as the research
+directory. Keep the signed note with the pages. A later live checkpoint
+cannot substantiate the count on this particular one.
+"""
+import argparse
+import json
+from html import escape
+from pathlib import Path
+from shutil import copyfile
+
+from cite_index import WORKS
+
+SOURCE = Path(__file__).resolve().parents[1] / "docs" / "research"
+SITE = "https://histor.modelmarket.dev/datasets/research/"
+LANGS = {"en": "English", "ru": "Русский", "fr": "Français", "es": "Español", "zh": "中文"}
+NOTE = "checkpoint-104243.txt"
+KEYS = "ed25519-104243.txt"
+SLIDES = "https://datatracker.ietf.org/meeting/127/materials/slides-127-dawn-"
+MDI = SLIDES + "05-architecture-minimum-public-discovery-information-requirements-and-common-semantics-01"
+ARD = SLIDES + "10-protocols-agentic-resource-discovery-ard-architecture-initial-contact-and-lookup-02"
+DRAFT = "https://datatracker.ietf.org/doc/html/draft-cui-dawn-mdi-model-02#appendix-C-3"
+STUDY = ("https://modelmarket.dev/blog/45-of-remote-mcp-servers-changed-their-tool-definitions-"
+         "in-four-weeks-the-log-is-now-a-dataset/")
+LIST = "https://github.com/transparency-dev/witness-network/commit/37c08434de7b69e0a73b6d9a0e77d4c07cfba4e7"
+EXAMPLE = "https://github.com/stafordtituss/amep/blob/347ee45b704c4dba3c11029d7401afff753c3174/interop/histor/README.md"
+SECTIONS = ("papers", "adoption", "ietf")
+
+
+def path(lang):
+    return "./" if lang == "en" else lang + ".html"
+
+
+def links(*items):
+    return '<div class="links">' + "".join(
+        f'<a href="{escape(url)}">{escape(label)}</a>' for label, url in items
+    ) + "</div>"
+
+
+def row(anchor, title, text, *items, subtitle=""):
+    sub = f"<small>{escape(subtitle)}</small>" if subtitle else ""
+    return (f'<article class="row" id="{anchor}"><div><h3>{escape(title)}</h3>{sub}</div>'
+            f'<div><p>{escape(text)}</p>{links(*items)}</div></article>')
+
+
+def render(lang, t):
+    def paper(org, author, number, key, page, reference, related):
+        work = next(w for w in WORKS if w["where"] == "arXiv:" + number)
+        pdf = f"https://arxiv.org/pdf/{number}v1#page="
+        pages = [(f'PDF · {t["page"]} {page}', pdf + str(page))]
+        if key == "luo":
+            pages.append((f'{t["page"]} 5', pdf + "5"))
+        sources = links(*pages, (f'{t["ref"]} {reference}', pdf + "13"), related)
+        unit = escape(t['unit' if key == 'ms' else 'result'])
+        return f"""<article id="{org.lower()}">
+<div class="by"><strong>{org}</strong><time>{work["date"]}</time></div>
+<h3 lang="en"><a href="{work['url']}">{escape(work['title'])}</a></h3>
+<small>{author} et al. · {escape(t['preprint'])} · {work['where']}</small>
+<p>{escape(t[key])}</p><aside>{unit}</aside>{sources}</article>"""
+
+    def heading(section):
+        num = SECTIONS.index(section) + 1
+        return f'<span class="num">0{num}</span>{escape(t[section])}'
+
+    alternate = "".join(f'<link rel="alternate" hreflang="{k}" href="{SITE + path(k).removeprefix("./")}">'
+                        for k in LANGS)
+    languages = "".join(
+        f'<a lang="{k}" hreflang="{k}" title="{name}" href="{path(k)}"'
+        + (' aria-current="page"' if k == lang else '') + f'>{k.upper() if k != "zh" else "中文"}</a>'
+        for k, name in LANGS.items())
+    toc = "".join(f'<a href="#{section}">{heading(section)}</a>' for section in SECTIONS)
+    title = escape(t['title'])
+    canonical = SITE + path(lang).removeprefix("./")
+    integrations = [
+        row('witness', 'Witness Network', t['witness'], (t['list'], LIST), (t['saved'], NOTE), (t['keys'], KEYS),
+            (t['latest'], '/api/v1/log/checkpoint/cosigned'), subtitle='logs.modelmarket.dev/log/v2'),
+        row('homo-universalis', 'Homo Universalis', t['registry'],
+            ('MCP Registry', 'https://registry.modelcontextprotocol.io/v0.1/servers?search=ai.homouniversalis&version=latest'),
+            (t['key'], 'https://homouniversalis.ai/.well-known/mcp-registry-auth'),
+            ('HISTOR MTL/1', 'https://homouniversalis.ai/'), subtitle='dev.modelmarket.histor/tool-sets'),
+        row('mcpwatch', 'mcpwatch', t['peer'],
+            (t['report'], '/datasets/peers/mcpwatch/2026-12-20/list.report.md'),
+            (t['source'], 'https://github.com/alexar76/histor/issues/15'),
+            ('digests.jsonl', 'https://www.mcpwatch.io/digests.jsonl'), subtitle='MTL/1'),
+        row('amep', 'AMEP', t['amep'], ('MCP §4.1', 'https://github.com/stafordtituss/amep/pull/109'),
+            (t['example'], EXAMPLE), subtitle='x-mcp-tool-set-digest'),
+    ]
+    standards = [
+        row('mdi', 'DAWN · MDI', t['mdi'], (f'{t["slide"]} 6', MDI + '#page=6'),
+            subtitle='IETF 127 · 2026-11-19'),
+        row('ard', 'DAWN · ARD', t['ard'], (f'{t["slide"]} 6', ARD + '#page=6'),
+            (f'{t["slide"]} 7', ARD + '#page=7'), subtitle='IETF 127 · 2026-11-19'),
+        row('draft', 'MDI · Internet-Draft', t['ack'], ('draft-cui-dawn-mdi-model-02 · C', DRAFT),
+            subtitle='2026-11-02'),
+    ]
+    return f"""<!doctype html>
+<html lang="{lang}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title} · HISTOR</title>
+<meta name="description" content="{escape(t['intro'])}">
+<link rel="canonical" href="{canonical}">{alternate}
+<link rel="stylesheet" href="/assets/fonts/fonts.css">
+<style>{(SOURCE / 'style.css').read_text(encoding='utf-8')}</style></head>
+<body><header><nav><a class="brand" href="/">HISTOR</a><a href="/datasets/">{escape(t['data'])}</a></nav>
+<nav class="languages" aria-label="EN RU FR ES 中文">{languages}</nav></header>
+<main><div class="hero"><small>{escape(t['date'])} · <time>2026-12-20</time></small>
+<h1>{title}</h1><p>{escape(t['intro'])}</p>
+<svg aria-hidden="true" viewBox="0 0 240 160" fill="none" stroke="currentColor" stroke-width="1.6">
+<defs><g id="pair"><path d="M0 0H30V-18H66M30 0V18H66"/><circle cx="66" cy="-18" r="4" fill="#66e4f6"/>
+<circle cx="66" cy="18" r="4" fill="#66e4f6"/></g></defs>
+<path d="M14 80H55V42H151M55 80V118H151"/><use href="#pair" x="151" y="42"/><use href="#pair" x="151" y="118"/>
+<g fill="#10212d" stroke="#66e4f6"><circle cx="151" cy="42" r="6"/><circle cx="151" cy="118" r="6"/>
+<circle cx="14" cy="80" r="8" fill="#ffd58a" stroke="#ffd58a"/></g></svg></div>
+<nav class="toc">{toc}</nav>
+<section id="papers"><h2>{heading('papers')}</h2><div class="grid">
+{paper('Microsoft','Suman Nath','2612.17637','ms',1,5,(t['study'],STUDY))}
+{paper('Meta','Xuechun Luo','2612.25397','luo',4,50,(t['snapshot'],'https://doi.org/10.5281/zenodo.23512760'))}
+</div></section>
+<section id="adoption"><h2>{heading('adoption')}</h2>{"".join(integrations)}</section>
+<section id="ietf"><h2>{heading('ietf')}</h2><p>{escape(t['context'])}</p>{"".join(standards)}</section>
+</main><footer><a class="brand" href="/">HISTOR</a>
+{links((t['cite'],'/datasets/cite/'),(t['check'],'/check'))}</footer></body></html>
+"""
+
+
+def build(out):
+    out.mkdir(parents=True, exist_ok=True)
+    for lang in LANGS:
+        strings = json.loads((SOURCE / f"{lang}.json").read_text(encoding="utf-8"))
+        filename = "index.html" if lang == "en" else path(lang)
+        (out / filename).write_text(render(lang, strings), encoding="utf-8")
+    for file in (NOTE, KEYS):
+        copyfile(SOURCE / file, out / file)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    build(parser.parse_args().out)

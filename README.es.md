@@ -65,10 +65,15 @@ Código, incidencias y versiones: [github.com/alexar76/histor](https://github.co
 **Capacidades:** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` ·
 **Puerto:** `9490`
 
-**En la investigación.** [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397) (arXiv, diciembre de 2026)
-basa su medición de aprobaciones caducadas en la instantánea de HISTOR del 20 de octubre de 2026, y
-[ToolVisor](https://arxiv.org/abs/2612.17637) (arXiv, diciembre de 2026) cita el recuento de HISTOR de servidores que
-cambiaron sus definiciones de herramientas. La lista y el BibTeX de cada instantánea: [datasets/cite](https://histor.modelmarket.dev/datasets/cite/#works).
+**[Investigación y adopción](https://histor.modelmarket.dev/datasets/research/es.html)**
+
+- En [ToolVisor](https://arxiv.org/abs/2612.17637), investigadores de **Microsoft** citan los datos de HISTOR sobre
+  la frecuencia con que cambian las definiciones de las herramientas MCP (diciembre de 2026, [referencia 5](https://arxiv.org/pdf/2612.17637v1#page=13)).
+- En [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397), investigadores de **Meta** citan y utilizan
+  la instantánea de HISTOR del 20 de octubre de 2026 para estudiar qué ocurre cuando una herramienta cambia
+  pero conserva su nombre y el permiso del usuario (diciembre de 2026, [referencia 50](https://arxiv.org/pdf/2612.25397v1#page=13)).
+
+[Publicaciones y BibTeX de cada instantánea](https://histor.modelmarket.dev/datasets/cite/#works)
 
 ## El problema, en un párrafo
 

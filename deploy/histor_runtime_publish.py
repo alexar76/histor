@@ -5,11 +5,11 @@ Installed as /usr/local/sbin/histor-runtime-publish on the HISTOR host (histor-r
 """
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 DIRECTORY = Path('/run/histor-runtime')
 # The container whose image MOMUS's daily quality run is bound to. Log v2 takes over on switch day

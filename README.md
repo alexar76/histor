@@ -70,10 +70,15 @@ Source, issues and releases: [github.com/alexar76/histor](https://github.com/ale
 **Capabilities:** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` ·
 **Port:** `9490`
 
-**Used in research.** [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397) (arXiv, December 2026) builds its
-measurement of stale tool approvals on HISTOR's 20 October 2026 snapshot, and
-[ToolVisor](https://arxiv.org/abs/2612.17637) (arXiv, December 2026) cites HISTOR's count of servers that changed their
-tool definitions. The list, and BibTeX for every snapshot: [datasets/cite](https://histor.modelmarket.dev/datasets/cite/#works).
+**[Research & Adoption](https://histor.modelmarket.dev/datasets/research/)**
+
+- In [ToolVisor](https://arxiv.org/abs/2612.17637), researchers at **Microsoft** cite HISTOR’s measurements
+  of how often MCP tool definitions change (December 2026, [reference 5](https://arxiv.org/pdf/2612.17637v1#page=13)).
+- In [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397), researchers at **Meta** cite and use
+  HISTOR’s 20 October 2026 snapshot to study what happens when a tool changes but its name and the user’s
+  approval stay the same (December 2026, [reference 50](https://arxiv.org/pdf/2612.25397v1#page=13)).
+
+[Papers and BibTeX for each snapshot](https://histor.modelmarket.dev/datasets/cite/#works)
 
 ## The problem, in one paragraph
 

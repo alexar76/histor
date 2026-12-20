@@ -65,9 +65,12 @@ curl -sS "https://histor.modelmarket.dev/api/v1/check?endpoint=https://mcp.deepw
 **能力：** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` ·
 **端口：** `9490`
 
-**研究中的使用。** [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397)（arXiv，2026 年 12 月）以 HISTOR
-2026 年 10 月 20 日的快照为数据，测量按名称保存的工具批准何时过期；[ToolVisor](https://arxiv.org/abs/2612.17637)（arXiv，2026 年 12 月）
-引用了 HISTOR 关于服务器更改工具定义的统计。完整列表及每个快照的 BibTeX：[datasets/cite](https://histor.modelmarket.dev/datasets/cite/#works)。
+**[研究与应用](https://histor.modelmarket.dev/datasets/research/zh.html)**
+
+- **Microsoft** 的研究人员在 [ToolVisor](https://arxiv.org/abs/2612.17637) 中引用了 HISTOR 关于 MCP 工具定义变更频率的统计数据（2026 年 12 月，[参考文献 5](https://arxiv.org/pdf/2612.17637v1#page=13)）。
+- **Meta** 的研究人员在 [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397) 中引用并使用了 HISTOR 2026 年 10 月 20 日的快照，研究工具定义发生变化但名称和用户授权保持不变时会产生什么影响（2026 年 12 月，[参考文献 50](https://arxiv.org/pdf/2612.25397v1#page=13)）。
+
+[论文列表及各快照的 BibTeX 引用](https://histor.modelmarket.dev/datasets/cite/#works)
 
 ## 一段话说清问题
 

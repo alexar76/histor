@@ -33,7 +33,7 @@ UA = {"User-Agent": "histor-cite-index (+https://histor.modelmarket.dev/datasets
 WORKS = (
     {
         "authors": "Xuechun Luo, Ray Zhang, Haoyu Zhou, William Yolland, Shashank Kedia, Ximing Chen, Hengji Wang, "
-                   "Sunil Kumar Garg",
+                   "Sunil Kumar Garg et al.",
         "title": "The Name Is Not the Tool: Measuring Stale Authority in the Model Context Protocol",
         "where": "arXiv:2612.25397", "url": "https://arxiv.org/abs/2612.25397", "date": "2026-12-15",
         "used": "Its measurement data: the 2026-10-20 snapshot (doi:10.5281/zenodo.23512760), whose 21,902 resolvable "
@@ -43,8 +43,8 @@ WORKS = (
         "authors": "Suman Nath, Shilpa Prabandham, Leonardo de Oliveira Nunes, Ranveer Chandra et al.",
         "title": "ToolVisor: Interface Virtualization for Speculative Tool Execution by AI Agents",
         "where": "arXiv:2612.17637", "url": "https://arxiv.org/abs/2612.17637", "date": "2026-12-10",
-        "used": "HISTOR's count that 45.1% of 10,929 remote MCP servers changed their tool definitions in 27 days, as "
-                "evidence that mocks of live tools drift.",
+        "used": "HISTOR's count that 45.1% of 10,929 MCP registry entries changed their tool definitions in 27 days, as "
+                "evidence that mocks of live tools drift. The later analysis by distinct host found 36.5%.",
     },
 )
 
@@ -123,7 +123,7 @@ def page(rows: list[tuple[str, str, str, str]], n_zenodo: int, n_hf: int) -> str
 <meta property="og:title" content="Cite the HISTOR snapshot you measured"><meta property="og:description" content="{n} dated snapshots of MCP tool definitions. One BibTeX download, with a permanent source for each snapshot.">
 <meta property="og:image" content="https://histor.modelmarket.dev/assets/og.png"><meta name="twitter:card" content="summary_large_image">
 <style>*{{box-sizing:border-box}}body{{margin:0;background:#101817;color:#eef5ef;font:1.05rem/1.6 system-ui,sans-serif}}main{{max-width:49rem;margin:auto;padding:2rem 1.1rem 4rem}}nav,footer{{font-size:.94rem}}a{{color:#9ce3c0;text-underline-offset:.16em}}h1{{font:600 clamp(2.1rem,6vw,3.8rem)/1.08 Georgia,serif;letter-spacing:-.03em;margin:2.6rem 0 1rem}}p{{max-width:43rem}}.download{{display:inline-block;padding:.65rem 1.1rem;background:#aeedca;color:#10231b;font-weight:700;border-radius:.35rem;text-decoration:none}}table{{width:100%;border-collapse:collapse;margin:1.7rem 0}}td,th{{border-bottom:1px solid #42554d;text-align:left;padding:.55rem .35rem}}code{{font-size:.9em}}h2{{font:600 1.5rem/1.2 Georgia,serif;margin:2.4rem 0 .6rem}}.works li{{margin:.7rem 0}}.used{{display:block;color:#c3d3ca;font-size:.95rem}}footer{{margin-top:2rem}}@media(max-width:30rem){{table{{font-size:.84rem}}td,th{{padding:.5rem .15rem}}main{{padding:1.25rem .85rem 2rem}}}}</style></head>
-<body><main><nav><a href="/">HISTOR</a> / <a href="/datasets/">Open data</a></nav>
+<body><main><nav><a href="/">HISTOR</a> / <a href="/datasets/">Open data</a> / <a href="/datasets/research/">Research &amp; Adoption</a></nav>
 <h1>Cite the snapshot you measured</h1>
 <p>HISTOR records the tool definitions advertised by MCP servers. Counts change as servers publish updates. If you report a result, choose the snapshot date from your analysis.</p>
 <p><a class="download" href="CITATIONS.bib" download>Download BibTeX</a></p>
