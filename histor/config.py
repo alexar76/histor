@@ -144,6 +144,16 @@ class Settings:
     log_origin: str = ""
     witness_name: str = ""
     witness_logs: str = ""
+    # HISTOR_WITNESS=0: this instance runs no witness (no /witness/v1, none in /api/v1/issuer). A successor log beside
+    # the original one sets it, so the instance's witness name and key stay with the original (histor-tlog/2 §3.4).
+    witness_enabled: bool = True
+    # vet402 delivery links (histor.delivery_links): HISTOR_DELIVERY_LINKS=0 runs no lookups (the frozen original
+    # instance, whose pages nobody is served any more); HISTOR_VET402_API_KEY lifts vet402's key-less daily cap.
+    delivery_links: bool = True
+    vet402_api_key: str = field(default="", repr=False)
+    # HISTOR_PREDECESSOR_BASE: where the predecessor log's records stay readable (e.g. https://histor.modelmarket.dev/log).
+    # With it and the predecessor leaf in the log, a server's record points to its earlier history there.
+    predecessor_base: str = ""
     head_witness_url: str = ""
     head_witness_vkey: str = ""
     wal_durable_slot: str = ""
@@ -245,6 +255,21 @@ class Settings:
         return self.log_origin or f"{self.public_host}/log"
 
     @property
+    def log_path(self) -> str:
+        """The path of the checkpoint origin, where c2sp.org/tlog-tiles serves the log: /log for
+        histor.modelmarket.dev/log, /log/v2 for logs.modelmarket.dev/log/v2, whatever the public base is."""
+        _, _, path = self.checkpoint_origin.partition("/")
+        return "/" + path.strip("/") if path.strip("/") else "/log"
+
+    @property
+    def log_url(self) -> str:
+        """Where the log's checkpoint and tiles are served: under the public base when the origin is on the
+        public host, else at the origin itself (https://<origin>), as a witness that found it in a list looks."""
+        if self.checkpoint_origin.startswith(self.public_host + "/"):
+            return self.public_base + self.log_path
+        return "https://" + self.checkpoint_origin.rstrip("/")
+
+    @property
     def cosigner_name(self) -> str:
         return self.witness_name or f"{self.public_host}/witness"
 
@@ -334,6 +359,10 @@ def load_settings() -> Settings:
         log_origin=os.environ.get("HISTOR_LOG_ORIGIN", "").strip(),
         witness_name=os.environ.get("HISTOR_WITNESS_NAME", "").strip(),
         witness_logs=os.environ.get("HISTOR_WITNESS_LOGS", "").strip(),
+        witness_enabled=_truthy("HISTOR_WITNESS", "1"),
+        delivery_links=_truthy("HISTOR_DELIVERY_LINKS", "1"),
+        vet402_api_key=os.environ.get("HISTOR_VET402_API_KEY", "").strip(),
+        predecessor_base=os.environ.get("HISTOR_PREDECESSOR_BASE", "").strip().rstrip("/"),
         head_witness_url=os.environ.get("HISTOR_HEAD_WITNESS_URL", "").strip(),
         head_witness_vkey=os.environ.get("HISTOR_HEAD_WITNESS_VKEY", "").strip(),
         wal_durable_slot=os.environ.get("HISTOR_WAL_DURABLE_SLOT", "").strip(),

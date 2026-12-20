@@ -1,0 +1,11 @@
+[Unit]
+Description=HISTOR log v2 backup: pg_dump of logs.modelmarket.dev/log/v2 and a copy of its keys (histor-backup, log v2 containers)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=HISTOR_BACKUP_DIR=/var/backups/histor-log-v2
+Environment=HISTOR_PG_CONTAINER=histor-log-v2-db-1
+Environment=HISTOR_APP_CONTAINER=histor-log-v2-log-1
+ExecStart=/usr/local/sbin/histor-backup

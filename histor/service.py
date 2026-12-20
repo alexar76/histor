@@ -160,9 +160,11 @@ def build(settings: Settings, *, crawler_kwargs: dict | None = None, backend: Ba
     )
     # histor-tlog/2: the witness has its own key (created on first use) and knows only the
     # logs the operator listed.
-    witness_key = SigningKey.from_seed(load_or_create_seed(settings.witness_key_path, create=True))
-    witness = Witness(store, witness_key, settings.cosigner_name,
-                      load_known_logs(Path(settings.witness_logs) if settings.witness_logs else None))
+    witness = None
+    if settings.witness_enabled:
+        witness_key = SigningKey.from_seed(load_or_create_seed(settings.witness_key_path, create=True))
+        witness = Witness(store, witness_key, settings.cosigner_name,
+                          load_known_logs(Path(settings.witness_logs) if settings.witness_logs else None))
     cosigner = None
     if settings.checkpoint_mldsa44:
         seed, from_size = checkpoint_mldsa44_seed(store, settings.checkpoint_mldsa44_key_path)
@@ -179,7 +181,8 @@ def build(settings: Settings, *, crawler_kwargs: dict | None = None, backend: Ba
         cosigner = CheckpointCosigner(signer, settings.checkpoint_origin, from_size)
     return Services(settings, backend, store, key, issuer, logbook, scanner, crawler, checker, provider,
                     receipts=receipts, revisions=revisions, witness=witness, checkpoint_cosigner=cosigner,
-                    delivery_links=DeliveryLinks() if serving else None)
+                    delivery_links=(DeliveryLinks(settings.vet402_api_key)
+                                    if serving and settings.delivery_links else None))
 
 
 def crawl_in_background(services: Services, *, include_remote: bool = True) -> bool:

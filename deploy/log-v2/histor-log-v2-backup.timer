@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily HISTOR log v2 backup (14:30 UTC, after the original log's 14:00 backup)
+
+[Timer]
+OnCalendar=*-*-* 14:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

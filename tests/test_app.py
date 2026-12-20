@@ -1095,3 +1095,42 @@ def test_servers_closed_by_robots_txt_are_counted_with_their_rule(api):
     assert body["namingHistor"] == 0 and body["howToAllow"].endswith("#crawler") and "servers" not in body
     listed = client.get("/api/v1/stats/robots/servers").json()
     assert listed["total"] == 1 and listed["servers"][0]["id"] == tid and listed["servers"][0]["rule"] == "Disallow: /a"
+
+
+def test_vet402_daily_allowance_pauses_lookups_until_the_next_utc_day():
+    """2026-12-20: vet402 answers 402 keyless_daily_limit after 100 key-less checks per IP and UTC day; HISTOR asked
+    again every five minutes and spent the allowance. Now it keeps its last records and waits for the next day."""
+    from datetime import UTC, datetime
+
+    from histor import delivery_links as dl
+
+    openapi = {"servers": [{"url": "https://modelmarket.dev"}], "paths": {
+        "/x402/histor-check": {"post": {"x-modelmarket-mcp-tools": [
+            {"endpoint": "https://modelmarket.dev/tools/mcp/security", "tool": "histor_check"}]}},
+        "/x402/warden-scan": {"post": {"x-modelmarket-mcp-tools": [
+            {"endpoint": "https://modelmarket.dev/tools/mcp/security", "tool": "warden_scan"}]}}}}
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "modelmarket.dev":
+            return httpx.Response(200, json=openapi)
+        asked.append(request.headers.get("authorization", ""))
+        return httpx.Response(402, json={"error": "keyless_daily_limit", "limit": 100})
+
+    links = DeliveryLinks()
+    noon = datetime(2026, 12, 20, 17, 0, tzinfo=UTC)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        bindings = dl._bindings(openapi)
+        assert links.refresh(client, now=noon) is False
+        # One refused lookup stops the round: the second route is not asked.
+        assert len(asked) == 1 and len(bindings) == 2
+        assert links.paused_until == datetime(2026, 12, 21, 0, 5, tzinfo=UTC)
+        assert links.next_wait(False, now=noon) == 7 * 3600 + 5 * 60
+        assert links.refresh(client, now=noon.replace(hour=23)) is False and len(asked) == 1   # still paused
+        links.refresh(client, now=datetime(2026, 12, 21, 0, 6, tzinfo=UTC))
+        assert len(asked) == 2    # a new day, a new try
+    keyed = DeliveryLinks("k-123")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        keyed.refresh(client, now=noon)
+    assert asked[-1] == "Bearer k-123"
+    assert DeliveryLinks().next_wait(True) == dl.REFRESH_OK_S and DeliveryLinks().next_wait(False) == dl.RETRY_S

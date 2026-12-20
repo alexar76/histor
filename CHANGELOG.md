@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.14.18 — 2026-12-20
+
+- **vet402 lookups fit its free allowance.** Since December vet402 answers `402` (`keyless_daily_limit`) after 100
+  key-less checks per IP and UTC day. HISTOR asked again every five minutes after a failure, and two instances on one
+  host spent the allowance, so the delivery links on change rows dropped. It now refreshes every six hours, stops a
+  round at the first `402`/`429`, keeps the records it had, and waits for the next UTC day.
+- **`HISTOR_VET402_API_KEY`** (optional, a free vet402 key, sent as a bearer token) is not under that cap.
+  **`HISTOR_DELIVERY_LINKS=0`** runs no lookups: the frozen original instance sets it, since its pages are no longer
+  served.
+
+## 0.14.17 — 2026-12-20
+
+For log v2 (`logs.modelmarket.dev/log/v2`) to take over histor.modelmarket.dev from the original log
+(`histor.modelmarket.dev/log`) on switch day; nothing changes for an instance whose origin is on its own public host.
+
+- **The checkpoint and tiles follow the origin, not the public base.** The tiles path is the origin's path (`/log/v2`
+  for log v2) whatever `HISTOR_PUBLIC_BASE` is, and `/api/v1/issuer` names `https://<origin>/checkpoint` and
+  `https://<origin>/` when the origin is on another host. Before, a successor published under the original's public
+  base would have served its tiles under `/log` and named the original's checkpoint as its own.
+- **`HISTOR_WITNESS=0` runs no witness.** No `/witness/v1`, no witness in the issuer, no `witness.key`. The successor
+  sets it, so HISTOR's witness name and key (and the logs it witnesses, such as Canari) stay with the original instance.
+- **A server's record points to its history in the predecessor log.** With `HISTOR_PREDECESSOR_BASE` set and the
+  predecessor leaf in the log, `/api/v1/servers/{id}` carries `predecessor` (`origin`, `record`: the predecessor's
+  record of the server; with `?at=` it asks the same moment there). Above the timeline the desk offers the earlier
+  readings and shows the predecessor's timeline in place; without script the link opens the record. Server ids are
+  derived from the server, so the id is the same in both logs. Null otherwise.
+
 ## 0.14.16 — 2026-12-19
 
 - **The remote gap figures cover readable endpoints only.** `remotePolling.lastGapMeanSeconds` and

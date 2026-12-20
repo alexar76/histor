@@ -789,6 +789,27 @@ async function serverView(id, done) {
     }
   }
   root.append(el("h3", { class: "block-h", text: t("js_h_timeline") }));
+  // Readings before this log began are in the predecessor log, which stays readable (histor-tlog/2 §3.4): its record of
+  // this server (same id) is fetched on request and its timeline shown here. Without script the link opens the record.
+  if (data.predecessor && data.predecessor.record) {
+    const link = el("a", { href: data.predecessor.record, text: t("js_predecessor_link") });
+    const note = el("p", { class: "faint" }, t("js_predecessor_before"), " ", link);
+    const earlier = el("div", { class: "timeline" });
+    link.addEventListener("click", async (ev) => {
+      ev.preventDefault();
+      link.remove();
+      try {
+        const res = await fetch(data.predecessor.record, { headers: { accept: "application/json" } });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const old = await res.json();
+        for (const r of old.timeline || []) {
+          earlier.append(el("div", { class: "tl" }, el("span", { class: "mono", text: `${fmt(r.from)}${r.count > 1 ? ` → ${fmt(r.until)} (×${r.count})` : ""}` }), " · ",
+            r.packageVersion ? `v${r.packageVersion} · ` : "", r.status, r.toolSetDigest ? ` · ${short(r.toolSetDigest, 18)}` : ""));
+        }
+      } catch { note.append(" ", t("js_predecessor_failed")); }
+    });
+    root.append(note, earlier);
+  }
   const tl = el("div", { class: "timeline" });
   for (const r of data.timeline) {
     const cls = r.status === "ok" ? "ok" : r.status === "undigestible" ? "chg" : "";

@@ -492,8 +492,9 @@ def create_app(services: Services) -> FastAPI:
     delivery_links = services.delivery_links or DeliveryLinks()
     # c2sp.org/tlog-tiles (histor.tiles) under the checkpoint origin's path, where a witness that found the
     # log in a witness-network list looks for it: https://<origin>/checkpoint and https://<origin>/tile/...
-    tiles_path = (settings.checkpoint_origin[len(settings.public_host):]
-                  if settings.checkpoint_origin.startswith(settings.public_host + "/") else "/log")
+    # The path follows the origin, not the public base: log v2 (logs.modelmarket.dev/log/v2) serves /log/v2/ whether its
+    # pages are published at logs.modelmarket.dev or at histor.modelmarket.dev.
+    tiles_path = settings.log_path
     limiter = RateLimiter()
     proxies = []
     for entry in settings.trusted_proxies:
@@ -1028,8 +1029,10 @@ def create_app(services: Services) -> FastAPI:
                 "format": "c2sp.org/tlog-checkpoint",
                 "origin": settings.checkpoint_origin,
                 "vkey": vkey(settings.checkpoint_origin, LOG_KEY_TYPE, services.key.public_key_bytes),
-                "url": f"{settings.public_base}/checkpoint",
-                "tiles": {"format": "c2sp.org/tlog-tiles", "prefix": f"{settings.public_base}{tiles_path}/"},
+                # Unchanged for an origin on the public host; a log whose origin is elsewhere names that place.
+                "url": (f"{settings.public_base}/checkpoint" if settings.log_url.startswith(settings.public_base + "/")
+                        else f"{settings.log_url}/checkpoint"),
+                "tiles": {"format": "c2sp.org/tlog-tiles", "prefix": f"{settings.log_url}/"},
                 # The log's second verifier key: an ML-DSA-44 checkpoint cosignature under the origin
                 # (key type 0x06), on every head from fromTreeSize on. Absent when the log has none.
                 **({"mldsa44": {"vkey": services.checkpoint_cosigner.vkey,
@@ -1258,6 +1261,24 @@ def create_app(services: Services) -> FastAPI:
         return {"total": total, "offset": offset, "limit": limit, "sort": sort,
                 "servers": [target_summary(r) for r in rows]}
 
+    def _predecessor(target_id: str, at: str | None = None) -> dict[str, Any] | None:
+        """Where this server's history before the switch stays readable: the predecessor log's own record of it.
+        Only once this log holds its predecessor leaf (histor.lineage) and the operator named where that log is read.
+        Server ids are derived from the server, so the id is the same in both logs."""
+        if not settings.predecessor_base:
+            return None
+        row = store.get_meta("lineage_predecessor")
+        if not row:
+            return None
+        try:
+            origin = json.loads(row).get("origin")
+        except (TypeError, ValueError, AttributeError):
+            origin = None
+        query = f"?at={quote(at, safe='')}" if at else ""
+        # The record (JSON), not the predecessor's desk page: that page reads /api/v1/… from the site root, which
+        # is this log once the successor took the address over.
+        return {"origin": origin, "record": f"{settings.predecessor_base}/api/v1/servers/{target_id}{query}"}
+
     @app.get("/api/v1/servers/{target_id}")
     def server(target_id: str, approval_relaxing: bool = False,
                event: int | None = Query(None, ge=1, le=_ID_MAX),
@@ -1281,8 +1302,12 @@ def create_app(services: Services) -> FastAPI:
             # profile revision 1.3 or later names the extras digest, so only such a label can settle a hint.
             labels = {key: [{**lbl, "methodShort": SHORT.get(lbl["method"], lbl["method"])} for lbl in rows]
                       for key, rows in store.labels_around(target_id, stamp, (OBSERVATION, CONTINUITY)).items()}
-            return JSONResponse({"server": target_summary(watched), "timelineAt": stamp,
-                                 "timeline": list(reversed(around)), "labelsAt": labels})
+            answer = {"server": target_summary(watched), "timelineAt": stamp,
+                      "timeline": list(reversed(around)), "labelsAt": labels}
+            # A moment before the switch is in the predecessor log: say where to ask (same query there).
+            if (earlier := _predecessor(target_id, at.strip())) is not None:
+                answer["predecessor"] = earlier
+            return JSONResponse(answer)
         if approval_relaxing:
             watched = store.target(target_id)
             if watched is None:
@@ -1350,6 +1375,8 @@ def create_app(services: Services) -> FastAPI:
                            or signed_revisions_mod.latest_for_server(store, t["name"]))
                 ) else None
             ),
+            # The server's history before this log began, in the predecessor log; null when there is none.
+            "predecessor": _predecessor(target_id),
         }
         if t["transport"] == "stdio":
             try:

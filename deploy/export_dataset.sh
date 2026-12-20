@@ -40,6 +40,8 @@ PERIOD="${HISTOR_DATASET_PERIOD:-week}"
 APP="${HISTOR_APP_CONTAINER:-histor-histor-1}"
 VOLUME="${HISTOR_DATA_VOLUME:-histor_histor-data}"
 NETWORK="${HISTOR_NETWORK:-histor_default}"
+# The app's loopback API (crawl_running). Log v2 answers on 9491 (histor-v2-takeover-2026-12-20).
+API="${HISTOR_LOCAL_API:-http://127.0.0.1:9490}"
 MODULE="${HISTOR_DATASET_MODULE:-/usr/local/lib/histor-dataset/dataset.py}"
 SCHEMA_MODULE="${HISTOR_DATASET_SCHEMA_MODULE:-$(dirname "$MODULE")/dataset_schema.py}"
 UIDGID="65532:65532"
@@ -94,7 +96,7 @@ install -d -m 0700 -o "${UIDGID%%:*}" -g "${UIDGID##*:}" "$DIR/.staging"
 rm -rf "${DIR:?}/.staging/$day"
 
 # Cheap first: ask the service. The export itself refuses a running crawl too (exit 75 below).
-if curl -sf --max-time 5 http://127.0.0.1:9490/health 2> /dev/null | grep -q '"crawl_running":true'; then
+if curl -sf --max-time 5 "$API/health" 2> /dev/null | grep -q '"crawl_running":true'; then
   exit 0
 fi
 

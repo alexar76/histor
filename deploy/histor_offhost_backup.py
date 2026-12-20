@@ -63,6 +63,14 @@ def backup_roots(prefix: Path = Path('/')) -> list[Path]:
         'etc/letsencrypt/live/histor.modelmarket.dev',
         'etc/letsencrypt/archive/histor.modelmarket.dev',
         'etc/letsencrypt/renewal/histor.modelmarket.dev.conf',
+        # Log v2: compose, operator env, WAL tunnel and witness-push files, nginx and its certificate. Its keys and
+        # database go in through the snapshot below, like the original log's.
+        'opt/histor-log-v2',
+        'etc/nginx/sites-available/logs.modelmarket.dev',
+        'etc/nginx/sites-enabled/logs.modelmarket.dev',
+        'etc/letsencrypt/live/logs.modelmarket.dev',
+        'etc/letsencrypt/archive/logs.modelmarket.dev',
+        'etc/letsencrypt/renewal/logs.modelmarket.dev.conf',
         'etc/letsencrypt/options-ssl-nginx.conf',
         'etc/letsencrypt/ssl-dhparams.pem',
         'etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh',
@@ -97,20 +105,31 @@ def snapshot_in_order(operations, stage: Path) -> dict:
 
 
 class SnapshotOperations:
-    def __init__(self, app: str, postgres: str):
+    """One log's keys and database. The original log keeps its key volume; log v2 (logs.modelmarket.dev/log/v2)
+    keeps its keys in a bind mount, and its files get the prefix histor-log-v2."""
+
+    def __init__(self, app: str, postgres: str, *, volume: str | None = 'histor_histor-data',
+                 bind: str | None = None, prefix: str = 'histor'):
         self.app = app
         self.postgres = postgres
+        self.volume = volume
+        self.bind = bind
+        self.prefix = prefix
 
     def copy_keys(self, stage: Path) -> dict:
         mounts = json.loads(run(['docker', 'inspect', '--format', '{{json .Mounts}}', self.app]).stdout)
-        mount = next((m for m in mounts if m.get('Destination') == '/data' and m.get('Name') == 'histor_histor-data'), None)
-        expected = Path('/var/lib/docker/volumes/histor_histor-data/_data')
+        if self.bind:
+            expected = Path(self.bind)
+            mount = next((m for m in mounts if m.get('Destination') == '/data' and m.get('Type') == 'bind'), None)
+        else:
+            expected = Path(f'/var/lib/docker/volumes/{self.volume}/_data')
+            mount = next((m for m in mounts if m.get('Destination') == '/data' and m.get('Name') == self.volume), None)
         if not mount or Path(mount['Source']) != expected:
             raise RuntimeError('HISTOR key volume does not match the enrolled volume')
         for required in ['issuer.key', 'sth-marker.json']:
             if not (expected / required).is_file():
                 raise RuntimeError('HISTOR key/marker pair is incomplete')
-        dest = stage / 'histor-data.tar'
+        dest = stage / f'{self.prefix}-data.tar'
         # The volume is represented ONLY by this first snapshot, never by the live root.
         run(['tar', '-C', str(expected), '-cf', str(dest), '.'])
         dest.chmod(0o600)
@@ -121,8 +140,9 @@ class SnapshotOperations:
         return {'file': dest.name, 'sha256': sha256(dest), 'bytes': dest.stat().st_size}
 
     def dump_database(self, stage: Path) -> dict:
-        dest = stage / 'histor.sql.gz'
-        with dest.open('wb') as output, (stage / 'pg-dump.stderr').open('wb') as err:
+        dest = stage / f'{self.prefix}.sql.gz'
+        errors = stage / f'{self.prefix}-pg-dump.stderr'
+        with dest.open('wb') as output, errors.open('wb') as err:
             dump = subprocess.Popen(
                 ['docker', 'exec', self.postgres, 'pg_dump', '-U', 'histor', '-d', 'histor', '--clean', '--if-exists'],
                 stdout=subprocess.PIPE, stderr=err,
@@ -142,7 +162,7 @@ class SnapshotOperations:
         if dump_rc or gzip_rc:
             raise RuntimeError(f'Logical PostgreSQL snapshot failed (pg_dump={dump_rc}, gzip={gzip_rc})')
         run(['gzip', '-t', str(dest)], timeout=1800)
-        (stage / 'pg-dump.stderr').unlink()
+        errors.unlink()
         dest.chmod(0o600)
         return {'file': dest.name, 'sha256': sha256(dest), 'bytes': dest.stat().st_size}
 
@@ -212,7 +232,10 @@ def main() -> int:
         stage = Path(tempfile.mkdtemp(prefix='histor-offhost-backup-', dir='/var/tmp'))
         stage.chmod(0o700)
         snapshot = snapshot_in_order(SnapshotOperations('histor-histor-1', 'histor-histor-postgres-1'), stage)
-        manifest = {'created_at': utc_now(), 'snapshot': snapshot, 'postgresql': {'database': 'histor', 'role': 'histor', 'format': 'plain-gzip-rsyncable'}}
+        log_v2 = snapshot_in_order(SnapshotOperations('histor-log-v2-log-1', 'histor-log-v2-db-1', volume=None,
+                                                      bind='/srv/histor-log-v2/data', prefix='histor-log-v2'), stage)
+        manifest = {'created_at': utc_now(), 'snapshot': snapshot, 'log_v2': log_v2,
+                    'postgresql': {'database': 'histor', 'role': 'histor', 'format': 'plain-gzip-rsyncable'}}
         (stage / 'snapshot.json').write_text(json.dumps(manifest, indent=2) + '\n')
         (stage / 'snapshot.json').chmod(0o600)
         roots = backup_roots()
@@ -231,8 +254,8 @@ def main() -> int:
                     raise RuntimeError(f'Borg archive failed (rc {created.returncode}): {created.stderr[-1000:]}')
                 result = json.loads(created.stdout)
                 stats = result.get('archive', {}).get('stats', {})
-                report.update(ok=True, archive=archive, pg_dumps=1, original_mb=round(stats.get('original_size', 0) / 1e6, 1),
-                              deduplicated_mb=round(stats.get('deduplicated_size', 0) / 1e6, 1), snapshot=snapshot,
+                report.update(ok=True, archive=archive, pg_dumps=2, original_mb=round(stats.get('original_size', 0) / 1e6, 1),
+                              deduplicated_mb=round(stats.get('deduplicated_size', 0) / 1e6, 1), snapshot=snapshot, log_v2=log_v2,
                               roots=[str(p) for p in roots], stage_archive_path=str(stage).lstrip('/'))
                 if created.returncode == 1:
                     report['warnings'].append('Borg completed with file-change warnings: ' + created.stderr[-1000:])

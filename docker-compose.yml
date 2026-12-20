@@ -45,6 +45,9 @@ services:
       # The logs HISTOR's witness co-signs (c2sp.org/tlog-witness): a JSON file [{"origin", "vkey"}] on the data
       # volume, e.g. /data/witness-logs.json. Empty: the witness knows no log and answers 404.
       HISTOR_WITNESS_LOGS: "${HISTOR_WITNESS_LOGS:-}"
+      # vet402 delivery links (0.14.18): 0 = no lookups; a free vet402 key lifts its key-less daily cap.
+      HISTOR_DELIVERY_LINKS: "${HISTOR_DELIVERY_LINKS:-1}"
+      HISTOR_VET402_API_KEY: "${HISTOR_VET402_API_KEY:-}"
       # A separate witness reserves each tree head before the public issuer signs it.
       HISTOR_HEAD_WITNESS_URL: "${HISTOR_HEAD_WITNESS_URL:-}"
       HISTOR_HEAD_WITNESS_VKEY: "${HISTOR_HEAD_WITNESS_VKEY:-}"
