@@ -177,6 +177,11 @@ CAPS = (
     # input built from their schemas: `changes` answers any input, so it goes first.
     {
         "capability_id": "histor.changes@v1",
+        "representative_queries": [
+            "recent changes to MCP server tools",
+            "which MCP servers changed their tools today",
+            "new outside addresses in MCP tool descriptions",
+        ],
         "name": "Recent MCP tool-definition changes",
         "description": (
             "The newest tool-definition changes HISTOR observed at remote MCP endpoints in the official registry: "
@@ -188,6 +193,11 @@ CAPS = (
     },
     {
         "capability_id": "histor.check@v1",
+        "representative_queries": [
+            "was this MCP tool list seen before",
+            "check an MCP server's tools against the transparency log",
+            "has this tool set changed since I approved it",
+        ],
         "name": "Check an MCP tool set against the log",
         "description": (
             "Send an MCP endpoint (or registry name) and the tools/list you received, or its MTL/1 digest. "
@@ -210,6 +220,11 @@ CAPS = (
     },
     {
         "capability_id": "histor.server@v1",
+        "representative_queries": [
+            "observation record of an MCP server",
+            "when did this MCP server last change",
+            "tool count and history of an MCP endpoint",
+        ],
         "name": "MCP server observation record",
         "description": (
             "HISTOR's observation record for one MCP endpoint (or every endpoint of a registry name): tool-set "

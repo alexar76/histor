@@ -10,6 +10,8 @@
   has one, so a snapshot fix reaches the next export without recreating the service.
 - **The open-data page links Research & Adoption** (`/datasets/research/`: papers citing HISTOR, verified
   integrations, related IETF work), and its citation link no longer names a fixed range of snapshots.
+- **Sample requests** (2026-12-21): `histor.changes`, `histor.check` and `histor.server` publish three
+  `representative_queries` each in the v2 manifest; hubs rank search by them and ARD registries index them.
 
 ## 0.14.18 — 2026-12-20
 
