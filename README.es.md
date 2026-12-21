@@ -72,6 +72,12 @@ Código, incidencias y versiones: [github.com/alexar76/histor](https://github.co
 - En [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397), investigadores de **Meta** citan y utilizan
   la instantánea de HISTOR del 20 de octubre de 2026 para estudiar qué ocurre cuando una herramienta cambia
   pero conserva su nombre y el permiso del usuario (diciembre de 2026, [referencia 50](https://arxiv.org/pdf/2612.25397v1#page=13)).
+- En [Written Under Policy, Executed Later](https://arxiv.org/abs/2612.30297), el mismo grupo de **Meta**
+  cuenta los 38 126 servidores de esa instantánea para estimar cuántos declaran herramientas que escriben archivos
+  en la máquina del desarrollador (diciembre de 2026, [referencia 11](https://arxiv.org/pdf/2612.30297v1#page=12)).
+- [RugSnare](https://github.com/Paraphern/rugsnare/blob/eb14ab2920b413165045b110534ce028bc84d505/docs/research/meta-replay-2026-12.md#a-return-in-the-public-record),
+  una de las defensas que reprodujo Meta, prueba sus aprobaciones con una herramienta que reaparece, tomada de los
+  datos de HISTOR, y enlaza una observación firmada de HISTOR sobre su propia versión.
 
 [Publicaciones y BibTeX de cada instantánea](https://histor.modelmarket.dev/datasets/cite/#works)
 

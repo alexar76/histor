@@ -29,8 +29,29 @@ AUTHOR = "Artamokhov, Aleksandr"
 UA = {"User-Agent": "histor-cite-index (+https://histor.modelmarket.dev/datasets/cite/)"}
 
 # Published work that uses HISTOR data, newest first. Added by hand after reading each work; a line says only what the
-# work itself states it took from HISTOR. Found on 2026-12-19 through OpenAlex and the arXiv full text.
+# work itself states it took from HISTOR. Found on 2026-12-19 through OpenAlex and the arXiv full text; the second Meta
+# paper, its artifact and RugSnare's report on 2026-12-21 (OpenAlex full text of the snapshot DOI, the papers' links).
 WORKS = (
+    {
+        "authors": "RugSnare maintainers",
+        "title": "What the Meta study measured and what we checked locally",
+        "where": "RugSnare maintainer report, GitHub",
+        "url": "https://github.com/Paraphern/rugsnare/blob/eb14ab2920b413165045b110534ce028bc84d505/docs/research/"
+               "meta-replay-2026-12.md",
+        "date": "2026-12-19",
+        "used": "Three change records of one server from the HISTOR dataset on Hugging Face (a tool added, removed and "
+                "added again, 30 September to 1 October), credited CC BY 4.0. Its README also links a signed HISTOR "
+                "observation that reproduced RugSnare 1.6.1's hash for its two tools.",
+    },
+    {
+        "authors": "Xuechun Luo, Ray Zhang, Haoyu Zhou, William Yolland, Shashank Kedia, Ximing Chen, Hengji Wang, "
+                   "Sunil Kumar Garg et al.",
+        "title": "Written Under Policy, Executed Later: Tool-Written Files and What It Takes to Stop Them",
+        "where": "arXiv:2612.30297", "url": "https://arxiv.org/abs/2612.30297", "date": "2026-12-18",
+        "used": "Its registry census: the 2026-10-20 snapshot (doi:10.5281/zenodo.23512760), pinned by the signed tree "
+                "head in its manifest. Of its 38,126 servers with a current tool set, it estimates that 4.31% declare "
+                "a tool that writes files on the developer's machine.",
+    },
     {
         "authors": "Xuechun Luo, Ray Zhang, Haoyu Zhou, William Yolland, Shashank Kedia, Ximing Chen, Hengji Wang, "
                    "Sunil Kumar Garg et al.",
@@ -45,6 +66,16 @@ WORKS = (
         "where": "arXiv:2612.17637", "url": "https://arxiv.org/abs/2612.17637", "date": "2026-12-10",
         "used": "HISTOR's count that 45.1% of 10,929 MCP registry entries changed their tool definitions in 27 days, as "
                 "evidence that mocks of live tools drift. The later analysis by distinct host found 36.5%.",
+    },
+    {
+        "authors": "Meta (facebookresearch)",
+        "title": "mcp-tool-authorization: defensive regression tests and recorded-data analysis",
+        "where": "GitHub, artifact of arXiv:2612.25397",
+        "url": "https://github.com/facebookresearch/mcp-tool-authorization#what-is-not-reproduced",
+        "date": "2026-12-02",
+        "used": "Names the 2026-10-20 snapshot (doi:10.5281/zenodo.23512760) as the input of the paper's original "
+                "census: its manifest had to be present and three of its files were pinned by hash. The snapshot "
+                "itself is not shipped with the artifact.",
     },
 )
 

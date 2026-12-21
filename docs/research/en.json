@@ -33,5 +33,11 @@
   "cite": "Cite a HISTOR snapshot",
   "check": "Check a tool set",
   "result": "In 6,306 cases (28.8%), the replay showed that a tool accepted an argument its definition at approval time would have rejected.",
-  "keys": "Verification keys"
+  "keys": "Verification keys",
+  "luo2": "Do tool servers write files that a developer later runs? The same Meta group counted the servers in HISTOR’s 20 October snapshot, pinned by its signed tree head: 38,126 had a current tool set.",
+  "luo2_result": "An estimated 4.31% of them (1,642 servers, interval 3.62–6.94%) declare a tool that writes file content to a local path the caller chooses.",
+  "artifact": "Meta’s artifact",
+  "rugsnare": "RugSnare, one of the defenses replayed in the first Meta paper, took a returning tool from HISTOR’s dataset to test its approvals: one server added, removed and added the same tool again within two days. Its README links a signed HISTOR observation that reproduced RugSnare’s own hash for its two tools.",
+  "rs_report": "Maintainer report",
+  "observation": "Signed observation"
 }

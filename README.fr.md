@@ -72,6 +72,12 @@ Code, tickets et versions : [github.com/alexar76/histor](https://github.com/alex
 - Dans [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397), des chercheurs de **Meta** citent et utilisent
   l’instantané de HISTOR du 20 octobre 2026 pour étudier ce qui se passe quand un outil change mais conserve
   son nom et l’autorisation de l’utilisateur (décembre 2026, [référence 50](https://arxiv.org/pdf/2612.25397v1#page=13)).
+- Dans [Written Under Policy, Executed Later](https://arxiv.org/abs/2612.30297), le même groupe de **Meta**
+  compte les 38 126 serveurs de cet instantané pour estimer combien déclarent des outils qui écrivent des fichiers
+  sur la machine du développeur (décembre 2026, [référence 11](https://arxiv.org/pdf/2612.30297v1#page=12)).
+- [RugSnare](https://github.com/Paraphern/rugsnare/blob/eb14ab2920b413165045b110534ce028bc84d505/docs/research/meta-replay-2026-12.md#a-return-in-the-public-record),
+  l’une des défenses rejouées par Meta, teste ses autorisations sur un outil qui revient, tiré des données HISTOR,
+  et renvoie à une observation signée de HISTOR sur sa propre version.
 
 [Publications et références BibTeX de chaque instantané](https://histor.modelmarket.dev/datasets/cite/#works)
 

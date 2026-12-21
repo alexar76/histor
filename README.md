@@ -77,6 +77,12 @@ Source, issues and releases: [github.com/alexar76/histor](https://github.com/ale
 - In [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397), researchers at **Meta** cite and use
   HISTOR’s 20 October 2026 snapshot to study what happens when a tool changes but its name and the user’s
   approval stay the same (December 2026, [reference 50](https://arxiv.org/pdf/2612.25397v1#page=13)).
+- In [Written Under Policy, Executed Later](https://arxiv.org/abs/2612.30297), the same **Meta** group counts
+  the 38,126 servers in that snapshot to estimate how many declare tools that write files on the developer’s
+  machine (December 2026, [reference 11](https://arxiv.org/pdf/2612.30297v1#page=12)).
+- [RugSnare](https://github.com/Paraphern/rugsnare/blob/eb14ab2920b413165045b110534ce028bc84d505/docs/research/meta-replay-2026-12.md#a-return-in-the-public-record),
+  one of the defenses Meta replayed, tests its approvals on a returning tool taken from HISTOR’s dataset and links
+  a signed HISTOR observation of its own release.
 
 [Papers and BibTeX for each snapshot](https://histor.modelmarket.dev/datasets/cite/#works)
 

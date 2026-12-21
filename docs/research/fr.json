@@ -33,5 +33,11 @@
   "cite": "Citer un instantané de HISTOR",
   "check": "Vérifier des outils",
   "result": "Dans 6 306 cas (28,8 %), la simulation a montré qu’un outil acceptait un argument que sa définition au moment de l’autorisation aurait rejeté.",
-  "keys": "Clés de vérification"
+  "keys": "Clés de vérification",
+  "luo2": "Les serveurs d’outils écrivent-ils des fichiers que le développeur exécute ensuite ? Le même groupe de Meta a compté les serveurs de l’instantané HISTOR du 20 octobre, figé par sa tête d’arbre signée : 38 126 avaient un jeu d’outils courant.",
+  "luo2_result": "Selon leur estimation, 4,31 % d’entre eux (1 642 serveurs, intervalle 3,62–6,94 %) déclarent un outil qui écrit le contenu d’un fichier vers un chemin local choisi par l’appelant.",
+  "artifact": "Artefact de Meta",
+  "rugsnare": "RugSnare, l’une des défenses rejouées dans le premier article de Meta, a repris dans les données HISTOR un outil qui revient pour tester ses autorisations : un serveur a ajouté, retiré puis rajouté le même outil en deux jours. Son README renvoie à une observation signée de HISTOR qui a reproduit le hachage de RugSnare pour ses deux outils.",
+  "rs_report": "Rapport des mainteneurs",
+  "observation": "Observation signée"
 }

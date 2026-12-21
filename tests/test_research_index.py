@@ -17,7 +17,7 @@ def test_research_evidence(tmp_path):
         assert f'<html lang="{lang}">' in page
         assert page.count('aria-current="page"') == 1
         assert page.count('<link rel="alternate"') == 5
-        assert "Microsoft" in page and "Meta" in page
+        assert "Microsoft" in page and "Meta" in page and "RugSnare" in page
         hrefs = set(re.findall(r'<a [^>]*href="([^"]+)"', page))
         assert not links or hrefs == links
         links = hrefs
@@ -26,7 +26,7 @@ def test_research_evidence(tmp_path):
                 assert f'id="{href[1:]}"' in page
             elif not href.startswith(("https://", "/")):
                 assert (tmp_path / href).exists()
-    for paper, pages in (("2612.17637", [1, 13]), ("2612.25397", [4, 5, 13])):
+    for paper, pages in (("2612.17637", [1, 13]), ("2612.25397", [4, 5, 13]), ("2612.30297", [2, 3, 12])):
         for number in pages:
             assert f"https://arxiv.org/pdf/{paper}v1#page={number}" in links
     assert any(url.endswith("#appendix-C-3") for url in links)

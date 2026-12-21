@@ -25,6 +25,11 @@ DRAFT = "https://datatracker.ietf.org/doc/html/draft-cui-dawn-mdi-model-02#appen
 STUDY = ("https://modelmarket.dev/blog/45-of-remote-mcp-servers-changed-their-tool-definitions-"
          "in-four-weeks-the-log-is-now-a-dataset/")
 LIST = "https://github.com/transparency-dev/witness-network/commit/37c08434de7b69e0a73b6d9a0e77d4c07cfba4e7"
+ZENODO = "https://doi.org/10.5281/zenodo.23512760"
+ARTIFACT = "https://github.com/facebookresearch/mcp-tool-authorization#what-is-not-reproduced"
+RUGSNARE = ("https://github.com/Paraphern/rugsnare/blob/eb14ab2920b413165045b110534ce028bc84d505/docs/research/"
+            "meta-replay-2026-12.md#a-return-in-the-public-record")
+RUGSNARE_LABEL = "/api/v1/labels/urn:uuid:97172d3e-40c0-4aee-90da-30a916dfa3b2"
 EXAMPLE = "https://github.com/stafordtituss/amep/blob/347ee45b704c4dba3c11029d7401afff753c3174/interop/histor/README.md"
 SECTIONS = ("papers", "adoption", "ietf")
 
@@ -46,19 +51,17 @@ def row(anchor, title, text, *items, subtitle=""):
 
 
 def render(lang, t):
-    def paper(org, author, number, key, page, reference, related):
+    def paper(org, author, number, key, pages, reference, ref_page, aside, *related, anchor=None):
         work = next(w for w in WORKS if w["where"] == "arXiv:" + number)
         pdf = f"https://arxiv.org/pdf/{number}v1#page="
-        pages = [(f'PDF · {t["page"]} {page}', pdf + str(page))]
-        if key == "luo":
-            pages.append((f'{t["page"]} 5', pdf + "5"))
-        sources = links(*pages, (f'{t["ref"]} {reference}', pdf + "13"), related)
-        unit = escape(t['unit' if key == 'ms' else 'result'])
-        return f"""<article id="{org.lower()}">
+        cited = [(f'PDF · {t["page"]} {pages[0]}', pdf + str(pages[0]))]
+        cited += [(f'{t["page"]} {page}', pdf + str(page)) for page in pages[1:]]
+        sources = links(*cited, (f'{t["ref"]} {reference}', pdf + str(ref_page)), *related)
+        return f"""<article id="{anchor or org.lower()}">
 <div class="by"><strong>{org}</strong><time>{work["date"]}</time></div>
 <h3 lang="en"><a href="{work['url']}">{escape(work['title'])}</a></h3>
 <small>{author} et al. · {escape(t['preprint'])} · {work['where']}</small>
-<p>{escape(t[key])}</p><aside>{unit}</aside>{sources}</article>"""
+<p>{escape(t[key])}</p><aside>{escape(t[aside])}</aside>{sources}</article>"""
 
     def heading(section):
         num = SECTIONS.index(section) + 1
@@ -84,6 +87,8 @@ def render(lang, t):
             (t['report'], '/datasets/peers/mcpwatch/2026-12-20/list.report.md'),
             (t['source'], 'https://github.com/alexar76/histor/issues/15'),
             ('digests.jsonl', 'https://www.mcpwatch.io/digests.jsonl'), subtitle='MTL/1'),
+        row('rugsnare', 'RugSnare', t['rugsnare'], (t['rs_report'], RUGSNARE), (t['observation'], RUGSNARE_LABEL),
+            subtitle='rugsnare@1.6.1'),
         row('amep', 'AMEP', t['amep'], ('MCP §4.1', 'https://github.com/stafordtituss/amep/pull/109'),
             (t['example'], EXAMPLE), subtitle='x-mcp-tool-set-digest'),
     ]
@@ -105,7 +110,7 @@ def render(lang, t):
 <style>{(SOURCE / 'style.css').read_text(encoding='utf-8')}</style></head>
 <body><header><nav><a class="brand" href="/">HISTOR</a><a href="/datasets/">{escape(t['data'])}</a></nav>
 <nav class="languages" aria-label="EN RU FR ES 中文">{languages}</nav></header>
-<main><div class="hero"><small>{escape(t['date'])} · <time>2026-12-20</time></small>
+<main><div class="hero"><small>{escape(t['date'])} · <time>2026-12-21</time></small>
 <h1>{title}</h1><p>{escape(t['intro'])}</p>
 <svg aria-hidden="true" viewBox="0 0 240 160" fill="none" stroke="currentColor" stroke-width="1.6">
 <defs><g id="pair"><path d="M0 0H30V-18H66M30 0V18H66"/><circle cx="66" cy="-18" r="4" fill="#66e4f6"/>
@@ -115,8 +120,9 @@ def render(lang, t):
 <circle cx="14" cy="80" r="8" fill="#ffd58a" stroke="#ffd58a"/></g></svg></div>
 <nav class="toc">{toc}</nav>
 <section id="papers"><h2>{heading('papers')}</h2><div class="grid">
-{paper('Microsoft','Suman Nath','2612.17637','ms',1,5,(t['study'],STUDY))}
-{paper('Meta','Xuechun Luo','2612.25397','luo',4,50,(t['snapshot'],'https://doi.org/10.5281/zenodo.23512760'))}
+{paper('Meta','Xuechun Luo','2612.30297','luo2',[2,3],11,12,'luo2_result',(t['snapshot'],ZENODO),anchor='meta-writes')}
+{paper('Meta','Xuechun Luo','2612.25397','luo',[4,5],50,13,'result',(t['snapshot'],ZENODO),(t['artifact'],ARTIFACT))}
+{paper('Microsoft','Suman Nath','2612.17637','ms',[1],5,13,'unit',(t['study'],STUDY))}
 </div></section>
 <section id="adoption"><h2>{heading('adoption')}</h2>{"".join(integrations)}</section>
 <section id="ietf"><h2>{heading('ietf')}</h2><p>{escape(t['context'])}</p>{"".join(standards)}</section>

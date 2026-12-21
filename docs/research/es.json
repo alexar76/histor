@@ -33,5 +33,11 @@
   "cite": "Citar una instantánea de HISTOR",
   "check": "Verificar herramientas",
   "result": "En 6 306 casos (28,8 %), la simulación mostró que una herramienta aceptaba un argumento que la definición vigente al conceder el permiso habría rechazado.",
-  "keys": "Claves de verificación"
+  "keys": "Claves de verificación",
+  "luo2": "¿Escriben los servidores de herramientas archivos que el desarrollador ejecuta después? El mismo grupo de Meta contó los servidores de la instantánea de HISTOR del 20 de octubre, fijada por su cabeza de árbol firmada: 38 126 tenían un conjunto de herramientas vigente.",
+  "luo2_result": "Según su estimación, el 4,31 % (1642 servidores, intervalo 3,62–6,94 %) declara una herramienta que escribe contenido de archivo en una ruta local elegida por quien llama.",
+  "artifact": "Artefacto de Meta",
+  "rugsnare": "RugSnare, una de las defensas reproducidas en el primer artículo de Meta, tomó de los datos de HISTOR una herramienta que reaparece para probar sus aprobaciones: un servidor añadió, quitó y volvió a añadir la misma herramienta en dos días. Su README enlaza una observación firmada de HISTOR que reprodujo el hash de RugSnare para sus dos herramientas.",
+  "rs_report": "Informe de los mantenedores",
+  "observation": "Observación firmada"
 }

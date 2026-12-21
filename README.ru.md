@@ -72,6 +72,12 @@ curl -sS "https://histor.modelmarket.dev/api/v1/check?endpoint=https://mcp.deepw
 - В препринте [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397) исследователи из **Meta** цитируют
   и используют снимок HISTOR от 20 октября 2026 года. Авторы изучили, что происходит, когда инструмент меняется,
   а его имя и выданное пользователем разрешение сохраняются (декабрь 2026 года, [источник № 50](https://arxiv.org/pdf/2612.25397v1#page=13)).
+- В препринте [Written Under Policy, Executed Later](https://arxiv.org/abs/2612.30297) та же группа **Meta**
+  считает 38 126 серверов из этого снимка, чтобы оценить, сколько из них объявляют инструменты, записывающие
+  файлы на машину разработчика (декабрь 2026 года, [источник № 11](https://arxiv.org/pdf/2612.30297v1#page=12)).
+- [RugSnare](https://github.com/Paraphern/rugsnare/blob/eb14ab2920b413165045b110534ce028bc84d505/docs/research/meta-replay-2026-12.md#a-return-in-the-public-record),
+  одна из защит, которые проверяла Meta, проверяет свои разрешения на случае возвращения инструмента из данных
+  HISTOR и ссылается на подписанное наблюдение HISTOR за своим выпуском.
 
 [Список работ и BibTeX для каждого снимка](https://histor.modelmarket.dev/datasets/cite/#works)
 

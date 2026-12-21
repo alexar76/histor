@@ -69,6 +69,8 @@ curl -sS "https://histor.modelmarket.dev/api/v1/check?endpoint=https://mcp.deepw
 
 - **Microsoft** 的研究人员在 [ToolVisor](https://arxiv.org/abs/2612.17637) 中引用了 HISTOR 关于 MCP 工具定义变更频率的统计数据（2026 年 12 月，[参考文献 5](https://arxiv.org/pdf/2612.17637v1#page=13)）。
 - **Meta** 的研究人员在 [The Name Is Not the Tool](https://arxiv.org/abs/2612.25397) 中引用并使用了 HISTOR 2026 年 10 月 20 日的快照，研究工具定义发生变化但名称和用户授权保持不变时会产生什么影响（2026 年 12 月，[参考文献 50](https://arxiv.org/pdf/2612.25397v1#page=13)）。
+- 同一个 **Meta** 团队在 [Written Under Policy, Executed Later](https://arxiv.org/abs/2612.30297) 中统计了该快照里的 38,126 个服务器，估算有多少服务器声明了会在开发者机器上写入文件的工具（2026 年 12 月，[参考文献 11](https://arxiv.org/pdf/2612.30297v1#page=12)）。
+- [RugSnare](https://github.com/Paraphern/rugsnare/blob/eb14ab2920b413165045b110534ce028bc84d505/docs/research/meta-replay-2026-12.md#a-return-in-the-public-record) 是 Meta 重放的防御方案之一，它用 HISTOR 数据中一个工具重新出现的案例测试其授权，并链接了 HISTOR 对其自身版本的签名观测记录。
 
 [论文列表及各快照的 BibTeX 引用](https://histor.modelmarket.dev/datasets/cite/#works)
 
