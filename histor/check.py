@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 from awr import SigningKey
 
-from histor import signed_revisions
+from histor import lineage_view, signed_revisions
 from histor.declared import public as declared_public
 from histor.logbook import sign_document, utcnow
 from histor.lookalike import default_index
@@ -254,6 +254,14 @@ class Checker:
 
         candidates = self.store.targets_by(endpoint=endpoint) if endpoint else self.store.targets_by(name=name)
         target = next((t for t in candidates if not t["delisted"]), candidates[0] if candidates else None)
+        predecessor: dict[str, Any] | None = None
+        from_predecessor = False  # the last reading is the predecessor log's; this one has none yet
+        if target is not None and hasattr(self.store, "predecessor_servers"):
+            # Across a log switch: firstPinned, unchangedSince and changes include the predecessor's record.
+            predecessor = self.store.predecessor_servers([target["id"]]).get(target["id"])
+            old = lineage_view.carried(target, predecessor, utcnow())
+            from_predecessor = old is not None
+            target = old or lineage_view.merged(target, predecessor)
 
         result: dict[str, Any] = {
             "type": CHECK_TYPE,
@@ -307,8 +315,9 @@ class Checker:
                         ("firstPinned", target["first_pinned"]),
                         ("unchangedSince", target["unchanged_since"]),
                         ("lastObserved", target["last_ok"]),
-                        ("observations", target["ok_observations"]),
+                        ("observations", target["ok_observations"] if not from_predecessor else None),
                         ("changes", target["changes"]),
+                        ("log", "predecessor" if from_predecessor else None),
                     ) if v is not None
                 }
             # What the endpoint listed after ``initialize``, when that is another set than the log's.
@@ -316,7 +325,7 @@ class Checker:
             other_revision = handshake_reading if other_revision_public(handshake_reading) else None
             if other_revision:
                 result["otherRevision"] = other_revision_public(other_revision)
-            if not target["current_subject"]:
+            if not target["current_subject"] and not from_predecessor:
                 state = "not-observed"
             elif digest_error:
                 state = "undigestible"
@@ -329,6 +338,11 @@ class Checker:
                 if seen:
                     state = "previously-observed"
                     result["seenBefore"] = seen
+                elif predecessor and predecessor.get("toolset") == client_digest:
+                    # Read before the log switch, never by this log: the predecessor's last record of the server.
+                    state = "previously-observed"
+                    result["seenBefore"] = {"first_seen": predecessor.get("unchanged_since"),
+                                            "last_seen": predecessor.get("last_observed"), "log": "predecessor"}
                 elif other_revision and other_revision["toolset"] == client_digest:
                     state = "same-other-revision"
                 else:

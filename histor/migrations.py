@@ -622,6 +622,24 @@ MIGRATION_027: Statements = (
     """,
 )
 
+# A successor log (histor.lineage) starts its own history: its targets' first_pinned and unchanged_since begin at
+# the switch. This is what the predecessor log held about each server when it was frozen, imported once from the
+# predecessor's signed final snapshot (``histor lineage import-predecessor-servers``), so a reader sees where a
+# server's history really began without leaving this log. Read-only after the import; not part of this log.
+MIGRATION_028: Statements = (
+    """
+    CREATE TABLE predecessor_servers (
+        target_id TEXT PRIMARY KEY,
+        first_pinned TEXT NOT NULL,
+        unchanged_since TEXT,
+        toolset TEXT,
+        tool_count INTEGER,
+        changes INTEGER,
+        last_observed TEXT
+    )
+    """,
+)
+
 # (version, name, statements)
 MIGRATIONS: list[tuple[int, str, Statements]] = [
     (1, "001_initial", MIGRATION_001),
@@ -651,6 +669,7 @@ MIGRATIONS: list[tuple[int, str, Statements]] = [
     (25, "025_signed_statements", MIGRATION_025),
     (26, "026_registry_entries", MIGRATION_026),
     (27, "027_revision_readings", MIGRATION_027),
+    (28, "028_predecessor_servers", MIGRATION_028),
 ]
 
 # The column contract for the table every page reads. A revision that changes it updates

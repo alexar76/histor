@@ -34,6 +34,10 @@ flowchart LR
 
 `<id>` is the first 16 hex characters of `sha256(name + "\n" + endpoint)`. The `endpoint` is the remote URL or the package locator.
 
+**Across the log switch (0.14.21).** HISTOR's log moved to `logs.modelmarket.dev/log/v2` on 2026-12-20; the original log is frozen and stays readable under `/log/`. Server ids are the same in both. `firstPinned`, `unchangedSince` and `changes` in the server list and record, in `/check`'s `observed` and in the subregistry's `observed` block cover both logs: `firstPinned` is the earliest pin in either; `unchangedSince` goes back into the original log when v2 first read the same tool set the original last held and has recorded no change since; `changes` adds the original's (plus one when the set moved across the switch). `thisLog` gives v2's own values, and the record's `predecessor` gives the original's (`firstPinned`, `unchangedSince`, `toolSetDigest`, `toolCount`, `changes`, `lastObserved`) beside `record`, the link to the original's record of the server with its timeline and changes. Labels, proofs, change ids and snapshots stay per log. The original's values come from its signed final snapshot of 2026-12-20 (https://histor.modelmarket.dev/datasets/2026-12-20/).
+
+In the record, since 0.14.22 the original's rows of `timeline` and `changes` follow v2's, each carrying `log`, the origin of the log it comes from; v2's own rows stay as they were (a row without `log` is v2's) (at most 100 timeline rows and 20 changes), so the record holds the server's whole history; with `?at=` before v2's first read, the original's timeline around that moment is included the same way. `predecessor.included` says whether those rows are in (`false`: the original could not be read just then).
+
 In the server detail, `server.toolExtrasDigestScheme` is `legacy` (sorted-key JSON) or `rfc8785` according to how the bounded `toolExtras` body was encoded for `server.toolExtrasDigest`. It is `null` when there is no digest or the scheme cannot be verified from the stored body. If both schemes reproduce the digest, the API reports the one the log currently uses. The body records tools skipped by storage caps in `oversized` and `omitted`. Equal extras digests can therefore hide an annotation change and are insufficient to verify prior approval. MTL/1 labels and `/check` cover the contract digest.
 
 `extrasChanges` lists the last 20 moves of that body, newest first. `summary.tools` gives every annotation that moved as `[before, after]` (`null` = absent). `summary.escalations` names the tools that stopped saying `readOnlyHint: true` or started saying `destructiveHint: true`: a client that asks on those hints now asks more. `summary.relaxations` names the tools the server already listed that started saying `readOnlyHint: true` or `destructiveHint: false` (absent means not read-only and destructive): a client that skips the prompt on those hints stops asking about them, so these are the changes to alarm on. A tool that is new is in neither list. Hints are the server's word, not proof of what a call does. `relaxations` exists since HISTOR 0.12.0 (2026-11-23); older changes were given theirs from the stored bodies the same day. The `approval_relaxing=true` filter (docs/watch.md) is narrower: it shows only explicit flips, `readOnlyHint` from `false` to `true` and `destructiveHint` from `true` to `false`, so a hint that appears on a listed tool is in `relaxations` but not in the filter.
@@ -269,7 +273,14 @@ read predates the statement (`readBeforeStatement`) the page says that a new rea
   versions HISTOR knows for the server — registry entry, package, what the server reports — differed across the
   change), servers listed and read for the first time, changes outside the digested fields, and the ten servers
   with the most changes. A finished week is counted once and kept. `GET /weekly` is the last finished week;
-  `GET /api/v1/weekly/<year>-W<week>` the same numbers as JSON (`type` `histor.week/v1`, `complete`).
+  `GET /api/v1/weekly/<year>-W<week>` the same numbers as JSON (`type` `histor.week/v1`, `complete`). On a log that
+  succeeded another, `logs` names the logs counted: weeks before the switch are the predecessor's, the week of the
+  switch is both, and a server the predecessor knew is not counted as new.
+- `GET /mcp-statistics` — MCP server statistics: how many servers the registry lists, how many remote endpoints answer
+  an anonymous client, how many changed their tools in the last 30 days, and the last weeks. `GET /api/v1/mcp-statistics`
+  the same as JSON (`type` `histor.mcp-statistics/v1`), counted every six hours. `remote` leaves out the hosts named in
+  `remote.largeHosts` (more than 1,000 endpoints each); `readForAMonth` is the servers first read at least 30 days ago
+  and read again in the last 7.
 - `GET /weekly/feed.xml` — Atom, one entry per finished week, newest first.
 
 These pages are plain HTML inside the desk shell, in English. `sitemap.xml` names them (`sitemap-publishers.xml`
@@ -293,6 +304,10 @@ const drift = detectToolDrift(await fingerprintTools(await client.tools()), base
 The answer: `tools` (name → digest), `observed` (`lastObserved`, `toolSetDigest`, `toolSetUnchangedSince`, `toolExtrasDigest`, `toolCount`), `checkedAgainst` (the library versions the profile was reproduced on), and when they apply `ifDescriptionAbsent` (HISTOR keeps a description that was not sent as `""`, which the library hashes differently: the second reading for such tools) and `notComputed` (tools whose other members HISTOR did not keep whole). `tools` is null when HISTOR has no tool set for the server.
 
 What it is and is not. It is what an unauthenticated read from HISTOR's address returned at `lastObserved`; a server can answer another client differently, and a server behind sign-in has no record. The library's fingerprint does not cover annotations other than `title`, `outputSchema` or `_meta`; `toolExtrasDigest` in the same answer moves when those do.
+
+## The signed baseline (offline)
+
+`/datasets/baseline/histor-baseline.jsonl.gz` holds, once a day, what `/check` compares with: the tool-set digest of every server and package HISTOR has read, the earlier ones, and the dates, under a header signed by the log's key (`histor.baseline/v1`, `histor/baseline.py`). A client downloads it whole and compares on its own machine, so the question which server it runs is never sent. `clients/python/histor_baseline.py` verifies the file, reads a server and compares; `warden scan --histor-offline` (WARDEN 0.44.0 and later) does the same for the servers in a user's MCP configs. Answers are `/check`'s `match` values plus `not-in-baseline`. Page, format and limits: <https://histor.modelmarket.dev/datasets/baseline/>.
 
 ## Subregistry (the MCP registry's v0.1 API)
 

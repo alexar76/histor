@@ -33,6 +33,16 @@ PROTOCOL_META = "io.modelcontextprotocol/protocolVersion"
 CAPABILITIES_META = "io.modelcontextprotocol/clientCapabilities"
 SERVER_META = "io.modelcontextprotocol/serverInfo"
 TOOLS = {cap["capability_id"].split("@")[0].replace(".", "_"): cap for cap in CAPS}
+# MCP tool annotations (hints to the client, not guarantees). All three tools reach the open world: the public log
+# or the endpoints it watches. histor_check is the only one that writes: with ``contribute: true`` it adds one to the
+# public count of (endpoint, digest, day), and it may record a fresh scan of the endpoint. It never deletes or
+# overwrites anything, and calling it twice counts twice. destructiveHint is stated, not left to its default of true.
+ANNOTATIONS = {
+    "histor_changes": {"title": "Recent MCP tool-definition changes", "readOnlyHint": True, "openWorldHint": True},
+    "histor_check": {"title": "Check an MCP tool set against the log", "readOnlyHint": False,
+                     "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    "histor_server": {"title": "MCP server observation record", "readOnlyHint": True, "openWorldHint": True},
+}
 log = logging.getLogger(__name__)
 
 
@@ -116,7 +126,8 @@ async def run(services, *, output=None, remote: str | None = None,
                 result = {}
             elif method == "tools/list":
                 result = {"tools": [
-                    {"name": name, "description": cap["description"], "inputSchema": cap["input_schema"]}
+                    {"name": name, "description": cap["description"], "inputSchema": cap["input_schema"],
+                     "annotations": ANNOTATIONS[name]}
                     for name, cap in sorted(TOOLS.items())
                 ]}
             elif method == "tools/call":

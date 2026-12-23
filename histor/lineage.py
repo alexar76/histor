@@ -21,6 +21,22 @@ Usage, inside the log's own container (it needs the log's key and database):
 
 ``--checkpoint`` is a signed note in a file (``-`` = stdin); fetch it yourself and look at it first.
 Add ``--dry-run`` to check everything and print the document without appending it.
+
+A successor also imports, once, what the predecessor held about each server when it was frozen, from the
+predecessor's signed final snapshot (``histor.lineage_view`` reads it into the summaries):
+
+    histor lineage import-predecessor-servers --snapshot DIR --log-did DID [--dry-run]
+
+``DIR`` holds the snapshot's ``manifest.json`` and ``servers.jsonl.gz``. The manifest must verify under ``DID`` (the
+predecessor log's did:key), name this log's origin as its successor, and give the digest of ``servers.jsonl.gz``.
+
+And, once, what the predecessor recorded week by week, so that weekly numbers and the 7- and 30-day counts do not
+restart at the switch (``Store.week_numbers``):
+
+    histor lineage import-predecessor-weeks --file FILE [--dry-run]
+
+``FILE`` is a ``histor.predecessor-weeks/v1`` document made from the frozen predecessor's own database
+(``deploy/predecessor_weeks.py``). It must name the predecessor in this log's predecessor leaf and this log.
 """
 
 from __future__ import annotations
@@ -188,7 +204,154 @@ def _witness_vkeys(path: str | None) -> list[str]:
     return [e["vkey"] if isinstance(e, dict) else str(e) for e in data]
 
 
+DATASET_TYPE = "histor.dataset/v1"
+
+
+def predecessor_server_rows(snapshot: Path, log_did: str, own_origin: str | None) -> tuple[dict[str, Any], Any]:
+    """Check the predecessor's final snapshot and return (manifest, rows). Rows are read lazily from the verified
+    file: one per server the predecessor ever pinned."""
+    import gzip
+
+    from histor.logbook import verify_document
+
+    manifest = json.loads((snapshot / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("log") != log_did or not verify_document(manifest, log_did, DATASET_TYPE):
+        raise LineageError("the snapshot manifest does not verify under the predecessor's key")
+    successor = ((manifest.get("lineage") or {}).get("successor") or {})
+    if not successor:
+        raise LineageError("the snapshot is not a final one: its manifest names no successor")
+    if own_origin and successor.get("origin") != own_origin:
+        raise LineageError(f"the snapshot names {successor.get('origin')!r} as successor, not this log")
+    entry = (manifest.get("files") or {}).get("servers.jsonl.gz") or {}
+    path = snapshot / "servers.jsonl.gz"
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    if not entry.get("sha256") or h.hexdigest() != entry["sha256"]:
+        raise LineageError("servers.jsonl.gz does not match the digest in the manifest")
+
+    def rows() -> Any:
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            for line in f:
+                d = json.loads(line)
+                if not d.get("firstPinned") or not d.get("id"):
+                    continue
+                yield {"target_id": d["id"], "first_pinned": d["firstPinned"],
+                       "unchanged_since": d.get("unchangedSince"), "toolset": d.get("toolSetDigest"),
+                       "tool_count": d.get("toolCount"), "changes": d.get("changes"),
+                       "last_observed": d.get("lastObserved")}
+
+    return manifest, rows
+
+
+def import_predecessor_servers(services: Any, snapshot: Path, log_did: str, *, dry_run: bool = False) -> dict[str, Any]:
+    store = services.store
+    raw = store.get_meta(META[PREDECESSOR])
+    if not raw:
+        raise LineageError("this log has no predecessor leaf")
+    try:
+        recorded_origin = json.loads(raw).get("origin")
+    except (TypeError, ValueError, AttributeError):
+        recorded_origin = None
+    own = services.settings.checkpoint_origin if getattr(services, "settings", None) else None
+    manifest, rows = predecessor_server_rows(snapshot, log_did, own)
+    if not isinstance(manifest.get("treeHead"), dict) or manifest["treeHead"].get("treeSize") is None:
+        raise LineageError("the snapshot manifest has no tree head")
+    summary = {"log": log_did, "treeSize": manifest["treeHead"]["treeSize"], "createdAt": manifest.get("createdAt"),
+               "servers": manifest["files"]["servers.jsonl.gz"]["sha256"], "predecessorOrigin": recorded_origin}
+    if dry_run:
+        return {"dryRun": True, **summary, "rows": sum(1 for _ in rows())}
+    try:
+        n = store.import_predecessor_servers(rows(), json.dumps({**summary, "importedAt": utcnow()}))
+    except ValueError as exc:
+        raise LineageError(str(exc)) from exc
+    return {**summary, "rows": n}
+
+
+WEEKS_TYPE = "histor.predecessor-weeks/v1"
+WEEK_COUNTS = ("changes", "serversChanged", "changesWithoutVersionChange", "serversChangedWithoutVersionChange",
+               "firstListed", "firstRead", "extrasChanges", "serversWithExtrasChanges")
+
+
+def import_predecessor_weeks(services: Any, doc: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
+    """Check the document against this log's predecessor leaf and against itself (the last week's per-server counts
+    must add up to its totals), then keep it."""
+    store = services.store
+    raw = store.get_meta(META[PREDECESSOR])
+    if not raw:
+        raise LineageError("this log has no predecessor leaf")
+    origin = json.loads(raw).get("origin")
+    if doc.get("type") != WEEKS_TYPE:
+        raise LineageError(f"not a {WEEKS_TYPE} document")
+    if doc.get("origin") != origin:
+        raise LineageError(f"the document is of {doc.get('origin')!r}, this log's predecessor is {origin!r}")
+    own = services.settings.checkpoint_origin if getattr(services, "settings", None) else None
+    if own and doc.get("successor") != own:
+        raise LineageError(f"the document names {doc.get('successor')!r} as successor, not this log")
+    try:
+        weeks, last = doc["weeks"], doc["last"]
+        for w in weeks:
+            if any(not isinstance(w[k], int) for k in WEEK_COUNTS) or not isinstance(w["mostChanged"], list):
+                raise LineageError(f"week {w.get('from')} lacks a count")
+        for a, b in zip(weeks, weeks[1:], strict=False):
+            if a["until"] != b["from"]:
+                raise LineageError(f"a week is missing between {a['until']} and {b['from']}")
+        final = weeks[-1]
+        if not final["from"] <= doc["lastRecordAt"] < final["until"]:
+            raise LineageError("the last week is not the week of the predecessor's last record")
+        changed, extras = last["changed"], last["extras"]
+        sums = (sum(n for n, _u in changed.values()), len(changed), sum(u for _n, u in changed.values()),
+                sum(1 for _n, u in changed.values() if u), sum(extras.values()), len(extras))
+        if sums != (final["changes"], final["serversChanged"], final["changesWithoutVersionChange"],
+                    final["serversChangedWithoutVersionChange"], final["extrasChanges"], final["serversWithExtrasChanges"]):
+            raise LineageError("the last week's per-server counts do not add up to its totals")
+        if not isinstance(doc["changesByHour"], dict) or not isinstance(doc["listedBefore"], list):
+            raise LineageError("changesByHour and listedBefore are required")
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
+        if isinstance(exc, LineageError):
+            raise
+        raise LineageError(f"malformed document: {type(exc).__name__}: {exc}") from exc
+    summary = {"predecessorOrigin": origin, "lastRecordAt": doc["lastRecordAt"], "weeks": len(weeks),
+               "changes": sum(w["changes"] for w in weeks), "changedInLastWeek": len(changed)}
+    if dry_run:
+        return {"dryRun": True, **summary}
+    try:
+        store.import_predecessor_weeks(doc)
+    except ValueError as exc:
+        raise LineageError(str(exc)) from exc
+    return summary
+
+
 def main(services: Any, argv: list[str]) -> int:
+    if argv[:1] == ["import-predecessor-weeks"]:
+        q = argparse.ArgumentParser(prog="histor lineage import-predecessor-weeks")
+        q.add_argument("--file", required=True, help="histor.predecessor-weeks/v1 document, - for stdin")
+        q.add_argument("--dry-run", action="store_true")
+        c = q.parse_args(argv[1:])
+        try:
+            doc = json.loads(sys.stdin.read() if c.file == "-" else Path(c.file).read_text(encoding="utf-8"))
+            if not isinstance(doc, dict):
+                raise LineageError("not a JSON object")
+            out = import_predecessor_weeks(services, doc, dry_run=c.dry_run)
+        except ValueError as exc:   # LineageError included
+            print(f"refused: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 0
+    if argv[:1] == ["import-predecessor-servers"]:
+        q = argparse.ArgumentParser(prog="histor lineage import-predecessor-servers")
+        q.add_argument("--snapshot", required=True, help="directory with manifest.json and servers.jsonl.gz")
+        q.add_argument("--log-did", required=True, help="the predecessor log's did:key")
+        q.add_argument("--dry-run", action="store_true")
+        b = q.parse_args(argv[1:])
+        try:
+            out = import_predecessor_servers(services, Path(b.snapshot), b.log_did, dry_run=b.dry_run)
+        except LineageError as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 0
     p = argparse.ArgumentParser(prog="histor lineage", description=__doc__.split("\n\n")[0])
     p.add_argument("relation", choices=["successor", "predecessor"])
     p.add_argument("--checkpoint", required=True, help="signed note file, - for stdin")

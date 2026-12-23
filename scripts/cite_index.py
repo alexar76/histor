@@ -33,6 +33,15 @@ UA = {"User-Agent": "histor-cite-index (+https://histor.modelmarket.dev/datasets
 # paper, its artifact and RugSnare's report on 2026-12-21 (OpenAlex full text of the snapshot DOI, the papers' links).
 WORKS = (
     {
+        "authors": "APIs.io (API Evangelist)",
+        "title": "4,282 MCP servers changed a tool description without changing their version",
+        "where": "APIs.io blog",
+        "url": "https://apis.io/2026/12/21/4282-mcp-servers-changed-a-tool-description-without-changing-their-version/",
+        "date": "2026-12-21",
+        "used": "HISTOR's counts for 22 to 29 November: 47,934 changes to tool definitions on 7,496 of 62,228 servers, "
+                "and 93% of the description edits that carried a version on both sides kept the same version.",
+    },
+    {
         "authors": "RugSnare maintainers",
         "title": "What the Meta study measured and what we checked locally",
         "where": "RugSnare maintainer report, GitHub",

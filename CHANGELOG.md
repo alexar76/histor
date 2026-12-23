@@ -1,5 +1,92 @@
 # Changelog
 
+## 0.14.25 — 2026-12-23
+
+- **A reading from before the log switch still counts.** Log v2 reads every server and package itself, and on its third
+  day 20,363 packages were still in its queue: `/check` answered `not-observed` for them and the first baseline left
+  them out, though HISTOR had read them days earlier. Until a log has its own reading of an endpoint, its
+  predecessor's last one is used, with its own date and `log: "predecessor"`, in `observed` and in the baseline's
+  rows. A remote server's old reading is used for 30 days, a package's without a limit.
+
+## 0.14.24 — 2026-12-23
+
+- **A signed daily baseline.** `/datasets/baseline/histor-baseline.jsonl.gz`: the current tool-set digest of every server
+  and package HISTOR has read (48,178 on the first day, 5 MB), with the earlier sets, under one header signed by the
+  log's key. A gateway that pins definitions compares its first sight of a server with it on its own machine; HISTOR
+  is not told which servers are asked about. `histor/baseline.py` writes it, `deploy/baseline.sh` publishes it at
+  04:40 UTC, `clients/python/histor_baseline.py` verifies and compares, and can check a LiteLLM proxy's servers before
+  pinning them (run against LiteLLM 1.115.0). WARDEN reads it with `scan --histor-offline`.
+- **`/check` knows the set a server had before the log switch.** A list the predecessor log read last, and this log
+  never did, was answered `different` ("differ from every set HISTOR has observed"). It is `previously-observed` now,
+  with `seenBefore.log: "predecessor"`.
+
+## 0.14.23 — 2026-12-23
+
+- **Weekly numbers no longer restart at the log switch.** From 20 to 23 December `/weekly/{week}`, its JSON and the feed
+  counted log v2's own records only: 0 changes for every week before the switch, 503 servers for 2026-W51, and every
+  server "read for the first time" after it. A successor log now imports, once, what its predecessor recorded week by
+  week (`histor lineage import-predecessor-weeks`, a document made by `deploy/predecessor_weeks.py` from the frozen
+  database). Weeks before the switch are the predecessor's; the week of the switch is both logs together, a server that
+  changed in both counted once; only servers the predecessor did not know count as new. `logs` in the JSON names the
+  logs counted. `/api/v1/stats` `changes.last24h`, `last7d` and `last30d` include the predecessor's records too.
+- **MCP server statistics**: `/mcp-statistics` and `/api/v1/mcp-statistics`. How many servers the registry lists, how
+  many remote endpoints answer an anonymous client, what share changed their tool definitions in the last 30 days, and
+  the last weeks. Remote endpoints and packages apart, hosts with more than 1,000 endpoints left out of the remote
+  figures and named. Updated every six hours.
+- **The predecessor's records are kept in memory by size.** 0.14.22 kept up to 4,096 of them as objects; a record is up
+  to 1.2 MB of JSON, and log v2 reached its 3 GiB memory limit in 27 hours. They are now kept compressed, 64 MiB at most.
+- **Cross-checks read an observer's file up to 64 MB.** The limit was 16 MB, and MCP Transparency Log's daily list was
+  16.5 MB on 2026-12-22, about 1,000 rows more each day: within days its comparison would have ended in an error.
+  `deploy/peers_check.sh` takes `HISTOR_PEERS_RUNNER_MODULE`, as it does `HISTOR_PEERS_DIGEST_MODULE`, to run an
+  updated `histor/peers.py` without a new image.
+
+## 0.14.22 — 2026-12-22
+
+- **A server's record holds its whole history.** `GET /api/v1/servers/{id}` on a successor log includes the
+  predecessor's timeline and changes after its own, so a client needs no second request: the predecessor's rows of `timeline` and
+  `changes` carry `log`, the origin of the log they come from, after this log's rows, which stay as they were (at most 100 timeline rows and 20
+  changes, as before). With `?at=` before this log's first read, the predecessor's timeline around that moment is
+  included the same way, and its `labelsAt` fill keys this log has none for. `predecessor.included` says whether the
+  rows are in; `false` means the predecessor could not be read just then, and the record is served as before with
+  this log's rows. Only servers named in the imported final snapshot are asked about (`histor.predecessor_reader`).
+  The frozen predecessor's answers are kept in memory; a failed read is retried after five minutes. Labels and
+  change ids from the predecessor resolve as before: `/api/v1/labels/{id}` falls back to it, and change ids of up to
+  six digits route to it. The desk shows those rows in the timeline, greyed, instead of loading them on a click.
+
+## 0.14.21 — 2026-12-22
+
+- **A server's history reads across the log switch.** Log v2 started its own history on 2026-12-20, so its
+  `firstPinned`, `unchangedSince` and `changes` began at the switch, and readers that compare HISTOR over time saw every
+  server's history restart that day (CrawlCheck's daily comparison, 2026-12-21). A successor log now imports, once,
+  what the predecessor held about each server when it was frozen, from the predecessor's signed final snapshot:
+  `histor lineage import-predecessor-servers --snapshot DIR --log-did DID` checks the manifest's signature under the
+  predecessor's key, that it names this log as successor, and the digest of `servers.jsonl.gz` (migration 028,
+  `predecessor_servers`). The fields readers already use then carry the whole history, in the server list and record,
+  `/api/v1/check`'s `observed` and the subregistry's `observed` block: `firstPinned` is the earliest pin in either log;
+  `unchangedSince` is the predecessor's when this log first read the same set and recorded no change since; `changes`
+  adds the predecessor's (plus one when the set moved across the switch). `thisLog` keeps what this log alone
+  recorded, and the record's `predecessor` adds the predecessor's own values beside its link. Labels, proofs, change
+  ids, timelines and snapshots stay per log: the earlier timeline and changes are still read from the predecessor
+  (`predecessor.record`, change ids of up to six digits). A log without an import answers as before.
+- **The cross-check reads across the switch too.** `histor.digest_xcheck` judges a peer's read from before the log's
+  first one against the predecessor's timeline (`predecessor.record?at=`), instead of against nothing. On CrawlCheck's
+  feed of 2026-12-21: agree 231 → 525, no HISTOR reading 510 → 14, disagree 46 → 29.
+
+## 0.14.20 — 2026-12-21
+
+- **MCP tool annotations.** `tools/list` of `histor mcp` / `uvx aimarket-histor` now says what each tool does to the
+  world: `histor_changes` and `histor_server` are read-only; `histor_check` is not (with `contribute: true` it adds
+  one to the public count of endpoint, digest and day, and it may record a fresh scan), but it is not destructive and
+  says so (`destructiveHint: false`; MCP's default is true), and it is not idempotent. All three carry a title and
+  `openWorldHint: true`. VerifyMCP (2026-12-21, 0.14.15) marked `histor_check` down for the missing `destructiveHint`.
+  The MTL/1 tool-set digest is unchanged (annotations are extras); the tool-extras digest changes.
+- **Servers for Chinese readers come first in Chinese.** `/zh` is a page in Chinese that lists the servers meant for
+  Chinese readers (registry title or description with Chinese characters and no Japanese kana, or an endpoint host
+  under `.cn`; `histor.audience`), servers with a tool set on record first, each linked to its Chinese server page.
+  The page is in the site map. `GET /api/v1/servers?audience=zh` puts those servers first, and the desk asks for that
+  when its language is Chinese. On a copy of the live database from 2026-12-14, 629 of 131,356 listed servers matched.
+  Baidu sends more readers to HISTOR every week; until now they saw the same list as everyone else.
+
 ## 0.14.19 — 2026-12-20
 
 - **Snapshots know the log's lineage.** A frozen log's snapshot says it is the log's final one, and a successor log's

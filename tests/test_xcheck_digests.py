@@ -558,3 +558,26 @@ def test_a_server_histor_never_read_because_of_robots_txt_is_named_as_such():
     # A server HISTOR simply has not read yet stays histor_no_digest.
     unread = run([row(A, "2026-12-09T05:00:00Z")], {tid: {"server": {"lastStatus": None}, "timeline": []}})
     assert unread["rows"][0]["verdict"] == "histor_no_digest" and "robots" not in unread["rows"][0]
+
+
+def test_a_read_from_before_a_log_switch_is_judged_against_the_predecessor():
+    """Log v2 took over on 2026-12-20: its timeline starts then, and a peer's reads from before the switch were judged
+    against nothing (CrawlCheck's feed on 2026-12-21: 46 disagreements, 40 of them reads before v2's first one)."""
+    tid = xc.target_id(NAME, URL)
+    pred_url = f"{HISTOR}/log/api/v1/servers/{tid}"
+    after_switch = [{"from": "2026-11-05T00:00:00Z", "until": "2026-11-06T12:00:00Z", "toolSetDigest": B, "status": "ok"}]
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if url.startswith(pred_url):
+            return {"timelineAt": url.split("at=")[1], "timeline": TIMELINE[:2]}
+        return {"timeline": after_switch, "predecessor": {"origin": "histor.test/log", "record": pred_url}}
+
+    report = xc.xcheck([row(A, "2026-11-02T00:00:00Z"), row(B, "2026-11-06T00:00:00Z")], fetch, HISTOR)
+    assert [r["verdict"] for r in report["rows"]] == ["agree", "agree"]
+    assert [u for u in calls if u.startswith(pred_url)] == [pred_url + "?at=2026-11-02T00%3A00%3A00Z"], \
+        "the predecessor only for the read its own history does not reach"
+    # Without the pointer, as before: the read before the log's first one has nothing to be judged against.
+    report = xc.xcheck([row(A, "2026-11-02T00:00:00Z")], fetcher({tid: {"timeline": after_switch}}), HISTOR)
+    assert report["rows"][0]["verdict"] == "histor_no_digest"

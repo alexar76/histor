@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from histor import audience as audience_mod
 from histor import merkle
 from histor.db import Backend, Tx
 from histor.extras import MAX_DIFF_TOOLS, approval_relaxing_diff, approval_relaxing_hints
@@ -218,9 +220,12 @@ class Store:
             return tx.execute("SELECT * FROM targets ORDER BY name, endpoint")
 
     def search_targets(self, q: str, *, state: str, limit: int, offset: int, sort: str = "changes",
-                       in_description: bool = False) -> tuple[int, list[dict[str, Any]]]:
+                       in_description: bool = False, audience: str | None = None) -> tuple[int, list[dict[str, Any]]]:
         """Listed servers whose name, endpoint or title holds ``q`` (and the registry description, with
         ``in_description``), in one of two orders.
+
+        ``audience="zh"`` puts the servers meant for Chinese readers (histor.audience) before the rest, each group in
+        the chosen order: the Chinese desk asks for it.
 
         ``changes`` (the default, as before): pinned first, the most-changed first. ``steady``: what an
         agent looking for a server to rely on wants first, for 2026-12-03's mcp.find: pinned, no
@@ -258,6 +263,8 @@ class Store:
                            "CASE WHEN last_status = 'ok' THEN 0 ELSE 1 END, "
                            "changes, first_pinned, name, endpoint"),
             }[sort]
+            if audience == "zh":
+                order = f"CASE WHEN {audience_mod.sql(self.backend_type)} THEN 0 ELSE 1 END, {order}"
             rows = tx.execute(
                 f"SELECT * FROM targets WHERE {clause} ORDER BY {order} LIMIT ? OFFSET ?",  # noqa: S608 - fixed text, values bound
                 [*args, limit, offset],
@@ -332,6 +339,85 @@ class Store:
                 "status=excluded.status, read_at=excluded.read_at",
                 (target_id, beside_toolset, protocol[:40], toolset, tool_count, status[:40], read_at),
             )
+
+    # -- the predecessor log's record of each server (migration 028) -----------------
+
+    def predecessor_servers(self, target_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """``target_id -> row`` of what the predecessor log held when it was frozen, for those that have one."""
+        ids = [t for t in dict.fromkeys(target_ids) if t]
+        if not ids or not self.has_predecessor_servers():
+            return {}
+        out: dict[str, dict[str, Any]] = {}
+        with self.db.read() as tx:
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                marks = ",".join("?" * len(chunk))
+                for r in tx.execute(f"SELECT * FROM predecessor_servers WHERE target_id IN ({marks})", tuple(chunk)):
+                    out[r["target_id"]] = r
+        return out
+
+    def has_predecessor_servers(self) -> bool:
+        """Whether an import was made (meta ``predecessor_servers``); cached, an import happens once."""
+        if getattr(self, "_has_predecessor_servers", False):
+            return True
+        now = time.monotonic()
+        if now < getattr(self, "_predecessor_servers_checked", 0.0):
+            return False
+        found = bool(self.get_meta("predecessor_servers"))
+        if found:
+            self._has_predecessor_servers = True
+        else:
+            self._predecessor_servers_checked = now + 60.0
+        return found
+
+    def import_predecessor_servers(self, rows: Any, meta: str) -> int:
+        """Write the predecessor's per-server record once; refuses a second import."""
+        n = 0
+        with self.db.transaction() as tx:
+            if tx.one("SELECT value FROM meta WHERE key='predecessor_servers'") is not None:
+                raise ValueError("the predecessor's servers were already imported")
+            batch: list[tuple[Any, ...]] = []
+            for r in rows:
+                batch.append((r["target_id"], r["first_pinned"], r.get("unchanged_since"), r.get("toolset"),
+                              r.get("tool_count"), r.get("changes"), r.get("last_observed")))
+                if len(batch) >= 1000:
+                    n += self._put_predecessor_batch(tx, batch)
+                    batch = []
+            n += self._put_predecessor_batch(tx, batch)
+            self.set_meta(tx, "predecessor_servers", meta)
+        self._has_predecessor_servers = True
+        return n
+
+    def predecessor_weeks(self) -> dict[str, Any] | None:
+        """What the predecessor log recorded week by week until it was frozen (``histor lineage
+        import-predecessor-weeks``), or None. Cached: an import happens once."""
+        if getattr(self, "_predecessor_weeks", None) is not None:
+            return self._predecessor_weeks
+        now = time.monotonic()
+        if now < getattr(self, "_predecessor_weeks_checked", 0.0):
+            return None
+        raw = self.get_meta("predecessor_weeks")
+        if raw:
+            self._predecessor_weeks = json.loads(raw)
+            return self._predecessor_weeks
+        self._predecessor_weeks_checked = now + 60.0
+        return None
+
+    def import_predecessor_weeks(self, doc: dict[str, Any]) -> None:
+        with self.db.transaction() as tx:
+            if tx.one("SELECT value FROM meta WHERE key='predecessor_weeks'") is not None:
+                raise ValueError("the predecessor's weeks were already imported")
+            self.set_meta(tx, "predecessor_weeks", json.dumps(doc, ensure_ascii=False, separators=(",", ":")))
+            tx.execute("DELETE FROM meta WHERE key LIKE ?", ("weekly.numbers/%",))   # weeks counted without them
+        self._predecessor_weeks = doc
+
+    @staticmethod
+    def _put_predecessor_batch(tx: Tx, batch: list[tuple[Any, ...]]) -> int:
+        for row in batch:
+            tx.execute(
+                "INSERT INTO predecessor_servers(target_id, first_pinned, unchanged_since, toolset, tool_count, "
+                "changes, last_observed) VALUES(?, ?, ?, ?, ?, ?, ?)", row)
+        return len(batch)
 
     # -- labels + log ---------------------------------------------------------------
 
@@ -616,8 +702,12 @@ class Store:
         return self._change_row(row) if row else None
 
     def count_changes_since(self, since: str) -> int:
+        """Changes recorded since then, the predecessor log's included (those to the hour: its import keeps counts)."""
         with self.db.read() as tx:
-            return int(tx.one("SELECT COUNT(*) AS n FROM changes WHERE observed_at >= ?", (since,))["n"])
+            own = int(tx.one("SELECT COUNT(*) AS n FROM changes WHERE observed_at >= ?", (since,))["n"])
+        earlier = self.predecessor_weeks()
+        hours = earlier["changesByHour"] if earlier else {}
+        return own + sum(n for hour, n in hours.items() if f"{hour}:00:00Z" >= since)
 
     # -- publisher-declared tool sets ----------------------------------------------------
 
@@ -930,6 +1020,20 @@ class Store:
         found = [dict(r) for r in rows if str(r["name"]).startswith(namespace + "/")]
         return found[:limit], len(found)
 
+    def chinese_targets(self, limit: int = 300) -> tuple[list[dict[str, Any]], int]:
+        """Listed servers meant for Chinese readers (histor.audience), and how many there are. Servers with a tool
+        set on record first, then those read fine last time, then by name. The SQL condition narrows the rows; the
+        rule itself decides each one, the same on both backends."""
+        with self.db.read() as tx:
+            rows = tx.execute(
+                "SELECT id, name, endpoint, title, description, transport, version, last_status, current_toolset, "
+                "current_count, first_pinned, unchanged_since, last_ok, changes FROM targets "
+                f"WHERE delisted = 0 AND {audience_mod.sql(self.backend_type)}")  # noqa: S608 - fixed text
+        found = [dict(r) for r in rows if audience_mod.matches(r["title"], r["description"], r["endpoint"])]
+        found.sort(key=lambda r: (r["current_toolset"] is None, r["last_status"] != "ok",
+                                  str(r["title"] or r["name"]).lower(), r["name"], r["endpoint"]))
+        return found[:limit], len(found)
+
     def observed_names(self) -> list[str]:
         """Names of the listed targets HISTOR has a tool set for (for the list of publisher pages)."""
         with self.db.read() as tx:
@@ -940,37 +1044,82 @@ class Store:
         """What the log recorded from *start* (inclusive) to *end* (exclusive), both UTC timestamps.
         Counts of records, nothing derived: a change is a date and a diff. Four queries, each one pass:
         on the production log a week is about 50,000 changes and takes a few seconds, so a finished
-        week is counted once and kept (app keeps it under ``weekly.numbers/…`` in meta)."""
+        week is counted once and kept (app keeps it under ``weekly.numbers/…`` in meta).
+
+        A successor log starts its own history, so its own rows alone said "0 changes" for every week before the
+        switch and called every server new after it (2026-12-20 to 12-23). With the predecessor's weeks imported:
+        a week the predecessor saw to its end is the predecessor's; the week of the switch is both logs together, a
+        server that changed in both counted once; and only servers the predecessor did not know are new."""
+        earlier = self.predecessor_weeks()
+        before = None
+        if earlier:
+            before = next((w for w in earlier["weeks"] if w["from"] == start and w["until"] == end), None)
+            if before and end <= earlier["lastRecordAt"]:
+                return {**before, "logs": [earlier["origin"]]}
         moved = " OR ".join(f"({a} IS NOT NULL AND {b} IS NOT NULL AND {a} <> {b})" for a, b in (
             ("from_package_version", "to_package_version"), ("from_server_version", "to_server_version"),
             ("from_registry_version", "to_registry_version")))
+        # New here: not pinned, or not listed, by the predecessor (its servers are known one by one, its listing by
+        # the moment it stopped and the few it had listed that this log first listed after that).
+        unknown = " AND NOT EXISTS (SELECT 1 FROM predecessor_servers p WHERE p.target_id = targets.id)" if earlier else ""
+        listed_from = max(start, earlier["lastRecordAt"]) if earlier else start
         with self.db.read() as tx:
             # "No version moving": none of the versions HISTOR knows for the server differs across the change.
-            per_target = tx.execute(
+            per_target = {r["target_id"]: (int(r["n"]), int(r["unversioned"] or 0)) for r in tx.execute(
                 f"SELECT target_id, COUNT(*) AS n, SUM(CASE WHEN {moved} THEN 0 ELSE 1 END) AS unversioned "  # noqa: S608 - fixed column names
-                "FROM changes WHERE observed_at >= ? AND observed_at < ? GROUP BY target_id", (start, end))
-            leaders = sorted(((r["target_id"], int(r["n"])) for r in per_target), key=lambda kv: (-kv[1], kv[0]))[:top]
-            names = {}
+                "FROM changes WHERE observed_at >= ? AND observed_at < ? GROUP BY target_id", (start, end))}
+            extras = {r["target_id"]: int(r["n"]) for r in tx.execute(
+                "SELECT target_id, COUNT(*) AS n FROM extras_changes WHERE observed_at >= ? AND observed_at < ? "
+                "GROUP BY target_id", (start, end))}
+            listed = {r["id"] for r in tx.execute(
+                f"SELECT id FROM targets WHERE first_listed >= ? AND first_listed < ?{unknown}", (listed_from, end))}  # noqa: S608 - fixed text
+            pinned = int((tx.one(
+                f"SELECT COUNT(*) AS n FROM targets WHERE first_pinned >= ? AND first_pinned < ?{unknown}",  # noqa: S608 - fixed text
+                (start, end)) or {}).get("n") or 0)
+            if earlier:
+                listed -= set(earlier["listedBefore"])
+            if before:
+                for tid, (n, unversioned) in earlier["last"]["changed"].items():
+                    own = per_target.get(tid, (0, 0))
+                    per_target[tid] = (own[0] + n, own[1] + unversioned)
+                for tid, n in earlier["last"]["extras"].items():
+                    extras[tid] = extras.get(tid, 0) + n
+            leaders = sorted(((tid, n) for tid, (n, _u) in per_target.items()), key=lambda kv: (-kv[1], kv[0]))[:top]
+            names = {m["id"]: m for m in (before or {}).get("mostChanged", [])}
             for tid, _count in leaders:
                 t = tx.one("SELECT id, name, title FROM targets WHERE id=?", (tid,))
                 if t:
                     names[tid] = dict(t)
-            firsts = tx.one(
-                "SELECT SUM(CASE WHEN first_listed >= ? AND first_listed < ? THEN 1 ELSE 0 END) AS listed, "
-                "SUM(CASE WHEN first_pinned >= ? AND first_pinned < ? THEN 1 ELSE 0 END) AS pinned FROM targets",
-                (start, end, start, end)) or {}
-            extras = tx.one("SELECT COUNT(*) AS n, COUNT(DISTINCT target_id) AS servers FROM extras_changes "
-                            "WHERE observed_at >= ? AND observed_at < ?", (start, end)) or {}
-        return {
+        out = {
             "from": start, "until": end,
-            "changes": sum(int(r["n"]) for r in per_target), "serversChanged": len(per_target),
-            "changesWithoutVersionChange": sum(int(r["unversioned"] or 0) for r in per_target),
-            "serversChangedWithoutVersionChange": sum(1 for r in per_target if int(r["unversioned"] or 0)),
-            "firstListed": int(firsts.get("listed") or 0), "firstRead": int(firsts.get("pinned") or 0),
-            "extrasChanges": int(extras.get("n") or 0), "serversWithExtrasChanges": int(extras.get("servers") or 0),
+            "changes": sum(n for n, _u in per_target.values()), "serversChanged": len(per_target),
+            "changesWithoutVersionChange": sum(u for _n, u in per_target.values()),
+            "serversChangedWithoutVersionChange": sum(1 for _n, u in per_target.values() if u),
+            "firstListed": len(listed) + int((before or {}).get("firstListed") or 0),
+            "firstRead": pinned + int((before or {}).get("firstRead") or 0),
+            "extrasChanges": sum(extras.values()), "serversWithExtrasChanges": len(extras),
             "mostChanged": [{"id": tid, "changes": n, "name": names[tid]["name"], "title": names[tid]["title"]}
                             for tid, n in leaders if tid in names],
         }
+        if before:
+            out["logs"] = [earlier["origin"], earlier["successor"]]
+        return out
+
+    def survey_rows(self, changed_since: str, first_read_by: str, read_since: str) -> list[dict[str, Any]]:
+        """One small row per listed entry for ``pages.survey``: how the last attempt to read it ended and, for entries
+        read since *read_since* whose first reading (in this log or its predecessor) is no later than *first_read_by*,
+        whether the tool definitions changed since *changed_since*, and ever."""
+        crossed = "(p.toolset IS NOT NULL AND t.changes = 0 AND p.toolset <> t.current_toolset)"
+        with self.db.read() as tx:
+            return list(tx.execute(
+                "SELECT t.name, t.transport, t.endpoint, t.last_status, t.current_count, "  # noqa: S608 - fixed text
+                "CASE WHEN t.current_toolset IS NOT NULL AND t.last_ok >= ? "
+                "AND (t.first_pinned <= ? OR p.first_pinned <= ?) THEN 1 ELSE 0 END AS steady, "
+                "CASE WHEN (t.changes > 0 AND t.unchanged_since >= ?) OR (p.changes > 0 AND p.unchanged_since >= ?) "
+                f"OR {crossed} THEN 1 ELSE 0 END AS recent, "
+                f"CASE WHEN t.changes > 0 OR p.changes > 0 OR {crossed} THEN 1 ELSE 0 END AS ever "
+                "FROM targets t LEFT JOIN predecessor_servers p ON p.target_id = t.id WHERE t.delisted = 0",
+                (read_since, first_read_by, first_read_by, changed_since, changed_since)))
 
     # -- client reports -------------------------------------------------------------
 

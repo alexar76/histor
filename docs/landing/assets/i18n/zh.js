@@ -97,6 +97,7 @@ export default {
   foot_labels: "标签说明了什么",
   foot_log: "如何审计日志",
   foot_api: "API",
+  foot_statistics: "MCP 服务器统计",
   foot_net: "网络",
   foot: "HISTOR · MIT · AIMarket 生态的一部分",
   nav_why: "为什么",

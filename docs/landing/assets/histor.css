@@ -189,6 +189,13 @@ mark.inv{background:rgba(255,95,95,.16);color:var(--fail);font:11px var(--mono);
 .tl.ok::before{background:var(--pass)}.tl.chg::before{background:var(--fail)}
 .snippet{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .snippet code{background:var(--panel-2);border:1px solid var(--line-2);border-radius:8px;padding:6px 8px;font-size:12px;word-break:break-all}
+.table-scroll{overflow-x:auto;margin:10px 0 16px}
+table.stats{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
+.stats th,.stats td{border-bottom:1px solid var(--line-2);padding:8px 10px 8px 0;text-align:right;vertical-align:top}
+.stats th:first-child{text-align:left}
+.stats thead th{font:11px var(--mono);color:var(--faint);letter-spacing:.06em;text-transform:uppercase}
+.stats tbody th{font-weight:500}
+.stats tbody th a{white-space:nowrap}
 .labels-table{width:100%;border-collapse:collapse;font-size:13px}
 .labels-table td,.labels-table th{border-bottom:1px solid var(--line-2);padding:7px 6px;text-align:left;vertical-align:top}
 .labels-table th{font:11px var(--mono);color:var(--faint);letter-spacing:.06em;text-transform:uppercase}

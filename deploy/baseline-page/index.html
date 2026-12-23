@@ -1,0 +1,60 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A public baseline for pinned MCP tools | HISTOR</title>
+<meta name="description" content="One signed file a day with the tool-set digest of 71,000 MCP servers and packages. A gateway checks offline whether the tools it is about to pin are the ones a client without an account is served.">
+<link rel="canonical" href="https://histor.modelmarket.dev/datasets/baseline/">
+<meta property="og:type" content="website"><meta property="og:url" content="https://histor.modelmarket.dev/datasets/baseline/">
+<meta property="og:title" content="A public baseline for pinned MCP tools"><meta property="og:description" content="One signed file a day with the tool-set digest of 71,000 MCP servers and packages. A gateway checks offline whether the tools it is about to pin are the ones a client without an account is served.">
+<meta property="og:image" content="https://histor.modelmarket.dev/assets/og.png"><meta name="twitter:card" content="summary_large_image">
+<style>*{box-sizing:border-box}body{margin:0;background:#101817;color:#eef5ef;font:1.05rem/1.6 system-ui,sans-serif}main{max-width:49rem;margin:auto;padding:2rem 1.1rem 4rem}nav,footer{font-size:.94rem}a{color:#9ce3c0;text-underline-offset:.16em}h1{font:600 clamp(2.1rem,6vw,3.8rem)/1.08 Georgia,serif;letter-spacing:-.03em;margin:2.6rem 0 1rem}p{max-width:43rem}.download{display:inline-block;padding:.65rem 1.1rem;background:#aeedca;color:#10231b;font-weight:700;border-radius:.35rem;text-decoration:none}table{width:100%;border-collapse:collapse;margin:1.7rem 0}td,th{border-bottom:1px solid #42554d;text-align:left;padding:.55rem .35rem}code{font-size:.9em}h2{font:600 1.5rem/1.2 Georgia,serif;margin:2.4rem 0 .6rem}.works li{margin:.7rem 0}.used{display:block;color:#c3d3ca;font-size:.95rem}footer{margin-top:2rem}@media(max-width:30rem){table{font-size:.84rem}td,th{padding:.5rem .15rem}main{padding:1.25rem .85rem 2rem}}pre{background:#0a1110;border:1px solid #2c3d36;border-radius:.4rem;padding:.9rem 1rem;overflow-x:auto;font-size:.88rem;line-height:1.5}td code{white-space:nowrap}td{vertical-align:top}ul{max-width:43rem;padding-left:1.2rem}</style></head>
+<body><main><nav><a href="/">HISTOR</a> / <a href="/datasets/">Open data</a> / Baseline</nav>
+<h1>Check a tool list before you pin it</h1>
+<p>MCP gateways pin tool definitions: they keep the first list a server gives them and alert when it changes. The first list itself is taken on trust. In a month <a href="/datasets/pins-2026-12/">a third of the servers change theirs</a>. This file says what HISTOR, reading the same servers every day without an account, was given.</p>
+<p>It is one signed file, about 7 MB, written daily at 04:40 UTC. You download it whole and compare on your own machine, so nobody learns which servers you run. Free, no key.</p>
+<p><a class="download" href="histor-baseline.jsonl.gz">Download today’s file</a></p>
+
+<h2>Check one server</h2>
+<pre><code>curl -O https://histor.modelmarket.dev/datasets/baseline/histor_baseline.py
+curl -O https://histor.modelmarket.dev/datasets/baseline/tool_set_digest.py
+pip install cryptography
+
+python3 histor_baseline.py check https://mcp.context7.com/mcp</code></pre>
+<pre><code>https://mcp.context7.com/mcp: same (2 tools, the public set since 2026-12-07)</code></pre>
+<p>The script reads the server from your machine, verifies the file’s signature and compares. Python 3.9 or newer; exit code 1 when a server gave you another list.</p>
+
+<h2>LiteLLM</h2>
+<p>LiteLLM <a href="https://docs.litellm.ai/docs/mcp_control">pins the catalogue it sees at that moment</a>. Compare first, and pin only what matches:</p>
+<pre><code>export LITELLM_MASTER_KEY=…            # an admin key; it is sent to your proxy only
+python3 histor_baseline.py litellm http://localhost:4000          # compare every HTTP server
+python3 histor_baseline.py litellm http://localhost:4000 --pin    # and pin the ones that match</code></pre>
+<p>After pinning, the script compares what LiteLLM stored with the list it checked. Tested on 23 December 2026 with LiteLLM 1.115.0 and a PostgreSQL database. LiteLLM pins servers kept in its database; one defined in <code>config.yaml</code> is pinned there, under <code>pinned_tools</code>.</p>
+
+<h2>Your own gateway</h2>
+<pre><code>from histor_baseline import Baseline
+
+baseline = Baseline.fetch("histor-baseline.jsonl.gz")   # downloads at most once a day
+answer = baseline.check("https://example.com/mcp", tools)   # tools: the array of a tools/list result
+if answer["match"] == "different":
+    ask_a_person(answer["observed"])</code></pre>
+<p>Pass the tools as the server sent them. The digest covers <code>name</code>, <code>description</code>, <code>inputSchema</code> and <code>outputSchema</code> of every tool, in any order (<a href="https://github.com/alexar76/mcp-tool-set-digest">mcp-tool-set-digest/1</a>). For a package started over stdio, ask for <code>npm:&lt;name&gt;</code> or <code>pypi:&lt;name&gt;</code>.</p>
+
+<h2>What the answers mean</h2>
+<table><tbody>
+<tr><td><code>same</code></td><td>You got the list HISTOR last read there. It is what a client without an account is served. That does not make it safe.</td></tr>
+<tr><td><code>previously-observed</code></td><td>An earlier list: a cache, an older package version, or a rollback.</td></tr>
+<tr><td><code>same-other-revision</code></td><td>The list the server gives after <code>initialize</code>; it gives another one in MCP 2026-07-28.</td></tr>
+<tr><td><code>different</code></td><td>Another list. The server changed since HISTOR read it, its tools depend on the account or the machine, or it shows you something it does not show the public. Read it before approving.</td></tr>
+<tr><td><code>not-in-baseline</code></td><td>HISTOR has no reading. It says nothing about the server.</td></tr>
+</tbody></table>
+
+<h2>Limits</h2>
+<ul>
+<li>Only servers in the official MCP Registry that answer without a sign-in, and npm and PyPI packages that start in HISTOR’s sandbox. Your internal servers are not here.</li>
+<li>Up to a day old. For the current reading, <a href="/check">ask the live log</a>, which does see the question.</li>
+<li><code>earlier</code> lists the sets read since 20 December 2026 and the last one before that. Older history is on each server’s page.</li>
+<li>The log was restarted on 20 December and is still reading its queue. A row marked <code>"log": "predecessor"</code> is the first log’s last reading, with its own date; for a remote server it is kept 30 days.</li>
+<li>Annotations such as <code>readOnlyHint</code> are not in the digest.</li>
+</ul>
+
+<h2>Format</h2>
+<p>Gzip JSON Lines. Line 1 is a header signed with the log’s Ed25519 key over its RFC 8785 form; it carries the size and SHA-256 of all bytes after the first newline, and the log’s signed tree head at that moment. Each further line is one server or package: <code>endpoint</code>, <code>id</code>, <code>name</code>, <code>toolSetDigest</code>, <code>toolCount</code>, <code>firstPinned</code>, <code>unchangedSince</code>, <code>lastObserved</code>, <code>changes</code>, and where they apply <code>earlier</code> and <code>otherRevision</code>. The key is at <a href="/api/v1/issuer">/api/v1/issuer</a>. The last 30 days are in <a href="days/">days/</a>.</p>
+<footer>Data: CC BY 4.0. The two Python files: Apache-2.0 OR MIT. An operator who wants a server left out: <a href="mailto:qwezzy721@gmail.com">qwezzy721@gmail.com</a>.</footer></main></body></html>

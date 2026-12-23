@@ -46,6 +46,7 @@ import httpx
 from fastapi import Request
 from fastapi.responses import Response
 
+from histor import lineage_view
 from histor.mcpclient import USER_AGENT
 from histor.registry import _get_page
 from histor.subject import REGISTRY_OFFICIAL
@@ -358,6 +359,11 @@ def _shape(rows: list[dict[str, Any]], store: Any, public_base: str) -> list[dic
             for t in tx.execute(f"SELECT * FROM targets WHERE registry=? AND name IN ({marks}) ORDER BY name, endpoint",  # noqa: S608 - only "?" marks are formatted in
                                 (REGISTRY_OFFICIAL, *names)):
                 by_name.setdefault(t["name"], []).append(t)
+    # Across a log switch, firstPinned, unchangedSince and changes include the predecessor's record (histor.lineage_view).
+    if by_name and hasattr(store, "predecessor_servers"):
+        preds = store.predecessor_servers([t["id"] for ts in by_name.values() for t in ts])
+        if preds:
+            by_name = {n: [lineage_view.merged(t, preds.get(t["id"])) for t in ts] for n, ts in by_name.items()}
     out = []
     for r in rows:
         meta = json.loads(r["meta"])

@@ -97,6 +97,12 @@ def test_cli_protocol_and_tools(tmp_path):
         proc.stdin.flush()
         assert read()["error"]["code"] == -32700
         assert names == {"histor_changes", "histor_check", "histor_server"}
+        hints = {tool["name"]: tool["annotations"] for tool in tools}
+        assert hints["histor_changes"]["readOnlyHint"] is True and hints["histor_server"]["readOnlyHint"] is True
+        # contribute adds to a public count: not read-only, never destructive, stated explicitly (default is true)
+        assert hints["histor_check"]["readOnlyHint"] is False
+        assert hints["histor_check"]["destructiveHint"] is False and hints["histor_check"]["idempotentHint"] is False
+        assert all(h["openWorldHint"] is True and h["title"] for h in hints.values())
         changes = call(5, "tools/call", name="histor_changes", arguments={"limit": 5})["result"]
         assert not changes["isError"]
         payload = json.loads(changes["content"][0]["text"])

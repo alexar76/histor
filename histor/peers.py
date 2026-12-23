@@ -69,7 +69,9 @@ METHODS = ("digest", "fingerprints", "field-diff")
 REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
 PATH_PART = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
-MAX_SOURCE = 16 * 1024 * 1024
+# An observer's list grows with the registry: on 2026-12-22 MCP Transparency Log's was 16.5 MB (about 1,000 rows more a
+# day) and mcpwatch's 11.4 MB. The run's container has 1 GB (deploy/peers_check.sh).
+MAX_SOURCE = 64 * 1024 * 1024
 UA = "histor-peers/1 (+https://histor.modelmarket.dev/)"
 SHOWN = ("name", "operator", "contact", "page", "since", "method", "schedule")
 

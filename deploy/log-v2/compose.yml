@@ -47,6 +47,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     # 3 GiB like the main HISTOR (2026-12-13): at 1.5 GiB it sat at its limit; 512m would not carry crawls.
-    mem_limit: 3072m
+    # 4 GiB since 2026-12-23 (owner): it reached 2.88 of 3 GiB in 27 hours before 0.14.23 bounded the predecessor cache.
+    mem_limit: 4096m
     pids_limit: 128
     restart: unless-stopped

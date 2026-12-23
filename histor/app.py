@@ -35,6 +35,8 @@ from histor import (
     diffing,
     fingerprint_profiles,
     fingerprints,
+    lineage_view,
+    predecessor_reader,
     subregistry,
     toolcost,
     watch_paid,
@@ -69,7 +71,7 @@ from histor.witness_api import read_bounded_body, witness_router
 # Prerender cards are intentional HTML; bleach.clean is the sanitizer CodeQL py/reflective-xss models.
 _VIEW_TAGS = frozenset({
     "div", "h2", "h3", "p", "a", "ul", "li", "time", "dl", "dt", "dd",
-    "code", "strong", "article", "span",
+    "code", "strong", "article", "span", "table", "thead", "tbody", "tr", "th", "td",
 })
 _VIEW_ATTRS = {
     "a": ["href", "class", "data-journey", "type"],
@@ -78,6 +80,7 @@ _VIEW_ATTRS = {
     "ul": ["class"], "li": [], "time": ["class", "datetime"],
     "dl": ["class"], "dt": ["class"], "dd": ["class"],
     "code": [], "strong": [], "article": ["class", "id"], "span": ["class"],
+    "table": ["class"], "th": ["scope"],
 }
 
 
@@ -889,6 +892,13 @@ def create_app(services: Services) -> FastAPI:
         page = pages_mod.publisher_page(namespace, rows, total, {r["id"] for r in declared}, verified)
         return _whole_page(request, page, f"/p/{namespace}")
 
+    @app.api_route("/zh", methods=["GET", "HEAD"], include_in_schema=False)
+    def chinese_page(request: Request) -> Response:
+        rows, total = _cached("zh", 600, lambda: store.chinese_targets(pages_mod.CHINESE_ROWS))
+        response = _whole_page(request, pages_mod.chinese_page(rows, total), "/zh")
+        body = response.body.decode("utf-8").replace('<html lang="en">', '<html lang="zh-Hans">', 1)
+        return Response(body, media_type="text/html; charset=utf-8", headers={"Cache-Control": "public, max-age=300"})
+
     FIRST_WEEK = (2026, 39)   # the log's first observations are of 2026-09-23
 
     def _week(slug: str, *, count: bool = True) -> tuple[dict[str, Any] | None, bool]:
@@ -905,7 +915,8 @@ def create_app(services: Services) -> FastAPI:
         complete = end <= now
         if not complete:
             return _cached(f"week:{slug}", 600, lambda: store.week_numbers(start, end)), False
-        key = f"weekly.numbers/1:{slug}"
+        # /2: from 2026-12-20 to 12-23 a successor log kept weeks counted without its predecessor's records.
+        key = f"weekly.numbers/2:{slug}"
 
         def load() -> dict[str, Any]:
             kept = store.get_meta(key)
@@ -953,6 +964,30 @@ def create_app(services: Services) -> FastAPI:
         numbers, complete = _week(slug)
         return {"type": "histor.week/v1", "week": slug, "complete": complete, **numbers}
 
+    def _statistics() -> dict[str, Any]:
+        # One pass over the index, small rows; kept for six hours.
+        return _cached("mcp-statistics", 6 * 3600, lambda: pages_mod.survey(
+            store.survey_rows(changed_since=_ago(30), first_read_by=_ago(30), read_since=_ago(7)), _now()))
+
+    @app.api_route("/mcp-statistics", methods=["GET", "HEAD"], include_in_schema=False)
+    def statistics_page(request: Request) -> Response:
+        last = pages_mod.last_complete_week(datetime.now(UTC))
+        slugs = [w for w in pages_mod.previous_weeks(last, 8) if (int(w[:4]), int(w[6:])) >= FIRST_WEEK]
+        # As in the feed: the newest week is counted here if need be, older ones appear once counted.
+        weeks = [(slug, n) for i, slug in enumerate(slugs) if (n := _week(slug, count=i == 0)[0]) is not None]
+        numbers = _statistics()
+        page = pages_mod.statistics_page(numbers, weeks)
+        response = _whole_page(request, page, "/mcp-statistics")
+        body = response.body.decode("utf-8").replace("</head>", '<script type="application/ld+json">'
+               + pages_mod.statistics_jsonld(numbers, page, settings.public_base) + "</script></head>", 1)
+        return Response(body, media_type="text/html; charset=utf-8", headers={"Cache-Control": "public, max-age=300"})
+
+    @app.get("/api/v1/mcp-statistics")
+    def statistics_json() -> dict[str, Any]:
+        """The figures of /mcp-statistics: registry size, how the last reading of each endpoint ended, and how many
+        servers read for at least 30 days changed their tool definitions."""
+        return _statistics()
+
     def _publisher_pages() -> list[tuple[str, int]]:
         return _cached("publishers", 6 * 3600, lambda: pages_mod.publisher_namespaces(store.observed_names()))
 
@@ -989,7 +1024,7 @@ def create_app(services: Services) -> FastAPI:
         routes = SPA_ROUTES + ((MONGODB_GUIDE,) if mongodb_guide.is_file() else ())
         routes += tuple(r for r in settings.sitemap_extra if r not in routes)
         last = pages_mod.last_complete_week(datetime.now(UTC))
-        routes += ("/declared", "/weekly") + tuple(
+        routes += ("/mcp-statistics", "/declared", "/zh", "/weekly") + tuple(
             f"/weekly/{w}" for w in pages_mod.previous_weeks(last, 26) if (int(w[:4]), int(w[6:])) >= FIRST_WEEK)
         urls = "".join(f"<url><loc>{xml_escape(settings.public_base)}{xml_escape(r)}</loc></url>" for r in routes)
         return Response(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
@@ -1209,9 +1244,17 @@ def create_app(services: Services) -> FastAPI:
 
     # -- servers --------------------------------------------------------------------
 
-    def target_summary(t: dict[str, Any]) -> dict[str, Any]:
+    _LOOKUP = object()
+
+    def target_summary(t: dict[str, Any], pred: Any = _LOOKUP) -> dict[str, Any]:
+        # Across a log switch: firstPinned, unchangedSince and changes include the predecessor log's record of the
+        # server (histor.lineage_view); thisLog keeps what this log alone recorded.
+        own = t
+        if pred is _LOOKUP:
+            pred = store.predecessor_servers([t["id"]]).get(t["id"])
+        t = lineage_view.merged(t, pred)
         message, state = badge.badge_state(t)
-        return {
+        out = {
             "id": t["id"], "name": t["name"], "title": t["title"], "endpoint": t["endpoint"],
             "transport": t["transport"], "version": t["version"], "repository": t["repository"],
             "website": t["website"], "delisted": bool(t["delisted"]), "skipReason": t["skip_reason"],
@@ -1232,6 +1275,9 @@ def create_app(services: Services) -> FastAPI:
             "noDigest": None if t["current_toolset"] else
                         {"reason": "not_digestible" if t["current_subject"] else "not_observed"},
         }
+        if pred:
+            out["thisLog"] = lineage_view.this_log(own)
+        return out
 
     def no_digest_detail(t: dict[str, Any]) -> dict[str, Any] | None:
         """``noDigest`` with the code and profile revision of the label that declined the current set.
@@ -1268,13 +1314,15 @@ def create_app(services: Services) -> FastAPI:
     def servers(q: str = Query("", max_length=200), state: str = Query("all", max_length=20),
                 limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=10_000_000),
                 sort: Literal["changes", "steady"] = "changes",
-                fields: Literal["names", "all"] = "names") -> dict[str, Any]:
+                fields: Literal["names", "all"] = "names",
+                audience: Literal["zh"] | None = None) -> dict[str, Any]:
         # fields=all also searches the registry description; sort=steady puts the servers an agent can
-        # rely on first (store.search_targets).
+        # rely on first; audience=zh puts the servers meant for Chinese readers first (store.search_targets).
         total, rows = store.search_targets(q.replace("\x00", "").strip(), state=state, limit=limit, offset=offset,
-                                           sort=sort, in_description=fields == "all")
+                                           sort=sort, in_description=fields == "all", audience=audience)
+        preds = store.predecessor_servers([r["id"] for r in rows])
         return {"total": total, "offset": offset, "limit": limit, "sort": sort,
-                "servers": [target_summary(r) for r in rows]}
+                "servers": [target_summary(r, preds.get(r["id"])) for r in rows]}
 
     def _predecessor(target_id: str, at: str | None = None) -> dict[str, Any] | None:
         """Where this server's history before the switch stays readable: the predecessor log's own record of it.
@@ -1292,7 +1340,39 @@ def create_app(services: Services) -> FastAPI:
         query = f"?at={quote(at, safe='')}" if at else ""
         # The record (JSON), not the predecessor's desk page: that page reads /api/v1/… from the site root, which
         # is this log once the successor took the address over.
-        return {"origin": origin, "record": f"{settings.predecessor_base}/api/v1/servers/{target_id}{query}"}
+        out = {"origin": origin, "record": f"{settings.predecessor_base}/api/v1/servers/{target_id}{query}"}
+        # What the predecessor held about the server when it was frozen (migration 028), when imported.
+        held = lineage_view.predecessor_record(store.predecessor_servers([target_id]).get(target_id))
+        if held:
+            out.update(held)
+        return out
+
+    # The predecessor's record of a server, read once and kept (histor.predecessor_reader); a test may supply its own.
+    reader = getattr(services, "predecessor_reader", None) or predecessor_reader.PredecessorReader(
+        settings.predecessor_base)
+
+    def _earlier(target_id: str, at: str | None = None) -> dict[str, Any] | None:
+        """The predecessor's record of this server when this log has a predecessor and it knew the server."""
+        if not settings.predecessor_base or not store.get_meta("lineage_predecessor"):
+            return None
+        if not _predecessor_knew(target_id):
+            return None  # the predecessor never pinned it (its final snapshot says so): nothing to add
+        return reader.record(target_id, at)
+
+    def _predecessor_knew(target_id: str) -> bool:
+        """Whether the predecessor's final snapshot, as imported (migration 028), names this server: only then is its
+        record asked for. Without an import nothing is asked."""
+        return store.has_predecessor_servers() and bool(store.predecessor_servers([target_id]))
+
+    def _with_earlier(rows: list[dict[str, Any]], old_rows: Any, cap: int, pointer: dict[str, Any] | None,
+                      ) -> list[dict[str, Any]]:
+        """This log's rows as before, newest first, then the predecessor's, each marked with its log (``log``: its
+        origin); at most ``cap``. This log's own rows stay byte for byte what they were: a row without ``log`` is
+        this log's."""
+        if not isinstance(old_rows, list):
+            return rows[:cap]
+        origin = (pointer or {}).get("origin")
+        return (list(rows) + predecessor_reader.marked(old_rows, origin))[:cap]
 
     @app.get("/api/v1/servers/{target_id}")
     def server(target_id: str, approval_relaxing: bool = False,
@@ -1322,6 +1402,16 @@ def create_app(services: Services) -> FastAPI:
             # A moment before the switch is in the predecessor log: say where to ask (same query there).
             if (earlier := _predecessor(target_id, at.strip())) is not None:
                 answer["predecessor"] = earlier
+                # And include its timeline around that moment when this log's does not reach back to it, each row
+                # marked with its log, so the client needs no second request.
+                starts = [r.get("from") for r in around if r.get("from")]
+                old = _earlier(target_id, stamp) if not starts or min(starts) > stamp else None
+                if old is not None:
+                    answer["timeline"] = _with_earlier(answer["timeline"], old.get("timeline"), 200, earlier)
+                    for key, rows in (old.get("labelsAt") or {}).items():
+                        if not answer["labelsAt"].get(key) and isinstance(rows, list):
+                            answer["labelsAt"][key] = rows
+                    earlier["included"] = True
             return JSONResponse(answer)
         if approval_relaxing:
             watched = store.target(target_id)
@@ -1393,6 +1483,15 @@ def create_app(services: Services) -> FastAPI:
             # The server's history before this log began, in the predecessor log; null when there is none.
             "predecessor": _predecessor(target_id),
         }
+        # The predecessor's timeline and changes after this log's own, each of its rows marked with its log ("log"),
+        # so the record holds the server's whole history without a second request. predecessor.included says whether
+        # they are in (false: the predecessor could not be read just now; the link still works).
+        pointer = page["predecessor"]
+        old = _earlier(target_id) if pointer else None
+        page["timeline"] = _with_earlier(page["timeline"], (old or {}).get("timeline"), 100, pointer)
+        page["changes"] = _with_earlier(page["changes"], (old or {}).get("changes"), 20, pointer)
+        if pointer and _predecessor_knew(target_id):
+            pointer["included"] = old is not None
         if t["transport"] == "stdio":
             try:
                 page["packageLookalike"] = default_index().check(t["endpoint"])
@@ -2268,7 +2367,8 @@ def create_app(services: Services) -> FastAPI:
             candidates = store.targets_by(endpoint=endpoint) if endpoint else store.targets_by(name=name or "")
             if not candidates:
                 raise HTTPException(status_code=404, detail="unknown server")
-            return receipt({"servers": [target_summary(t) for t in candidates[:10]]}, cap, inner)
+            preds = store.predecessor_servers([t["id"] for t in candidates[:10]])
+            return receipt({"servers": [target_summary(t, preds.get(t["id"])) for t in candidates[:10]]}, cap, inner)
         if cap == "histor.changes@v1":
             limit = inner.get("limit") if isinstance(inner.get("limit"), int) else 20
             return receipt({"changes": [compact_change(c) for c in store.changes(limit=max(1, min(limit, 50)))]},

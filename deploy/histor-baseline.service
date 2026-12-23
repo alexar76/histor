@@ -1,0 +1,12 @@
+[Unit]
+Description=HISTOR's signed daily baseline (histor/baseline.py) into /datasets/baseline/
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/histor-baseline
+TimeoutStartSec=900
+Nice=10
+IOSchedulingClass=idle
+Restart=on-failure
+RestartSec=600

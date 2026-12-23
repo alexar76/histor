@@ -458,6 +458,26 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
         history[tid] = found
         return found
 
+    def with_predecessor(tid: str, record: dict, timeline: list[dict], read_at: datetime) -> list[dict]:
+        """A successor log's history starts at its switch (histor-tlog/2 §3.4). When the window reaches before this
+        log's first read and the record names the predecessor's record of the server (`predecessor.record`), the
+        predecessor's timeline around read_at is read too, so a read from before the switch is judged against the
+        history HISTOR had then, not against nothing."""
+        pred = record.get("predecessor") if isinstance(record.get("predecessor"), dict) else {}
+        url = pred.get("record")
+        if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+            return timeline
+        starts = [t for t in (parse_time(row.get("from")) for row in timeline) if t]
+        if starts and min(starts) <= read_at - window:
+            return timeline
+        stamp = read_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        key = (tid, "predecessor:" + stamp)
+        if key not in older:
+            older[key] = get(f"{url.split('?', 1)[0]}?at={urllib.parse.quote(stamp)}")
+        page = older[key]
+        earlier = [r for r in (page.get("timeline") or []) if isinstance(r, dict)] if isinstance(page, dict) else []
+        return [*earlier, *timeline]
+
     def at_address(tid: str, digest: str, read_at: datetime, their_protocol: str | None = None) -> dict:
         if tid not in records:
             records[tid] = get(f"{histor.rstrip('/')}/api/v1/servers/{tid}")
@@ -475,6 +495,7 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
                 return {"id": tid, "verdict": "histor_out_of_reach",
                         "note": "older than the history HISTOR returns for this server"}
             timeline = page.get("timeline") or []
+        timeline = with_predecessor(tid, record, timeline, read_at)
         same_revision = reads_in_revision(timeline, their_protocol, read_at, window) if their_protocol else []
         verdict, at_read, seen = judge(digest, read_at, same_revision or timeline, window)
         other = record.get("otherRevision") if isinstance(record.get("otherRevision"), dict) else {}

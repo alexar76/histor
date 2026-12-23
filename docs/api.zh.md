@@ -33,6 +33,10 @@ flowchart LR
 
 `<id>` 是 `sha256(name + "\n" + endpoint)` 的前 16 个十六进制字符。`endpoint` 是远程 URL 或软件包定位符。
 
+**跨越日志切换（0.14.21）。** HISTOR 的日志于 2026 年 12 月 20 日迁至 `logs.modelmarket.dev/log/v2`；原日志已冻结，仍可在 `/log/` 下读取。两个日志中的服务器 id 相同。服务器列表和详情、`/check` 的 `observed` 以及子注册表的 `observed` 块中的 `firstPinned`、`unchangedSince` 和 `changes` 涵盖两个日志：`firstPinned` 是任一日志中最早的固定时间；如果 v2 首次读到的工具集与原日志最后记录的相同且此后没有记录变更，`unchangedSince` 会追溯到原日志；`changes` 加上原日志的变更数（若工具集在切换期间变化，再加一）。`thisLog` 给出 v2 自身的值，详情中的 `predecessor` 给出原日志的值（`firstPinned`、`unchangedSince`、`toolSetDigest`、`toolCount`、`changes`、`lastObserved`），旁边的 `record` 链接到原日志中该服务器的记录及其时间线和变更。标签、证明、变更编号和快照仍各属其日志。原日志的值取自其 2026 年 12 月 20 日签名的最终快照（https://histor.modelmarket.dev/datasets/2026-12-20/）。
+
+在详情中，自 0.14.22 起，原日志的 `timeline` 和 `changes` 行排在 v2 的行之后，并带有 `log`（其所属日志的 origin）；v2 自身的行保持不变（没有 `log` 的行属于 v2）（时间线最多 100 行，变更最多 20 条），因此详情包含服务器的完整历史；使用早于 v2 首次读取的 `?at=` 时，也会以同样方式包含原日志在该时刻前后的时间线。`predecessor.included` 表示这些行是否已包含（`false`：当时无法读取原日志）。
+
 服务器详情中的 `server.toolExtrasDigestScheme` 取值为 `legacy`（按键排序的 JSON）或 `rfc8785`，表示计算 `server.toolExtrasDigest` 时采用的编码方式。两种方案都使用受存储限制的 `toolExtras`。没有摘要，或无法根据已保存的数据验证编码方式时，该字段为 `null`。如果两种方案都能重现该摘要，API 会返回日志当前使用的方案。`oversized` 和 `omitted` 列出因大小限制而跳过的工具。因此，相同的 `extras` 摘要可能掩盖注解变更，无法据此验证先前的批准。MTL/1 标签和 `/check` 覆盖的是合约摘要。
 
 `extrasChanges` 列出该主体最近 20 次变化，最新的在前。`summary.tools` 以 `[之前, 之后]` 给出每个变化的注解（`null` 表示不存在）。`summary.escalations` 列出不再声明 `readOnlyHint: true` 或开始声明 `destructiveHint: true` 的工具：按这些提示询问的客户端现在会询问得更多。`summary.relaxations` 列出服务器此前已列出、现在开始声明 `readOnlyHint: true` 或 `destructiveHint: false` 的工具（缺省即视为非只读且具破坏性）：按这些提示跳过确认的客户端将不再询问，因此这些才是需要告警的变化。新工具不会出现在任何一个列表中。提示只是服务器的说法，不能证明调用实际做什么。`relaxations` 自 HISTOR 0.12.0（2026-11-23）起提供；更早的变化已于同日根据保存的主体补上。`approval_relaxing=true` 过滤器（docs/watch.md）范围更窄：只显示显式翻转，即 `readOnlyHint` 从 `false` 变为 `true`、`destructiveHint` 从 `true` 变为 `false`；已列出工具上新出现的提示会出现在 `relaxations` 中，但不在过滤器中。

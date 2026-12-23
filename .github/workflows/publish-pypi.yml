@@ -1,0 +1,87 @@
+name: Publish PyPI
+
+# Publishes aimarket-histor to PyPI from a version tag, with PEP 740 build attestations: PyPI records that the
+# files were built here, from this repository at this tag, by this workflow. No token is stored anywhere.
+#
+# One-time, by the PyPI owner of aimarket-histor (pypi.org → Your projects → aimarket-histor → Publishing →
+# Add a new publisher → GitHub): owner alexar76, repository histor, workflow publish-pypi.yml, environment pypi.
+#
+# Release: the mirror's main must equal the monorepo's main for this package (the monorepo's
+# scripts/check_release_mirror.py histor vX.Y.Z), then push the tag vX.Y.Z. The tag must equal
+# project.version in pyproject.toml, or nothing is built.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-pypi-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: the tag is the package version
+        run: |
+          set -euo pipefail
+          version="$(sed -nE 's/^version *= *"([^"]+)".*/\1/p' pyproject.toml | head -1)"
+          test "${GITHUB_REF}" = "refs/tags/v${version}" \
+            || { echo "tag ${GITHUB_REF} does not match project.version ${version}" >&2; exit 1; }
+          grep -q "^## ${version} " CHANGELOG.md \
+            || { echo "CHANGELOG.md has no '## ${version} — date' heading" >&2; exit 1; }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884  # v10.3.0
+        with:
+          python-version: "3.12"
+      - run: npm ci --prefix scanner --no-audit --no-fund
+      - name: verify pinned scanner
+        run: npm --prefix scanner run check:build && npm --prefix scanner test
+      - run: uv sync --extra dev --project .
+      - run: uv run --project . ruff check .
+      - name: unit tests
+        run: uv run --project . pytest -m "not integration"
+      - name: build sdist and wheel
+        run: uv build --project . --sdist --wheel --out-dir dist
+      # The same two checks the monorepo's publish_pypi.sh runs before any upload: member names that must never
+      # ship, and key material found by content. A PyPI version can be yanked but never withdrawn.
+      - name: release secret gate
+        run: |
+          set -euo pipefail
+          python3 -I .github/release-gate/check_release_names.py dist/*
+          for archive in dist/*; do
+            uv run --no-project --isolated --with cryptography==51.0.1 \
+              python -I .github/release-gate/verify_distribution_secrets.py "$archive"
+          done
+      - run: sha256sum dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # Only this job can ask GitHub for an OIDC token, and it runs no code from the repository or its dependencies:
+  # it downloads the two files built above and hands them to PyPI's own publishing action.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          attestations: true

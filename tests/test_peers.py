@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 from pathlib import Path
@@ -127,6 +128,17 @@ def test_the_index_lists_every_peer_and_the_newest_published_day(tmp_path):
                                            "likelyMisses": 2}
     assert by["old"]["last_results"] == {"feed": {"rows": 4, "counts": {"agree": 4}}}
     assert by["new"]["last_day"] is None and by["new"]["last_results"] is None
+
+
+def test_a_source_is_read_up_to_the_limit_and_refused_above_it(monkeypatch):
+    assert pr.MAX_SOURCE >= 64 * 1024 * 1024  # MCP Transparency Log's list was 16.5 MB on 2026-12-22 and grows daily
+    body = b'{"name": "x"}\n'
+    monkeypatch.setattr(pr.urllib.request, "urlopen", lambda req, timeout=0: io.BytesIO(body))
+    monkeypatch.setattr(pr, "MAX_SOURCE", len(body))
+    assert pr.fetch_text("https://obs.example/list.jsonl") == body.decode()
+    monkeypatch.setattr(pr, "MAX_SOURCE", len(body) - 1)
+    with pytest.raises(ValueError, match="larger than"):
+        pr.fetch_text("https://obs.example/list.jsonl")
 
 
 def test_main_runs_only_digest_peers_and_writes_the_index(tmp_path, monkeypatch):

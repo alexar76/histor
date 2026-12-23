@@ -15,9 +15,12 @@ HISTOR respects robots.txt: servers whose robots.txt disallows it have no recent
 - [Check an endpoint](https://histor.modelmarket.dev/api/v1/check?endpoint=https://mcp.deepwiki.com/mcp): what HISTOR observed at a remote MCP endpoint (tool count, first pinned, unchanged since, changes, page). Signed with Ed25519 and tied to the current tree head. POST your own `tools/list` result to compare it.
 - [Server pages](https://histor.modelmarket.dev/servers): every listed server, each with its tool sets and the word-level diff of every change.
 - [API reference](https://github.com/alexar76/histor/blob/main/docs/api.md): all routes, request and response fields.
+- [Signed daily baseline](https://histor.modelmarket.dev/datasets/baseline/): one 7 MB file with the current tool-set digest of every server and package read, to check a tool list offline before pinning it. Python client and LiteLLM example.
+- [A month of pinned MCP tools](https://histor.modelmarket.dev/datasets/pins-2026-12/): of 16,265 remote servers, 35.3% served another tool list within 30 days (20 November to 20 December 2026), 76% of those with the same server version. CSV per server.
 
 ## Changes across the ecosystem
 
+- [MCP server statistics](https://histor.modelmarket.dev/mcp-statistics) and [as JSON](https://histor.modelmarket.dev/api/v1/mcp-statistics): how many servers the official registry lists, how many remote endpoints answer without a key, what share changed their tools in the last 30 days. Updated every six hours.
 - [Recent changes](https://histor.modelmarket.dev/changes) and [as JSON](https://histor.modelmarket.dev/api/v1/changes?limit=50)
 - [Weekly summary](https://histor.modelmarket.dev/weekly): changes per week, with and without a version change.
 - [Live counts](https://histor.modelmarket.dev/api/v1/stats): servers listed and pinned, changes in the last 24 hours, 7 and 30 days, log size.

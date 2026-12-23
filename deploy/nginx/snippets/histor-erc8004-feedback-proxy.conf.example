@@ -6,7 +6,9 @@
 proxy_pass https://203.0.113.20/.well-known/erc-8004/feedback/;
 proxy_set_header Host histor.modelmarket.dev;
 proxy_ssl_server_name on;
-proxy_ssl_name histor.modelmarket.dev;
+# The runner's own name, whose certificate it renews itself. It cannot renew one for histor.modelmarket.dev, which
+# points here: its copy expired on 2026-12-22. The Host header above still selects the HISTOR vhost there.
+proxy_ssl_name momus.modelmarket.dev;
 proxy_ssl_verify on;
 proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
 proxy_ssl_verify_depth 3;

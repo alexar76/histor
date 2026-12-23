@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from html import escape
+from statistics import median_low
 from typing import Any
+from urllib.parse import urlsplit
 from xml.sax.saxutils import escape as xml_escape
 
 from histor.signed_declaration import PASSED
@@ -207,6 +210,44 @@ def publisher_page(namespace: str, rows: list[dict[str, Any]], total: int, decla
     return Page(f"{namespace}: MCP servers and their tool definitions · HISTOR", description, "".join(out))
 
 
+# ── servers for Chinese readers ─────────────────────────────────────────────────────────────────
+
+CHINESE_ROWS = 300
+
+
+def chinese_page(rows: list[dict[str, Any]], total: int) -> Page:
+    """/zh: servers meant for Chinese readers (histor.audience), in Chinese, each linked to its Chinese server page.
+    Baidu sends Chinese readers to HISTOR; until 2026-12-21 they saw the same list as everyone else."""
+    read = [row for row in rows if row.get("current_toolset")]
+    changed = sum(1 for row in rows if int(row.get("changes") or 0) > 0)
+    shown = f"（本页列出其中 {_n(len(rows))} 个）" if total > len(rows) else ""
+    out = ['<div class="detail"><div class="desk-entry"><h2 class="desk-heading">面向中文用户的 MCP 服务器</h2>',
+           f'<p class="muted">HISTOR 收录的官方 MCP 注册表条目中，有 {_n(total)} 个面向中文用户：注册表中的标题或说明含有中文，'
+           f"或者服务地址位于 .cn 域名下{shown}。HISTOR 已读取其中 {_n(len(read))} 个的工具定义，"
+           f"其中 {_n(changed)} 个在首次读取后至少改动过一次。改动只是一个日期和一份差异，并不代表指控；"
+           "HISTOR 不会断言任何服务器是安全的。</p>",
+           '<div class="cta"><a class="btn btn-ghost" href="/servers?lang=zh">在索引中搜索全部服务器</a>'
+           '<a class="btn btn-ghost" href="/check?lang=zh">核对你本地的工具定义</a></div></div><ul class="prerender-tools">']
+    for row in rows:
+        if row.get("current_toolset"):
+            changes = int(row.get("changes") or 0)
+            state = (f"{_n(row['current_count'] or 0)} 个工具，{_day(row['last_ok'])} 读取，"
+                     + (f"改动 {_n(changes)} 次，自 {_day(row['unchanged_since'])} 起未变" if changes
+                        else f"自首次读取（{_day(row['first_pinned'])}）以来未变"))
+        else:
+            state = f"暂无工具集记录（{_t(row.get('last_status') or 'not attempted')}）"
+        link = f'<a href="/s/{_t(row["id"])}?lang=zh">{_t(row.get("title") or row["name"])}</a>'
+        out.append(f"<li>{link} <code>{_t(row['endpoint'], 120)}</code> — {state}</li>")
+    out.append("</ul>")
+    if total > len(rows):
+        out.append(f'<p class="faint">按是否已读取工具定义、最近一次读取是否成功和名称排序的前 {_n(len(rows))} 个；'
+                   f"索引中共有 {_n(total)} 个。</p>")
+    out.append("</div>")
+    description = (f"{total} 个面向中文用户的 MCP 服务器：HISTOR 已读取其中 {len(read)} 个的工具定义，"
+                   f"{changed} 个至少改动过一次。")
+    return Page("面向中文用户的 MCP 服务器与工具定义记录 · HISTOR", description, "".join(out))
+
+
 def publisher_namespaces(names: list[str], at_least: int = 2) -> list[tuple[str, int]]:
     """Namespaces with at least *at_least* servers HISTOR has read: a page of one server repeats that server's
     own page, so those stay out of the sitemap."""
@@ -272,12 +313,21 @@ def week_page(slug: str, n: dict[str, Any], *, complete: bool, earlier: list[str
            f"<p>{_t(week_sentence(slug, n), 600)}</p>",
            '<div class="cta"><a class="btn btn-primary" type="application/atom+xml" href="/weekly/feed.xml">Follow the weekly numbers (Atom)</a>'
            f'<a class="btn btn-ghost" href="/api/v1/weekly/{_t(slug)}">This week as JSON</a>'
+           '<a class="btn btn-ghost" href="/mcp-statistics">MCP server statistics</a>'
            '<a class="btn btn-ghost" href="/changes">Every change</a></div></div>',
            '<dl class="facts">' + "".join(f'<div class="fact"><dt class="k">{_t(k)}</dt><dd class="v">{_n(v)}</dd></div>'
                                            for k, v in facts) + "</dl>",
            '<p class="muted">Each number is a count of records in the public log for those seven days. "No version moving" '
            "means that none of the versions HISTOR knows for the server — its registry entry, its package, what the server "
            "reports — differed before and after the change. A change is a date and a diff, not an accusation.</p>"]
+    if len(n.get("logs") or ()) == 2:
+        out.append(f'<p class="muted">During this week HISTOR moved to a new log. The numbers are both logs together '
+                   f'(<code>{_t(n["logs"][0])}</code> and <code>{_t(n["logs"][1])}</code>); a server that changed in both is '
+                   "counted once. A set that moved between the last reading in the first log and the first in the second is "
+                   "in neither log as a change, so it is not counted here.</p>")
+    elif n.get("logs"):
+        out.append(f'<p class="muted">These records are in HISTOR\'s first log, <code>{_t(n["logs"][0])}</code>, which ended on '
+                   "2026-12-20 and stays readable.</p>")
     if n["mostChanged"]:
         out.append('<h3 class="block-h">Servers with the most changes this week</h3><ul class="prerender-tools">')
         out += [f"<li>{_server_link(row)} <code>{_t(row['name'], 120)}</code> — {_n(row['changes'])} "
@@ -306,6 +356,141 @@ def week_feed(base: str, weeks: list[tuple[str, dict[str, Any]]]) -> str:
             f"<updated>{xml_escape(updated)}</updated><author><name>HISTOR</name></author>"
             f'<link rel="self" type="application/atom+xml" href="{xml_escape(base)}/weekly/feed.xml"/>'
             f'<link rel="alternate" type="text/html" href="{xml_escape(base)}/weekly"/>' + "".join(entries) + "</feed>")
+
+
+# ── MCP server statistics ────────────────────────────────────────────────────────────────────────
+
+LARGE_HOST = 1000            # a host with more endpoints than this serves one shared catalogue, not that many servers
+WANTS_CREDENTIALS = ("http-401", "http-402", "http-403", "payment-required")
+CLOSED_TO_CRAWLERS = ("robots-disallowed", "robots-unreachable")
+OUTCOMES = ("answered", "wantsCredentials", "closedToCrawlers", "failed", "notTried")
+
+
+def _outcome(status: str | None) -> str:
+    if not status:
+        return "notTried"
+    if status == "ok":
+        return "answered"
+    if status in WANTS_CREDENTIALS:
+        return "wantsCredentials"
+    return "closedToCrawlers" if status in CLOSED_TO_CRAWLERS else "failed"
+
+
+def _group(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    outcomes = Counter(_outcome(r["last_status"]) for r in rows)
+    steady = [r for r in rows if r["steady"]]
+    tools = [int(r["current_count"]) for r in rows if r["last_status"] == "ok" and r["current_count"] is not None]
+    return {"entries": len(rows), "lastReading": {k: outcomes.get(k, 0) for k in OUTCOMES},
+            "medianTools": int(median_low(tools)) if tools else None,
+            "readForAMonth": {"servers": len(steady), "changedInLast30Days": sum(int(r["recent"]) for r in steady),
+                              "changedSinceFirstReading": sum(int(r["ever"]) for r in steady)}}
+
+
+def survey(rows: list[dict[str, Any]], generated_at: str) -> dict[str, Any]:
+    """``Store.survey_rows`` counted: remote endpoints and packages apart, because they fail and change for
+    different reasons, and remote endpoints without the few hosts that serve thousands from one catalogue."""
+    remote = [(urlsplit(r["endpoint"]).hostname or "?", r) for r in rows if r["transport"] != "stdio"]
+    large = {h: n for h, n in Counter(h for h, _r in remote).items() if n > LARGE_HOST}
+    return {
+        "type": "histor.mcp-statistics/v1", "generatedAt": generated_at,
+        "registry": {"servers": len({r["name"] for r in rows}), "entries": len(rows)},
+        "remote": {**_group([r for h, r in remote if h not in large]),
+                   "largeHosts": [{"host": h, "endpoints": n} for h, n in sorted(large.items(), key=lambda kv: (-kv[1], kv[0]))]},
+        "packages": _group([r for r in rows if r["transport"] == "stdio"]),
+        "license": "CC-BY-4.0", "observedSince": "2026-09-23",
+    }
+
+
+def _share(part: int, whole: int) -> str:
+    if not whole:
+        return "—"
+    value = 100 * part / whole
+    return f"{value:.0f}%" if value >= 10 or not part else f"{value:.1f}%"
+
+
+def _table(head: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
+    """Cells are HTML already."""
+    return ('<div class="table-scroll"><table class="stats"><thead><tr>' + "".join(f'<th scope="col">{h}</th>' for h in head)
+            + "</tr></thead><tbody>"
+            + "".join("<tr>" + f'<th scope="row">{r[0]}</th>' + "".join(f"<td>{c}</td>" for c in r[1:]) + "</tr>" for r in rows)
+            + "</tbody></table></div>")
+
+
+def statistics_page(s: dict[str, Any], weeks: list[tuple[str, dict[str, Any]]]) -> Page:
+    """The questions people type into a search engine, each answered in its first sentence, then the tables."""
+    at = datetime.strptime(s["generatedAt"], "%Y-%m-%dT%H:%M:%SZ")
+    remote, packages, registry = s["remote"], s["packages"], s["registry"]
+    tried = remote["entries"] - remote["lastReading"]["notTried"]
+    ok, creds, robots, failed = (remote["lastReading"][k] for k in OUTCOMES[:4])
+    month, pmonth = remote["readForAMonth"], packages["readForAMonth"]
+    changed = _share(month["changedInLast30Days"], month["servers"])
+    label = {"answered": "Answered with a tool list", "wantsCredentials": "Asked for a key, a sign-in or a payment",
+             "closedToCrawlers": "Not read: robots.txt keeps crawlers out", "failed": "Failed: not found, broken reply, no connection"}
+    out = ['<div class="detail"><div class="desk-entry"><h2 class="desk-heading">MCP server statistics</h2>',
+           f'<p class="mono muted">Counted {_t(s["generatedAt"][:16].replace("T", " "))} UTC, updated every six hours</p>',
+           f"<p>The official MCP registry lists {_n(registry['servers'])} servers. Of the remote endpoints HISTOR tried to read, "
+           f"{_share(ok, tried)} answered without a key. {changed} of the remote servers it has read for at least a month changed "
+           "their tool definitions in the last 30 days.</p>",
+           '<div class="cta"><a class="btn btn-primary" type="application/json" href="/api/v1/mcp-statistics">These numbers as JSON</a>'
+           '<a class="btn btn-ghost" href="/weekly">The last week</a>'
+           '<a class="btn btn-ghost" href="/datasets/">Open data</a></div></div>',
+           '<h3 class="block-h">How many MCP servers are there?</h3>',
+           f"<p>{_n(registry['servers'])} server names in the official registry, with {_n(registry['entries'])} entries: a server can "
+           f"list several addresses and packages. Hosts that serve more than {_n(LARGE_HOST)} endpoints each from one shared "
+           f"catalogue are counted here and left out of the remote figures below ({_n(len(remote['largeHosts']))} hosts, "
+           f"{_n(sum(h['endpoints'] for h in remote['largeHosts']))} endpoints). Servers published only elsewhere are not included.</p>",
+           '<h3 class="block-h">How many remote MCP servers answer?</h3>',
+           f"<p>{_n(ok)} of {_n(tried)} ({_share(ok, tried)}) returned their tool list to an anonymous client at the last attempt. "
+           "The rest are not all dead: most want credentials or keep crawlers out.</p>",
+           _table(("Last attempt", "Endpoints", "Share"),
+                  [(label[k], _n(v), _share(v, tried)) for k, v in zip(OUTCOMES, (ok, creds, robots, failed), strict=False)]),
+           '<h3 class="block-h">How often do MCP servers change their tools?</h3>',
+           f"<p>{changed} of remote servers in the last 30 days: {_n(month['changedInLast30Days'])} of the {_n(month['servers'])} that "
+           "HISTOR first read at least 30 days ago and still reads. A change is any difference in the names, descriptions or "
+           "input schemas of the tools: what the model reads. It is a date and a diff, not an accusation.</p>",
+           _table(("Read for at least 30 days", "Servers", "Changed in 30 days", "Changed since first reading"),
+                  [(name, _n(g["servers"]), f"{_n(g['changedInLast30Days'])} ({_share(g['changedInLast30Days'], g['servers'])})",
+                    f"{_n(g['changedSinceFirstReading'])} ({_share(g['changedSinceFirstReading'], g['servers'])})")
+                   for name, g in (("Remote servers", month), ("npm and PyPI packages", pmonth))]),
+           "<p class=\"muted\">HISTOR's first readings are of 23 September 2026. A package changes when a new release has "
+           "other tools.</p>"]
+    if weeks:
+        newest, n = weeks[0]
+        out += ['<h3 class="block-h">Do tools change without a new version?</h3>',
+                f"<p>{'Usually. ' if 2 * n['serversChangedWithoutVersionChange'] > n['serversChanged'] else ''}In week {_t(newest)}, {_n(n['serversChangedWithoutVersionChange'])} of the {_n(n['serversChanged'])} servers that "
+                f"changed ({_share(n['serversChangedWithoutVersionChange'], n['serversChanged'])}) did so at least once with no version moving, so "
+                "pinning a version does not catch it.</p>",
+                _table(("Week", "Servers that changed", "… with no version moving", "Changes recorded", "Read for the first time"),
+                       [(f'<a href="/weekly/{_t(w)}">{_t(w)}</a>', _n(n["serversChanged"]), _n(n["serversChangedWithoutVersionChange"]),
+                         _n(n["changes"]), _n(n["firstRead"])) for w, n in weeks]),
+                '<p class="muted">The weekly table counts every server in the log, the large hosts included.</p>']
+    if remote["medianTools"] is not None:
+        out += ['<h3 class="block-h">How many tools does an MCP server have?</h3>',
+                f"<p>A remote server that answers has {_n(remote['medianTools'])} tools in the median"
+                + (f"; a package has {_n(packages['medianTools'])}" if packages["medianTools"] is not None else "") + ".</p>"]
+    out += ['<h3 class="block-h">How is this measured?</h3>',
+            "<p>HISTOR lists the tools of every remote endpoint in the official registry that lets it, several times a day, and "
+            "never calls one. Registry packages from npm and PyPI are started in a sandbox and asked the same. Every reading goes "
+            'into a <a href="/log">public log</a> that only grows, so past numbers can be checked. One reader from one place sees '
+            "what an anonymous client sees: servers behind a sign-in are missing from the change figures.</p>",
+            '<h3 class="block-h">May I use these numbers?</h3>',
+            "<p>Yes, with a link to this page and the date (CC BY 4.0). For a paper, cite a dated snapshot: "
+            '<a href="/datasets/cite/">how to cite</a>.</p></div>']
+    description = (f"{_n(registry['servers'])} MCP servers in the official registry. {_share(ok, tried)} of remote endpoints answer without "
+                   f"a key; {changed} of remote servers read for a month changed their tools in the last 30 days. Counted from HISTOR's public log.")
+    return Page(f"MCP server statistics, {at.strftime('%B %Y')}: how many answer, how often tools change", description, "".join(out))
+
+
+def statistics_jsonld(s: dict[str, Any], page: Page, base: str) -> str:
+    url = f"{base}/mcp-statistics"
+    return json.dumps({
+        "@context": "https://schema.org", "@type": "Dataset", "@id": url, "url": url, "name": "MCP server statistics",
+        "description": page.description, "dateModified": s["generatedAt"], "temporalCoverage": f"{s['observedSince']}/..",
+        "license": "https://creativecommons.org/licenses/by/4.0/", "isAccessibleForFree": True,
+        "creator": {"@type": "Organization", "name": "HISTOR", "url": base},
+        "distribution": [{"@type": "DataDownload", "encodingFormat": "application/json",
+                          "contentUrl": f"{base}/api/v1/mcp-statistics"}],
+    }, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
 # ── structured data for a server page ────────────────────────────────────────────────────────────

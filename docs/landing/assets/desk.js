@@ -227,6 +227,7 @@ function href(route) {
 }
 function deskRouteLanguage() {
   const route = currentRoute();
+  if (SERVED && route === "/zh") return "zh";
   if (!SERVED || !localizedDeskRoute(route)) return null;
   const requested = new URLSearchParams(location.search).get("lang");
   if (LANGS.includes(requested)) return requested;
@@ -238,7 +239,8 @@ function approvalFilterRequested() {
 }
 // Pages the server renders whole (histor/pages.py): who declares their tool sets, a publisher's
 // servers, the week in numbers. The desk shows them as they came and loads nothing over them.
-const SERVER_PAGE = /^\/(declared|weekly(\/[^/]+)?|p\/[^/]+)$/;
+// /zh lists the servers meant for Chinese readers, in Chinese (histor.audience).
+const SERVER_PAGE = /^\/(mcp-statistics|declared|zh|weekly(\/[^/]+)?|p\/[^/]+)$/;
 function deskFirst(route) {
   return route === "/watch" || route === "/check" || route.startsWith("/s/") || SERVER_PAGE.test(route) ||
     (route === "/changes" && approvalFilterRequested());
@@ -383,7 +385,9 @@ function serversView(done) {
   async function load(reset) {
     if (reset) { offset = 0; list.replaceChildren(); }
     try {
-      const data = await api(`/api/v1/servers?q=${encodeURIComponent(serverQuery.q)}&state=${serverQuery.state}&limit=50&offset=${offset}`);
+      // The Chinese desk lists the servers meant for Chinese readers first (histor.audience).
+      const audience = lang === "zh" ? "&audience=zh" : "";
+      const data = await api(`/api/v1/servers?q=${encodeURIComponent(serverQuery.q)}&state=${serverQuery.state}&limit=50&offset=${offset}${audience}`);
       if (reset && !data.servers.length) list.append(el("div", { class: "empty", text: t("js_no_servers") }));
       data.servers.forEach((s) => list.append(serverRow(s)));
       offset += data.servers.length;
@@ -394,7 +398,9 @@ function serversView(done) {
     }
   }
   more.addEventListener("click", () => load(false));
-  done(el("div", {}, el("p", { class: "list-intro", text: t("js_servers_intro") }),
+  const intro = el("p", { class: "list-intro", text: t("js_servers_intro") });
+  if (lang === "zh") intro.append(" ", el("a", { href: "/zh", text: "面向中文用户的服务器列表" }));
+  done(el("div", {}, intro,
     el("div", { class: "toolbar" }, input, ...chips, count), list, more));
   load(true);
   api("/api/v1/stats").then((st) => {
@@ -791,7 +797,12 @@ async function serverView(id, done) {
   root.append(el("h3", { class: "block-h", text: t("js_h_timeline") }));
   // Readings before this log began are in the predecessor log, which stays readable (histor-tlog/2 §3.4): its record of
   // this server (same id) is fetched on request and its timeline shown here. Without script the link opens the record.
-  if (data.predecessor && data.predecessor.record) {
+  // Since HISTOR 0.14.22 the record already holds the predecessor's rows (marked with their log, predecessor.included):
+  // they are shown in the timeline below, and the note keeps only the link to the predecessor's own record.
+  if (data.predecessor && data.predecessor.record && data.predecessor.included) {
+    root.append(el("p", { class: "faint" }, t("js_predecessor_before"), " ",
+      el("a", { href: data.predecessor.record, text: t("js_predecessor_link") })));
+  } else if (data.predecessor && data.predecessor.record) {
     const link = el("a", { href: data.predecessor.record, text: t("js_predecessor_link") });
     const note = el("p", { class: "faint" }, t("js_predecessor_before"), " ", link);
     const earlier = el("div", { class: "timeline" });
@@ -812,7 +823,8 @@ async function serverView(id, done) {
   }
   const tl = el("div", { class: "timeline" });
   for (const r of data.timeline) {
-    const cls = r.status === "ok" ? "ok" : r.status === "undigestible" ? "chg" : "";
+    const earlierLog = Boolean(r.log && data.predecessor && r.log === data.predecessor.origin);
+    const cls = (r.status === "ok" ? "ok" : r.status === "undigestible" ? "chg" : "") + (earlierLog ? " faint" : "");
     tl.append(el("div", { class: `tl ${cls}` }, el("span", { class: "mono", text: `${fmt(r.from)}${r.count > 1 ? ` → ${fmt(r.until)} (×${r.count})` : ""}` }), " · ",
       r.packageVersion ? `v${r.packageVersion} · ` : "", r.status, r.toolSetDigest ? ` · ${short(r.toolSetDigest, 18)}` : "",
       supplied(r.launch), r.detail ? ` · ${r.detail}` : ""));
@@ -1307,7 +1319,8 @@ async function statsView(done) {
   const pr = st.crawl?.running ? st.crawl.progress : null;
   const root = el("div", {},
     st.crawl?.running ? el("p", { class: "crawl-note", text: pr ? t("js_crawling", { done: num(pr.done), of: num(pr.of) }) : t("js_crawling_start") }) : "",
-    el("p", { class: "muted", text: t("js_stats_intro", { at: fmt(run.finishedAt) }) }),
+    el("p", { class: "muted" }, t("js_stats_intro", { at: fmt(run.finishedAt) }), " ",
+      el("a", { href: href("/mcp-statistics"), text: t("foot_statistics") })),
     el("div", { class: "facts" },
       ...[["js_s_servers", num(run.registryServers)], ["js_s_endpoints", num(run.registryEndpoints)], ["js_s_attempted", num(run.attempted)],
         ["js_s_listed", num(st.targets.listed)], ["js_s_pinned", num(st.targets.pinned)],
@@ -1420,7 +1433,7 @@ async function startLoom() {
 }
 
 let initial = "en";
-try { initial = deskRouteLanguage() || new URLSearchParams(location.search).get("lang") || localStorage.getItem("histor-lang") || (navigator.language || "en").slice(0, 2); } catch { /* storage blocked */ }
+try { initial = deskRouteLanguage() || new URLSearchParams(location.search).get("lang") || localStorage.getItem("histor-lang") || "en"; } catch { /* storage blocked */ }
 applyLang(initial, false);
 if (currentRoute() !== "/" && !deskFirst(currentRoute())) {
   // A deep link (/s/<id>, /log …) lands on the desk, not on the hero above it.

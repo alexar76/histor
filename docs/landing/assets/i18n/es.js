@@ -97,6 +97,7 @@ export default {
   foot_labels: "Qué dice una etiqueta",
   foot_log: "Auditar el registro",
   foot_api: "API",
+  foot_statistics: "Estadísticas de servidores MCP",
   foot_net: "Red",
   foot: "HISTOR · MIT · parte del ecosistema AIMarket",
   nav_why: "Por qué",

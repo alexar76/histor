@@ -237,6 +237,8 @@ p code,li code{{overflow-wrap:anywhere}}.cite a{{overflow-wrap:anywhere}}
 <p class="lead">HISTOR reads the tool list of every remote MCP server in the official MCP registry every six hours (every 30 minutes
 for a week once its tools have changed twice in a week), and runs every new version of npm and PyPI MCP packages in a sandbox. Once a week the whole record is published here as files:
 what each server advertised, and every change, field by field. Free under CC BY 4.0.</p>
+<p><a href="/datasets/baseline/">Signed daily baseline</a> · One 7 MB file to check a server’s tools offline before you pin them.</p>
+<p><a href="/datasets/pins-2026-12/">A month of pinned MCP tools</a> · 16,265 remote servers, 20 November to 20 December 2026: how many changed the list, and what changed first.</p>
 <p><a href="/datasets/research/">Research &amp; Adoption</a> · Papers citing HISTOR, verified integrations and related IETF work.</p>
 <div class="stats">
 <div class="stat"><b>{c['listed']:,}</b><span>listed servers and packages</span></div>

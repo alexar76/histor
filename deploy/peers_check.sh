@@ -17,7 +17,8 @@
 # An image built before histor.peers existed gets $MODULES mounted (installed next to this script; the image
 # carries them from the next deploy on). $MODULES/peer_xcheck.py, when installed, is mounted over the image's copy
 # for the "field-diff" run; without it, an image with no histor.peer_xcheck gets $PEER_MODULE.
-# HISTOR_PEERS_DIGEST_MODULE can explicitly use the deployed source for a digest comparison update.
+# HISTOR_PEERS_DIGEST_MODULE can explicitly use the deployed source for a digest comparison update, and
+# HISTOR_PEERS_RUNNER_MODULE for an update of histor/peers.py itself.
 #
 #   histor-peers                 every peer, dated today
 #   histor-peers --peer SLUG     one peer (repeatable), dated today
@@ -31,6 +32,7 @@ CONF="${HISTOR_PEERS_FILE:-/etc/histor/peers.json}"
 DIR="${HISTOR_DATASET_DIR:-/var/lib/histor-datasets}"
 MODULES="${HISTOR_PEERS_MODULES:-/usr/local/lib/histor-peers}"
 DIGEST_MODULE="${HISTOR_PEERS_DIGEST_MODULE:-}"
+RUNNER_MODULE="${HISTOR_PEERS_RUNNER_MODULE:-}"
 PEER_MODULE="${HISTOR_PEER_MODULE:-/usr/local/lib/histor-dataset/peer_xcheck.py}"
 NETWORK="${HISTOR_NETWORK:-histor_default}"
 VOLUME="${HISTOR_DATA_VOLUME:-histor_histor-data}"
@@ -50,8 +52,12 @@ image="$(docker inspect "$APP" --format '{{.Config.Image}}')"
 common=(-v "$CONF:/peers.json:ro")
 if ! docker run --rm --entrypoint python "$image" -c 'import histor.peers' 2> /dev/null; then
   [[ -f "$MODULES/peers.py" ]] || { echo "the image has no histor.peers and $MODULES/peers.py is missing" >&2; exit 1; }
-  common+=(-v "$MODULES/peers.py:/app/histor/peers.py:ro")
+  RUNNER_MODULE="${RUNNER_MODULE:-$MODULES/peers.py}"
   DIGEST_MODULE="${DIGEST_MODULE:-$MODULES/digest_xcheck.py}"
+fi
+if [[ -n "$RUNNER_MODULE" ]]; then
+  [[ -f "$RUNNER_MODULE" ]] || { echo "peer runner module is missing: $RUNNER_MODULE" >&2; exit 1; }
+  common+=(-v "$RUNNER_MODULE:/app/histor/peers.py:ro")
 fi
 if [[ -n "$DIGEST_MODULE" ]]; then
   [[ -f "$DIGEST_MODULE" ]] || { echo "digest comparison module is missing: $DIGEST_MODULE" >&2; exit 1; }

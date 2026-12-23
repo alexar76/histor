@@ -97,6 +97,7 @@ export default {
   foot_labels: "Что говорит метка",
   foot_log: "Аудит журнала",
   foot_api: "API",
+  foot_statistics: "Статистика MCP-серверов",
   foot_net: "Сеть",
   foot: "HISTOR · MIT · часть экосистемы AIMarket",
 

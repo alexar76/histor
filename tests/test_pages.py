@@ -141,7 +141,7 @@ def test_a_finished_week_is_counted_once_and_served_as_page_json_and_feed(site):
     with world["services"].store.db.transaction() as tx:
         tx.execute("DELETE FROM changes")
     assert client.get("/api/v1/weekly/2026-W48").json()["changes"] == 1
-    assert world["services"].store.get_meta("weekly.numbers/1:2026-W48")
+    assert world["services"].store.get_meta("weekly.numbers/2:2026-W48")
 
     r = client.get("/weekly/2026-W48")
     view = _view(r.text)
@@ -242,3 +242,89 @@ def test_a_differing_statement_with_an_older_read_is_re_read_first_and_says_so(s
     assert s.crawler.recheck_differing_doors() == 0
     view = pages.declared_page(s.store.signed_declarations(), s.store.registry_declarations(), now).html
     assert "differs from the tool set HISTOR reads (read" in view
+
+
+def _listed(tx, tid: str, name: str, endpoint: str, title: str, description: str, now: str, toolset: str | None) -> None:
+    tx.execute("INSERT INTO targets(id, name, endpoint, transport, registry, title, description, first_listed, last_listed, "
+               "current_toolset, current_count, last_status, last_ok, first_pinned, unchanged_since) "
+               "VALUES(?, ?, ?, 'streamable-http', 'official', ?, ?, ?, ?, ?, 3, 'ok', ?, ?, ?)",
+               (tid, name, endpoint, title, description, now, now, toolset, now, now, now))
+
+
+def test_the_chinese_page_and_desk_put_servers_for_chinese_readers_first(site):
+    """Baidu sends Chinese readers: /zh lists the servers written in Chinese or hosted under .cn, and the Chinese desk
+    lists them before the rest. Japanese (kana) and a .cn that is not the host stay out."""
+    client, world, _targets, digest = site
+    now = world["clock"]()
+    with world["services"].store.db.transaction() as tx:
+        _listed(tx, "a" * 16, "cn.example/docs", "https://mcp.example.cn/mcp", "石墨文档", "在线文档协作", now, digest["units"])
+        _listed(tx, "b" * 16, "io.github.x/rates", "https://rates.example.com/mcp", "Rates", "汇率 exchange rates", now, None)
+        _listed(tx, "c" * 16, "io.github.x/jp", "https://jp.example.com/mcp", "日本語", "カタカナの説明 漢字", now, digest["units"])
+        _listed(tx, "d" * 16, "io.github.x/path", "https://x.example.com/a.cn/mcp", "Path", "English", now, digest["units"])
+        _listed(tx, "e" * 16, "io.github.x/host", "https://api.example.com.cn:8443/mcp", "Host", "English", now, digest["units"])
+    r = client.get("/zh")
+    view = _view(r.text)
+    assert r.status_code == 200 and '<html lang="zh-Hans">' in r.text
+    assert "面向中文用户的 MCP 服务器" in view and "有 3 个面向中文用户" in view
+    assert f'/s/{"a" * 16}?lang=zh' in view and f'/s/{"b" * 16}?lang=zh' in view and f'/s/{"e" * 16}?lang=zh' in view
+    assert "c" * 16 not in view and "d" * 16 not in view
+    # Read servers first: the one with no tool set on record comes last.
+    assert view.index("e" * 16) < view.index("b" * 16) and view.index("a" * 16) < view.index("b" * 16)
+    assert "暂无工具集记录" in view and "/zh</loc>" in client.get("/sitemap-site.xml").text
+    assert client.head("/zh").status_code == 200
+
+    first = [s["id"] for s in client.get("/api/v1/servers?audience=zh&limit=3").json()["servers"]]
+    assert set(first) == {"a" * 16, "b" * 16, "e" * 16}
+    plain = [s["id"] for s in client.get("/api/v1/servers?limit=3").json()["servers"]]
+    assert set(plain) != set(first)
+    assert client.get("/api/v1/servers?audience=ja").status_code == 422
+
+
+def test_the_audience_rule_reads_text_and_the_host_only():
+    from histor import audience
+    assert audience.matches("石墨文档 MCP", None, "https://x.example/mcp")
+    assert audience.matches("Drugnews 藥時事", "Taiwan biotech", "https://x.example/mcp")   # traditional characters
+    assert not audience.matches("日本語の説明", "", "https://x.example/mcp")
+    assert audience.matches("", "", "https://user@api.example.cn/mcp") and audience.matches("", "", "http://a.cn")
+    assert not audience.matches("", "", "https://example.com/a.cn") and not audience.matches("", "", "https://a.cn.example.com/")
+    assert not audience.matches(None, None, None)
+
+
+def _entry(name, endpoint, status="ok", *, transport="streamable-http", tools=5, steady=1, recent=0, ever=0):
+    return {"name": name, "endpoint": endpoint, "transport": transport, "last_status": status, "current_count": tools,
+            "steady": steady, "recent": recent, "ever": ever}
+
+
+def test_the_survey_keeps_remote_and_packages_apart_and_names_the_large_hosts():
+    rows = [_entry(f"io.big/{i}", f"https://big.example/{i}", recent=1, ever=1) for i in range(1001)]
+    rows += [_entry("io.a/x", "https://a.example/mcp", tools=3, recent=1, ever=1), _entry("io.a/x", "https://a.example/sse", tools=9),
+             _entry("io.b/x", "https://b.example/mcp", "http-401", steady=0), _entry("io.c/x", "https://c.example/mcp", "robots-disallowed", steady=0),
+             _entry("io.d/x", "https://d.example/mcp", "dns", steady=0), _entry("io.e/x", "https://e.example/mcp", None, steady=0),
+             _entry("io.p/x", "npm:x", transport="stdio", tools=11, ever=1)]
+    s = pages.survey(rows, "2026-12-23T12:00:00Z")
+    assert s["registry"] == {"servers": 1007, "entries": 1008}
+    assert s["remote"]["largeHosts"] == [{"host": "big.example", "endpoints": 1001}]
+    assert s["remote"]["entries"] == 6 and s["remote"]["medianTools"] == 3
+    assert s["remote"]["lastReading"] == {"answered": 2, "wantsCredentials": 1, "closedToCrawlers": 1, "failed": 1, "notTried": 1}
+    assert s["remote"]["readForAMonth"] == {"servers": 2, "changedInLast30Days": 1, "changedSinceFirstReading": 1}
+    assert s["packages"]["readForAMonth"] == {"servers": 1, "changedInLast30Days": 0, "changedSinceFirstReading": 1}
+    page = pages.statistics_page(s, [])
+    assert page.title.startswith("MCP server statistics, December 2026")
+    assert "2 of 5 (40%) returned their tool list" in page.html and "50% of remote servers in the last 30 days: 1 of the 2" in page.html
+    # Nothing read yet: a page without shares, not a division by zero.
+    assert "—" in pages.statistics_page(pages.survey([], "2026-12-23T12:00:00Z"), []).html
+
+
+def test_the_statistics_page_is_served_whole_with_its_json_and_is_in_the_sitemap(site):
+    client = site[0]
+    doc = client.get("/api/v1/mcp-statistics").json()
+    assert doc["type"] == "histor.mcp-statistics/v1" and doc["registry"]["servers"] >= 6
+    assert client.get("/api/v1/weekly/2026-W48").status_code == 200
+    r = client.get("/mcp-statistics")
+    assert r.status_code == 200 and "<title>MCP server statistics, " in r.text
+    view = _view(r.text)
+    assert "How many remote MCP servers answer?" in view and '<table class="stats">' in view and '<th scope="row">' in view
+    assert '<link rel="canonical" href="http://127.0.0.1:9490/mcp-statistics"/>' in r.text
+    data = json.loads(re.findall(r'<script type="application/ld\+json">(.*?)</script>', r.text, flags=re.S)[-1])
+    assert data["@type"] == "Dataset" and data["dateModified"] == doc["generatedAt"]
+    assert "/mcp-statistics</loc>" in client.get("/sitemap-site.xml").text
