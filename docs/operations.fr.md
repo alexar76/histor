@@ -74,7 +74,7 @@ rapporté en entier ; sous SQLite et PostgreSQL. Sur le code d'avant ce changeme
 | `HISTOR_CRAWL_LIMIT` | `0` | dev : n’observer que les N premiers points de terminaison |
 | `HISTOR_CRAWL_BATCH` | `400` | points de terminaison observés, analysés et enregistrés ensemble ; un redémarrage perd au plus un lot, et le bureau affiche la progression à mesure que les lots sont enregistrés |
 | `HISTOR_OPT_OUT` | vide | hôtes ou préfixes d’URL exclus à la demande, plus `opt-out.txt` sur le volume de données |
-| `HISTOR_CHECK_RATE_PER_MIN` / `_SCAN_RATE_PER_HOUR` | `30` / `20` | par adresse client |
+| `HISTOR_CHECK_RATE_PER_MIN` / `_SCAN_RATE_PER_HOUR` | `120` / `20` | par adresse client |
 | `HISTOR_TRUSTED_PROXIES` | `127.0.0.1,::1` | le fichier compose ajoute `172.16.0.0/12` : le proxy de Docker se connecte depuis la passerelle du bridge |
 | `HISTOR_PQC` | `0` | `1` : signatures de fédération hybrides Ed25519 + ML-DSA-65 |
 | `HISTOR_RECEIPT_ISSUERS` | vide (fermé) | `did:key` séparés par des virgules dont le journal des reçus accepte les ancrages de reçus de travail (`/api/v1/receipts/*`). Le DID d'un hub se lit dans l'`issuer` de l'un de ses reçus réels. Un émetteur pas encore listé reçoit un refus réessayable : son hub garde l'ancrage en file jusqu'à ce que vous l'ajoutiez. `docker-compose.yml` doit la transmettre, comme chaque variable qu'il nomme |

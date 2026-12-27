@@ -20,6 +20,7 @@ PUBKEY="${1:-}"
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 command -v runsc >/dev/null || { echo "runsc not installed" >&2; exit 1; }
+command -v nft >/dev/null || { echo "install nftables before preparing the sandbox" >&2; exit 1; }
 docker info --format '{{json .Runtimes}}' | grep -q '"runsc"' || { echo "runsc is not a Docker runtime (runsc install && systemctl reload docker)" >&2; exit 1; }
 
 if ! id "$USER_NAME" >/dev/null 2>&1; then
@@ -125,6 +126,11 @@ systemctl enable --now histor-sandbox-reap.timer >/dev/null 2>&1
 # The install stage's network: a bridge on which containers cannot reach each other.
 docker network inspect "$NETWORK" >/dev/null 2>&1 || \
   docker network create --driver bridge -o com.docker.network.bridge.enable_icc=false "$NETWORK" >/dev/null
+install -o root -g root -m 0755 "$HERE/histor_fetch_firewall.py" /usr/local/sbin/histor-fetch-firewall
+install -o root -g root -m 0644 "$HERE"/histor-fetch-firewall.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl start histor-fetch-firewall.service
+systemctl enable --now histor-fetch-firewall.timer
 
 # The images packages run in (histor_observe.IMAGES and RUNTIMES): the official Node and Python
 # images plus the programs MCP servers start (images/*.Dockerfile). histor-sandbox-images

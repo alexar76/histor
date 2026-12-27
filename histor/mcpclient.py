@@ -63,7 +63,10 @@ USER_AGENT = f"histor/{__version__} (+https://histor.modelmarket.dev/#crawler; r
 MAX_BODY_BYTES = 4 * 1024 * 1024   # one response, decompressed
 MAX_SET_BYTES = 3 * 1024 * 1024    # every tools/list page of one observation together
 MAX_TOOLS = 5000
-MAX_PAGES = 50
+# Pages are not counted as such: a count left a correct server with a long list, paged small, "partial" on every
+# read (the page-limit row of modelcontextprotocol/python-sdk#3907, 25 Dec 2026). Pages that carry tools are bounded
+# by MAX_TOOLS, MAX_SET_BYTES and the deadline; the pages that carry none get this budget.
+MAX_EMPTY_PAGES = 20
 MAX_SSE_LINE = MAX_BODY_BYTES
 _PROTOCOL_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SESSION_RE = re.compile(r"^[\x21-\x7e]{1,256}$")  # MCP: visible ASCII only
@@ -601,6 +604,7 @@ class McpReader:
         request_id = 2
         cursors: set[str] = set()
         cache_scope: str | None = None
+        empty = 0
         while True:
             params: dict[str, Any] = {"cursor": cursor} if cursor else {}
             body = (self._modern_body("tools/list", request_id, protocol, cursor=cursor) if modern else
@@ -625,6 +629,10 @@ class McpReader:
             page = result.get("tools")
             if not isinstance(page, list):
                 raise _Stop("protocol", "tools/list result has no tools array")
+            if not page:
+                empty += 1
+                if empty > MAX_EMPTY_PAGES:
+                    raise _Stop("partial", f"more than {MAX_EMPTY_PAGES} pages without tools; not drained")
             tools.extend(page)
             if len(tools) > MAX_TOOLS:
                 raise _Stop("too-large", f"more than {MAX_TOOLS} tools")
@@ -633,8 +641,6 @@ class McpReader:
                 return tools
             if not isinstance(nxt, str) or not nxt or nxt in cursors:
                 raise _Stop("partial", "pagination cursor did not advance")
-            if obs.pages >= MAX_PAGES:
-                raise _Stop("partial", f"more than {MAX_PAGES} pages; not drained")
             cursor = nxt
             cursors.add(nxt)
             request_id += 1

@@ -1,4 +1,4 @@
-"""Offline, personal review of two local MCP observations; never executes a server.
+"""Personal review of two saved MCP observations; never executes a server.
 
 Watchlist: {format: "histor.upgrade-watchlist/v1", title?: str, dependencies: [{id: str,
 before: relative_path|null, after: relative_path|null, tools: [nonempty unique names],
@@ -11,6 +11,7 @@ extrasCoverage?: "observed"|"unknown" (default "observed")}.
 Successful observations require tools. Other provenance fields may be missing, but their absence
 bounds comparison. Launch conditions are compared by content hash and never copied to the report:
 commands, arguments and environment values can contain credentials. Inputs remain untrusted data.
+The public report uses only the core snapshots named by an existing HISTOR change.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from typing import Any
 from histor.diffing import schema_diff, tool_set_diff
 from histor.extras import DIGESTED
 from histor.toolcost import sent_form
+from histor.untrusted import loads_limited
 from histor.upgrade_brief_i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES, diagnostic, message
 
 WATCHLIST_FORMAT = "histor.upgrade-watchlist/v1"
@@ -41,9 +43,39 @@ MAX_NODES = 100_000
 MAX_DEPENDENCIES = 30
 MAX_SELECTED_TOOLS = 128
 MAX_TOOLS = 2_000
+MAX_PUBLIC_REQUEST_BYTES = 16_384
+MAX_PUBLIC_WORKFLOWS = 32
+MAX_COMPARISON_SCHEMA_VISITS = 8_000
+MAX_COMPARISON_SCHEMA_PATHS = 200
+MAX_COMPARISON_PATH_LENGTH = 512
+PUBLIC_WORKFLOW_ID = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
+PUBLIC_TOOL_NAME = r"[A-Za-z0-9_.-]+"
 _OBSERVATION_KEYS = {"format", "targetId", "status", "observedAt", "packageVersion", "serverName",
                      "serverVersion", "protocol", "launch", "tools", "extrasCoverage"}
 _HINTS = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+Snapshot = tuple[dict[str, Any] | None, dict[str, Any]]
+
+PUBLIC_REQUEST_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["workflows"],
+    "properties": {
+        "workflows": {
+            "type": "array", "minItems": 1, "maxItems": MAX_PUBLIC_WORKFLOWS,
+            "items": {
+                "type": "object", "additionalProperties": False, "required": ["id", "tools"],
+                "properties": {
+                    "id": {"type": "string", "maxLength": 64, "pattern": f"^{PUBLIC_WORKFLOW_ID}$"},
+                    "tools": {
+                        "type": "array", "minItems": 1, "maxItems": MAX_SELECTED_TOOLS, "uniqueItems": True,
+                        "items": {"type": "string", "maxLength": 128, "pattern": f"^{PUBLIC_TOOL_NAME}$"},
+                    },
+                },
+            },
+        },
+        "lang": {"type": "string", "enum": list(SUPPORTED_LANGUAGES), "default": DEFAULT_LANGUAGE},
+    },
+}
 
 
 class InvalidInput(ValueError):
@@ -221,7 +253,7 @@ def _validate_snapshot(value: dict[str, Any]) -> None:
             raise InvalidInput("full tool definitions require inputSchema")
 
 
-def _load_snapshot(base: Path, relative: str | None) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+def _load_snapshot(base: Path, relative: str | None) -> Snapshot:
     path = _snapshot_path(base, relative)
     if path is None:
         return None, {"path": None, "status": "missing", "sha256": None, "extrasCoverage": "unknown"}
@@ -229,15 +261,20 @@ def _load_snapshot(base: Path, relative: str | None) -> tuple[dict[str, Any] | N
         return None, {"path": relative, "status": "missing", "sha256": None, "extrasCoverage": "unknown"}
     value, digest = _bounded_json(path, MAX_SNAPSHOT_BYTES)
     _validate_snapshot(value)
+    return value, _snapshot_provenance(value, path=relative, digest=digest)
+
+
+def _snapshot_provenance(value: dict[str, Any], *, path: str | None = None,
+                         digest: str | None = None) -> dict[str, Any]:
     provenance = {key: value.get(key) for key in ("targetId", "status", "observedAt", "packageVersion",
                                                 "serverName", "serverVersion", "protocol")}
-    provenance.update(path=relative, sha256=digest, extrasCoverage=value.get("extrasCoverage", "observed"),
+    provenance.update(path=path, sha256=digest, extrasCoverage=value.get("extrasCoverage", "observed"),
                       toolsSha256=_hash(value["tools"]) if "tools" in value else None,
                       launchSha256=_hash(value["launch"]) if value.get("launch") else None)
     transport = (value.get("launch") or {}).get("transport")
     if transport in ("stdio", "http", "sse", "streamable-http"):
         provenance["transport"] = transport
-    return value, provenance
+    return provenance
 
 
 def _schema_types(value: Any, prefix: str = "$") -> dict[str, Any]:
@@ -255,7 +292,8 @@ def _schema_types(value: Any, prefix: str = "$") -> dict[str, Any]:
 
 
 def _selected_change(name: str, old: dict[str, Any] | None, new: dict[str, Any] | None,
-                     *, compare_extras: bool = True, lang: str = DEFAULT_LANGUAGE) -> dict[str, Any]:
+                     *, compare_extras: bool = True, lang: str = DEFAULT_LANGUAGE,
+                     recorded_fields: dict[str, Any] | None = None, bounded_paths: bool = False) -> dict[str, Any]:
     row: dict[str, Any] = {"name": name, "status": "unknown", "changes": [], "retest": []}
     if old is None and new is None:
         row["retest"] = [message(lang, "check_tool_missing")]
@@ -265,9 +303,11 @@ def _selected_change(name: str, old: dict[str, Any] | None, new: dict[str, Any] 
         row["changes"] = [row["status"]]
         row["retest"] = [message(lang, "check_tool_added" if old is None else "check_tool_removed")]
         return row
-    diff = tool_set_diff([old], [new], [name], [name])
-    modified = diff["modified"]
-    fields = modified[0]["fields"] if modified else {}
+    if recorded_fields is None:
+        modified = tool_set_diff([old], [new], [name], [name])["modified"]
+        fields = modified[0]["fields"] if modified else {}
+    else:
+        fields = dict(recorded_fields)
     if ("description" in old) != ("description" in new) and "description" not in fields:
         fields["description"] = []
         row["descriptionPresenceChanged"] = True
@@ -281,7 +321,7 @@ def _selected_change(name: str, old: dict[str, Any] | None, new: dict[str, Any] 
     for schema in ("inputSchema", "outputSchema"):
         if schema in fields:
             # Paths only: schema defaults, examples and vendor data may carry secrets.
-            changes = schema_diff(old.get(schema), new.get(schema))
+            changes = fields[schema] if recorded_fields is not None else schema_diff(old.get(schema), new.get(schema))
             row[schema + "Paths"] = [item["path"] for item in changes]
             row["retest"].append(message(lang, "check_input" if schema == "inputSchema" else "check_output"))
     if "inputSchema" in fields:
@@ -290,9 +330,13 @@ def _selected_change(name: str, old: dict[str, Any] | None, new: dict[str, Any] 
         if isinstance(ar, list) and isinstance(br, list) and all(isinstance(x, str) for x in ar + br):
             row["requiredAdded"] = sorted(set(br) - set(ar))
             row["requiredRemoved"] = sorted(set(ar) - set(br))
-        at, bt = _schema_types(a), _schema_types(b)
-        row["inputTypeChangedPaths"] = sorted(p for p in set(at) | set(bt)
-                                             if (p in at) != (p in bt) or _dumps(at.get(p)) != _dumps(bt.get(p)))
+        if bounded_paths:
+            row["inputTypeChangedPaths"] = sorted({item["typeOwner"] for item in fields["inputSchema"]
+                                                   if "typeOwner" in item})
+        else:
+            at, bt = _schema_types(a), _schema_types(b)
+            row["inputTypeChangedPaths"] = sorted(p for p in set(at) | set(bt)
+                                                 if (p in at) != (p in bt) or _dumps(at.get(p)) != _dumps(bt.get(p)))
     old_extra = {k: v for k, v in old.items() if k not in DIGESTED}
     new_extra = {k: v for k, v in new.items() if k not in DIGESTED}
     if compare_extras and _dumps(old_extra) != _dumps(new_extra):
@@ -335,9 +379,11 @@ def _byte_counts(tools: list[dict[str, Any]], selected: set[str]) -> dict[str, i
             "selectedTools": len(_dumps(chosen).encode("utf-8"))}
 
 
-def _dependency(dep: dict[str, Any], base: Path, *, lang: str = DEFAULT_LANGUAGE) -> dict[str, Any]:
-    old, old_source = _load_snapshot(base, dep["before"])
-    new, new_source = _load_snapshot(base, dep["after"])
+def _dependency(dep: dict[str, Any], before: Snapshot, after: Snapshot, *, lang: str,
+                recorded_fields: dict[str, dict[str, Any]] | None = None,
+                bounded_paths: bool = False) -> dict[str, Any]:
+    old, old_source = before
+    new, new_source = after
     compare_extras = old_source["extrasCoverage"] == new_source["extrasCoverage"] == "observed"
     row: dict[str, Any] = {"id": dep["id"], "status": "unknown", "comparability": "unknown",
                            "sources": {"before": old_source, "after": new_source},
@@ -345,6 +391,7 @@ def _dependency(dep: dict[str, Any], base: Path, *, lang: str = DEFAULT_LANGUAGE
                            "limitations": [], "provenanceGaps": [], "contextChanges": [], "observedChanges": None,
                            "selectedTools": [], "workflows": [], "serializedUtf8Bytes": None}
     usable = True
+    comparable_core = False
     for side, observation in (("before", old), ("after", new)):
         if observation is None or observation["status"] != "ok":
             row["limitations"].append(side + ": successful full observation missing")
@@ -375,18 +422,29 @@ def _dependency(dep: dict[str, Any], base: Path, *, lang: str = DEFAULT_LANGUAGE
             b = datetime.fromisoformat(new["observedAt"].replace("Z", "+00:00"))
             if b <= a:
                 row["limitations"].append("observation order is not strictly chronological")
+            elif recorded_fields is not None and old.get("protocol") and old["protocol"] == new.get("protocol"):
+                comparable_core = True
         by_old = {t["name"]: t for t in old["tools"]}
         by_new = {t["name"]: t for t in new["tools"]}
-        row["selectedTools"] = [_selected_change(name, by_old.get(name), by_new.get(name), compare_extras=compare_extras, lang=lang)
-                                for name in dep["tools"]]
+        row["selectedTools"] = [
+            _selected_change(name, by_old.get(name), by_new.get(name), compare_extras=compare_extras, lang=lang,
+                             recorded_fields=recorded_fields.get(name, {}) if recorded_fields is not None else None,
+                             bounded_paths=bounded_paths)
+            for name in dep["tools"]
+        ]
         compared_old, compared_new = by_old, by_new
         if not compare_extras:
             compared_old = {name: {k: v for k, v in tool.items() if k in DIGESTED} for name, tool in by_old.items()}
             compared_new = {name: {k: v for k, v in tool.items() if k in DIGESTED} for name, tool in by_new.items()}
         row["observedChanges"] = _dumps(compared_old) != _dumps(compared_new)
         for tool in row["selectedTools"]:
-            if tool["status"] == "unknown" and tool["name"] not in by_old and tool["name"] not in by_new:
-                row["limitations"].append("selected tool absent in both observations: " + tool["name"])
+            if tool["status"] != "unknown":
+                continue
+            name = tool["name"]
+            if name not in by_old and name not in by_new:
+                row["limitations"].append("selected tool absent in both observations: " + name)
+            elif comparable_core:
+                tool["status"] = "unchanged"
         row["toolSet"] = {"beforeCount": len(by_old), "afterCount": len(by_new),
                           "added": sorted(by_new.keys() - by_old.keys()), "removed": sorted(by_old.keys() - by_new.keys())}
         counts = {"before": _byte_counts(old["tools"], set(dep["tools"])),
@@ -408,12 +466,18 @@ def _dependency(dep: dict[str, Any], base: Path, *, lang: str = DEFAULT_LANGUAGE
                                 for name in dep["tools"]]
     by_tool = {t["name"]: t for t in row["selectedTools"]}
     for flow in sorted(dep["workflows"], key=lambda f: f["id"]):
-        affected = [name for name in flow["tools"] if by_tool[name]["status"] != "unchanged"]
-        uncertain = row["comparability"] != "comparable" or any(by_tool[n]["status"] == "unknown" for n in flow["tools"])
-        checklist = [{"tool": name, "check": check} for name in affected for check in by_tool[name]["retest"]]
+        needs_check = [name for name in flow["tools"] if by_tool[name]["status"] != "unchanged"]
+        uncertain = ((row["comparability"] != "comparable" and not comparable_core)
+                     or any(by_tool[n]["status"] == "unknown" for n in flow["tools"]))
+        checklist = [{"tool": name, "check": check} for name in needs_check for check in by_tool[name]["retest"]]
         if uncertain:
             checklist.insert(0, {"tool": None, "check": message(lang, "check_context")})
-        row["workflows"].append({**flow, "status": "unknown" if uncertain else "retest" if affected else "no_observed_change",
+        # A recorded core change gives a concrete test even when the public log says nothing about local launch.
+        affected = needs_check if recorded_fields is None else [n for n in needs_check if by_tool[n]["changes"]]
+        status = "unknown" if uncertain else "no_observed_change"
+        if affected and (recorded_fields is not None or not uncertain):
+            status = "retest"
+        row["workflows"].append({**flow, "status": status,
                                  "affectedTools": affected, "retest": checklist})
     return row
 
@@ -425,14 +489,182 @@ def build_report(watchlist_path: str | Path, *, lang: str = DEFAULT_LANGUAGE) ->
     path = Path(watchlist_path).resolve()
     watchlist, digest = _bounded_json(path, MAX_WATCHLIST_BYTES)
     deps = _validate_watchlist(watchlist, path.parent)
-    rows = [_dependency(dep, path.parent, lang=lang) for dep in deps]
-    return {"format": REPORT_FORMAT, "language": lang, "title": watchlist.get("title", message(lang, "default_title")),
-            "watchlistSha256": digest, "analysis": "deterministic-offline", "dependencies": rows,
+    rows = [_dependency(dep, _load_snapshot(path.parent, dep["before"]), _load_snapshot(path.parent, dep["after"]),
+                        lang=lang) for dep in deps]
+    return _report(rows, lang=lang, title=watchlist.get("title"), digest=digest)
+
+
+def _report(rows: list[dict[str, Any]], *, lang: str, title: str | None = None,
+            digest: str | None = None) -> dict[str, Any]:
+    return {"format": REPORT_FORMAT, "language": lang, "title": title or message(lang, "default_title"),
+            "watchlistSha256": digest, "analysis": "deterministic-offline" if digest else "deterministic-recorded",
+            "dependencies": rows,
             "summary": {status: sum(row["status"] == status for row in rows)
                         for status in ("changed", "unchanged", "context_changed", "unknown")},
             "limits": [message(lang, key) for key in (
                 "limit_definitions", "limit_safety", "limit_workflows", "limit_bytes", "limit_launch",
             )]}
+
+
+def load_public_request(raw: bytes) -> Any:
+    """Decode bounded request JSON and reject duplicated names."""
+    try:
+        return loads_limited(raw.decode("utf-8"), object_pairs_hook=_pairs, max_depth=5)
+    except InvalidInput:
+        raise
+    except ValueError as exc:
+        raise InvalidInput("body is not a JSON workflow object") from exc
+
+
+def parse_public_workflows(raw: bytes) -> tuple[list[dict[str, Any]], str]:
+    return public_workflows(load_public_request(raw))
+
+
+def public_workflows(body: Any) -> tuple[list[dict[str, Any]], str]:
+    """Only public tool names and opaque workflow aliases may cross the report API."""
+    _object(body, {"workflows", "lang"}, {"workflows"}, "report request")
+    lang = body.get("lang", DEFAULT_LANGUAGE)
+    if lang not in SUPPORTED_LANGUAGES:
+        raise InvalidInput("unsupported report language")
+    workflows = body["workflows"]
+    if not isinstance(workflows, list) or not 1 <= len(workflows) <= MAX_PUBLIC_WORKFLOWS:
+        raise InvalidInput(f"workflows must contain 1 to {MAX_PUBLIC_WORKFLOWS} entries")
+    ids: set[str] = set()
+    all_tools: set[str] = set()
+    for flow in workflows:
+        _object(flow, {"id", "tools"}, {"id", "tools"}, "workflow")
+        alias = _text(flow["id"], "workflow id", 64)
+        if not re.fullmatch(PUBLIC_WORKFLOW_ID, alias) or alias in ids:
+            raise InvalidInput("workflow ids must be unique opaque aliases")
+        ids.add(alias)
+        names = _names(flow["tools"], "workflow tools")
+        if any(not re.fullmatch(PUBLIC_TOOL_NAME, name) for name in names):
+            raise InvalidInput("invalid public tool name")
+        all_tools.update(names)
+        flow.update(description=alias, tools=names)
+    if len(all_tools) > MAX_SELECTED_TOOLS:
+        raise InvalidInput(f"at most {MAX_SELECTED_TOOLS} distinct tools")
+    return workflows, lang
+
+
+def _public_snapshot(target_id: str, raw: str | None, reading: dict[str, Any],
+                     *, package_version: str | None, server_version: str | None) -> Snapshot:
+    missing = (None, {"path": None, "status": "missing", "sha256": None, "extrasCoverage": "unknown"})
+    if raw is None or len(raw.encode("utf-8")) > MAX_SNAPSHOT_BYTES:
+        return missing
+    try:
+        snapshot = {
+            "format": OBSERVATION_FORMAT, "targetId": target_id, "status": "ok",
+            "observedAt": reading.get("observed_at"), "protocol": reading.get("protocol") or None,
+            "packageVersion": package_version, "serverVersion": server_version,
+            "tools": loads_limited(raw, max_depth=MAX_DEPTH), "extrasCoverage": "unknown",
+        }
+        _validate_snapshot(snapshot)
+        return snapshot, _snapshot_provenance(snapshot)
+    except ValueError:
+        # Older changes can outlive a full stored tool set or carry data we cannot compare safely.
+        return missing
+
+
+def _recorded_snapshot(change: dict[str, Any], side: str, raw: str | None,
+                       reading: dict[str, Any] | None) -> Snapshot:
+    return _public_snapshot(change["target_id"], raw, reading or {},
+                            package_version=change[f"{side}_package_version"],
+                            server_version=change[f"{side}_server_version"])
+
+
+def _comparison_schema_diff(old: Any, new: Any) -> list[dict[str, str]]:
+    """Report changed paths without materializing a flattened copy of either schema."""
+    missing = object()
+    paths: list[dict[str, str]] = []
+    visits = 0
+
+    def visit(a: Any, b: Any, path: str, pointer: str, type_owner: str | None = None) -> bool:
+        nonlocal visits
+        visits += 1
+        if (visits > MAX_COMPARISON_SCHEMA_VISITS or len(paths) >= MAX_COMPARISON_SCHEMA_PATHS or
+                len(path) > MAX_COMPARISON_PATH_LENGTH):
+            return False
+        if isinstance(a, dict) and isinstance(b, dict):
+            for key in sorted(a.keys() | b.keys()):
+                if len(key) > MAX_COMPARISON_PATH_LENGTH:
+                    return False
+                child = f"{path}.{json.dumps(key, ensure_ascii=False)}"
+                child_pointer = pointer + "/" + key.replace("~", "~0").replace("/", "~1")
+                if not visit(a.get(key, missing), b.get(key, missing), child, child_pointer,
+                             pointer if key == "type" else type_owner):
+                    return False
+        elif isinstance(a, list) and isinstance(b, list):
+            for index in range(max(len(a), len(b))):
+                if not visit(a[index] if index < len(a) else missing,
+                             b[index] if index < len(b) else missing, f"{path}[{index}]", f"{pointer}/{index}",
+                             type_owner):
+                    return False
+        elif type(a) is not type(b) or a != b:
+            change = {"path": path}
+            if type_owner is not None:
+                change["typeOwner"] = type_owner
+            paths.append(change)
+        return True
+
+    if not visit(old, new, "$", "$"):
+        paths.append({"path": "…"})
+    return paths
+
+
+def build_comparison_report(target_id: str, blobs: tuple[str | None, str | None],
+                            readings: tuple[dict[str, Any], dict[str, Any]],
+                            workflows: list[dict[str, Any]], *, lang: str) -> dict[str, Any] | None:
+    """Compare two public observations without pretending a direct transition exists."""
+    before, after = (
+        _public_snapshot(target_id, raw, row, package_version=row["package_version"],
+                         server_version=row["server_version"])
+        for raw, row in zip(blobs, readings, strict=True)
+    )
+    if before[0] is None or after[0] is None:
+        return None
+
+    tools = sorted({name for flow in workflows for name in flow["tools"]})
+    old, new = ({tool["name"]: tool for tool in snapshot["tools"]} for snapshot in (before[0], after[0]))
+    fields = {}
+    for name in set(tools) & old.keys() & new.keys():
+        a, b = old[name], new[name]
+        changed: dict[str, Any] = {}
+        if a.get("description", "") != b.get("description", ""):
+            # Keep bounded excerpts. An on-demand comparison must not rerun a quadratic word diff.
+            changed["description"] = [[op, observation.get("description", "")[:801]]
+                                      for op, observation in (("-", a), ("+", b))]
+        for schema in ("inputSchema", "outputSchema"):
+            if _dumps(a.get(schema)) != _dumps(b.get(schema)):
+                changed[schema] = _comparison_schema_diff(a.get(schema), b.get(schema))
+        if changed:
+            fields[name] = changed
+    dependency = {"id": target_id, "tools": tools, "workflows": workflows}
+    return _report([_dependency(dependency, before, after, lang=lang, recorded_fields=fields,
+                                bounded_paths=True)], lang=lang)
+
+
+def build_recorded_report(change: dict[str, Any], blobs: tuple[str | None, str | None],
+                          readings: tuple[dict[str, Any] | None, dict[str, Any] | None],
+                          workflows: list[dict[str, Any]], *, lang: str, evidence_url: str | None) -> dict[str, Any]:
+    """Compare the two public core tool lists the change names. The caller supplies only selections."""
+    before = _recorded_snapshot(change, "from", blobs[0], readings[0])
+    after = _recorded_snapshot(change, "to", blobs[1], readings[1])
+    tools = sorted({name for flow in workflows for name in flow["tools"]})
+    dep = {"id": change["target_id"], "tools": tools, "workflows": workflows}
+    summary = change["summary"]
+    # Reuse the archived word/schema diff so repeated reports never repeat its expensive work.
+    # Some earlier records have a names-only summary even when their full snapshots are recoverable.
+    if summary.get("detail") != "full" and before[0] and after[0]:
+        old_tools, new_tools = before[0]["tools"], after[0]["tools"]
+        summary = tool_set_diff(old_tools, new_tools, [t["name"] for t in old_tools], [t["name"] for t in new_tools])
+    fields = {mod["tool"]: mod["fields"] for mod in summary.get("modified", ())}
+    report = _report([_dependency(dep, before, after, lang=lang, recorded_fields=fields)], lang=lang)
+    report["source"] = {
+        "changeId": change["id"], "targetId": change["target_id"], "evidenceUrl": evidence_url,
+        "beforeToolSetDigest": change["from_toolset"], "afterToolSetDigest": change["to_toolset"],
+    }
+    return report
 
 
 def _md(value: Any) -> str:

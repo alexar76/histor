@@ -1,5 +1,106 @@
 # Changelog
 
+## 0.14.32 (unreleased)
+
+- **`/datasets/malware/`: known-malicious npm and PyPI packages as one signed file.** `deploy/malware-list/` rebuilds
+  WARDEN's list every hour from OpenSSF malicious-packages and OpenSourceMalware.com (through the Vulnesis database,
+  until November Vulnetix) and signs it with the log's key, type `warden.malware-list/v1`. It is a host job in
+  throw-away containers from the service's image, without a network; the service does not change. A list that lost
+  more than a fifth of its packages is not published. WARDEN 0.45.0 reads it.
+- **A server that has never changed says 0.** On the page a reader without scripts gets, "Changes on record" (and
+  "Observations", "Tools") showed an empty cell when the number was 0. Seen on the live pages after 0.14.30 went out.
+- **The statistics page counts the official registry, and only that, under its name.** `/mcp-statistics` and
+  `/api/v1/mcp-statistics` counted every listed entry, and the log also lists HISTOR's own collection of servers
+  the registry does not carry (`curated.json`, nearly all npm and PyPI packages). On 25 December the page said the
+  official registry lists 134,587 servers in 145,558 entries; the registry's were 104,117 servers in 115,087
+  entries, and 30,471 entries were from the collection. The "packages" group was 67,004 entries, 30,424 of them
+  from the collection, so its outcomes, its median and its change rate were not the registry's either. The
+  `registry`, `remote` and `packages` figures are now the registry's; the collection is a group of its own,
+  `outsideRegistry`, and the page says how many such entries there are and that none is in its figures.
+- **A week is counted again once it is over.** The unfinished and the finished week shared one cache entry and the
+  age test used the asker's time limit: read on Sunday afternoon, the partial numbers were served for up to 24
+  hours after midnight as the finished week (`complete: true`, the weekly page, the statistics table and the Atom
+  feed, whose entries are not supposed to change), and the count was not kept.
+- **`/security-feed.xml?watch=…` holds the watched servers' events.** It took the newest 200 events of the whole
+  log and applied the watch inside that window, so one event of a watched server followed by 250 events of others
+  gave a feed with no entry. It now returns the newest 50 events of the watched servers.
+- A tool set that differs across the log switch counts as "changed in the last 30 days" only while the switch is
+  inside those 30 days; undated, every such server would have been a fixed part of that figure from about
+  20 January 2027.
+- A package whose first registry listing is in a form HISTOR does not read (another transport, a bad name) is read
+  under the next listing; it was marked "observed under another name" and run under none, and our own entry for
+  it was dropped as well.
+- A tool set without a digest (a number with no IEEE double) no longer keeps the pattern-match counts of the set
+  before it: they are unknown, as for a set that fails the subject rules.
+
+## 0.14.31 — 2026-12-25
+
+- **A package that starts only with the old MCP SDK is in the baseline and in `/check`.** `mcp` 2.0.0 renamed what
+  servers written for 1.x import, and a PyPI package that asks for `mcp` with no upper bound exits on a fresh install.
+  Of 12,815 PyPI packages this log had run by 25 December, 3,499 did. The crawl already runs them once more with
+  `mcp<2` and the server page shows the result, but the signed daily file left them out and `/api/v1/check` answered
+  `not-observed`. Both now compare with that second run where HISTOR has no other reading, and say so: `pins:
+  ["mcp<2"]` in the row and in `observed`, and a sentence in the note. No label is issued for it, so there is no
+  `firstPinned`, `unchangedSince` or `changes`; `lastStatus` stays `exited`, what a fresh install gets.
+
+## 0.14.30 — 2026-12-25
+
+- **A server's page tells its whole history.** Since the switch to the second log on 20 December the page a crawler,
+  a link preview or an assistant reads (`/s/<id>` without scripts, and its description) counted from the switch: a
+  server with 37 recorded changes since 5 December said "8 changes on record since 2026-12-20". The first observation,
+  "unchanged since" and the number of changes now run across both logs, as `/api/v1/servers/<id>` already did, and
+  a line under them says what the earlier log holds and links to its record. Link previews of these pages are
+  fetched several hundred times a day.
+- **A tool list is not cut short for its number of pages.** HISTOR stopped after 50 pages (64 in the sandbox,
+  50 in `clients/python/histor_baseline.py` and in `histor tool-cost`), so a correct server that pages a long list
+  in small steps stayed "partial" on every read. Pages that carry tools are bounded by the tool and byte budgets
+  already in force; a server that sends more than 20 pages without a tool is stopped (`MAX_EMPTY_PAGES`). The
+  baseline client now also refuses an empty or repeated page cursor and a list of more than 5,000 tools, and the
+  sandbox observer and `tool-cost` refuse a cursor that comes back: a list that cannot be read to its end is never
+  compared as if it were whole.
+
+## 0.14.29 — 2026-12-24
+
+- **A program can check a list of servers without being turned away.** `/api/v1/check` took 30 lookups a minute from one
+  address. On 24 December a directory's collector asked about 162 packages at less than one a second and 46 were
+  refused with nothing but "slow down". The limit is now 120 a minute (`HISTOR_CHECK_RATE_PER_MIN`), the pace the
+  nginx in front allows; fresh scans stay at 20 an hour. A refusal carries `Retry-After`, the seconds until there is
+  room, and names the signed daily file, which answers for every server and package at once. The shipped nginx
+  configuration refuses with 429 as well, not 503, and allows a burst of 30.
+
+## 0.14.28 — 2026-12-24
+
+- **The baseline says who else read the same tool set.** HISTOR is one reader, and a client that meets another list
+  cannot tell a server that changed from one that treats this client apart. Three other observers (mcpwatch, MCP
+  Transparency Log, CrawlCheck) publish the digest of every list they read, and the daily cross-check already keeps
+  their files. Each row now names in `observers` those whose newest reading of the endpoint, at most seven days old,
+  is the row's set; `observersOther` holds the digest of those that read another set since `unchangedSince`. The
+  signed header names the files used with their SHA-256: HISTOR signs what the files said, not how others read. The
+  client answers `observers`, those who got the very list you got, and its command line counts them. A missing or
+  broken file leaves its observer out and never stops the baseline. The file's type stays `histor.baseline/v1`.
+
+## 0.14.27 — 2026-12-24
+
+- **The baseline says which annotations a server showed.** The tool-set digest covers names, descriptions and
+  schemas. `readOnlyHint` and `destructiveHint`, which a client uses to decide whether to ask a person before a call,
+  are outside it, so a server that showed one caller other hints still answered `same`. Each row now carries
+  `annotationsDigest`: SHA-256 over the RFC 8785 text of `{"tools":{<name>:{"annotations":<value>}}}` for the tools
+  that carry annotations, `null` when the set was read and none does, and no member where the log has no record (a
+  reading taken over from the first log, or a set too large to keep whole). `histor/extras.py` computes it from the
+  stored extras, whatever scheme the log writes its extras digests in. The client answers `annotations: same`,
+  `different` or `not-recorded` beside `match: same`; its command line prints `different-annotations`, exits 1 and
+  does not pin such a server in LiteLLM. Titles, icons and `_meta` are not compared. The file's type stays
+  `histor.baseline/v1`: a reader that does not know the member ignores it.
+
+## 0.14.26 — 2026-12-23
+
+- **`/mcp-statistics` no longer makes a reader wait.** Its numbers take about five seconds to count on the production
+  log. They were kept for six hours in the page cache, so the first reader after each six hours, after every restart
+  and after every emptying of that cache (crawlers fill it) waited; several readers at once each counted separately.
+  The numbers now live outside the page cache (`histor/kept.py`): they are counted while the server starts, an old
+  value is returned at once while one background thread counts the next, and a failed count keeps the old value.
+  `generatedAt` on the page and in `/api/v1/mcp-statistics` says when the shown numbers were counted.
+
 ## 0.14.25 — 2026-12-23
 
 - **A reading from before the log switch still counts.** Log v2 reads every server and package itself, and on its third

@@ -1,0 +1,6 @@
+[Unit]
+Description=HISTOR for the web: daily walk, 10:00 UTC
+[Timer]
+OnCalendar=*-*-* 10:00:00 UTC
+[Install]
+WantedBy=timers.target

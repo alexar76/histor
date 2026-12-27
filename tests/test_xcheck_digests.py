@@ -435,6 +435,32 @@ def test_a_read_in_another_protocol_revision_is_named_not_counted_as_disagreemen
                {tid: {"timeline": timeline}})["rows"][0]["verdict"] == "agree"
 
 
+def test_mcpwatch_requested_protocol_is_reported_without_changing_the_verdict():
+    read_at = "2026-11-05T00:00:00Z"
+    tid = xc.target_id(NAME, URL)
+    observed = {"from": read_at, "until": read_at, "toolSetDigest": B, "protocolVersion": "2026-07-28"}
+    records = {tid: {"timeline": [observed]}}
+    mcpwatch = {**row(C, read_at), "protocol": " 2025-06-18 "}
+    report = run([row(C, read_at), mcpwatch], records)
+    assert [r["verdict"] for r in report["rows"]] == ["disagree", "disagree"]
+    assert report["rows"][0]["protocol"] == {"theirs": None, "histor": "2026-07-28"}
+    assert report["rows"][1]["protocol"] == {
+        "theirs_requested": "2025-06-18", "theirs": None, "histor": "2026-07-28",
+    }
+    assert f"| disagree | {NAME} | {URL} | {C} | {B} | 2025-06-18 | unknown | 2026-07-28 |" in xc.markdown(report)
+
+    older_records = {tid: {"timeline": [{**observed, "protocolVersion": None}]}}
+    unknown = run([mcpwatch], older_records)["rows"][0]
+    assert unknown["protocol"] == {"theirs_requested": "2025-06-18", "theirs": None, "histor": None}
+
+    with_negotiated = {**mcpwatch, "protocol_version": "2026-07-28"}
+    got = run([with_negotiated], records)["rows"][0]
+    assert got["verdict"] == "disagree"
+    assert got["protocol"] == {
+        "theirs_requested": "2025-06-18", "theirs": "2026-07-28", "histor": "2026-07-28",
+    }
+
+
 def test_a_same_revision_disagreement_survives_a_timeline_read_in_another_revision():
     read_at = "2026-11-05T00:00:00Z"
     earlier = "2026-11-04T23:00:00Z"

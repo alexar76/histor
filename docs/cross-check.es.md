@@ -90,6 +90,8 @@ Cada fila publicada por el observador se compara con el historial de HISTOR para
 
 Dos añadidos del 1 de diciembre de 2026, de la conversación en [histor#13](https://github.com/alexar76/histor/issues/13). Una fuente puede dar a cada fila `protocol_version`, la revisión de MCP que el servidor eligió para esa lectura (MCP Transparency Log lo hace desde el 2 de diciembre); el informe lleva entonces `protocol` con ambas revisiones. Y el informe cuenta las filas `disagree` por host de la dirección (`disagree_by_host`, hosts con dos o más): una pasarela que sirve muchas entradas desde un mismo host y las cambia todas a la vez queda en una línea, no en decenas de servidores sin relación.
 
+Cada fila `disagree` muestra las versiones disponibles para la comparación. En `protocol`, `theirs` es la versión de MCP que el servidor seleccionó para el otro observador, `histor` es la versión de la lectura de HISTOR y `theirs_requested` es la versión que solicitó el otro observador si la publica. Por ejemplo, el campo de entrada `protocol` de mcpwatch recoge la versión solicitada en `initialize`. Solo la versión negociada puede afectar a la comparación de los digests. Si se desconoce, se indica con `null` en JSON y `unknown` en Markdown.
+
 La página del servidor (`/api/v1/servers/<id>`) lleva las 400 lecturas más recientes; para un servidor leído cada media
 hora son unos ocho días. El feed de CrawlCheck da también la lista anterior a cada cambio, leída a veces semanas antes.
 Una fila cuya ventana empieza antes de la lectura más antigua de una página llena se juzga con

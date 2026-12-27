@@ -1,0 +1,12 @@
+[Unit]
+Description=HISTOR for the web: read every listed site once
+After=docker.service network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/histor-web-run weblog.read --workers 4 --minutes 330
+# The signing host keeps every day; here two weeks are enough.
+ExecStartPost=-/usr/bin/find /var/www/histor-web-readings -maxdepth 1 -name 20*.json.gz -mtime +14 -delete
+ExecStopPost=-/usr/bin/docker rm -f histor-web-read
+TimeoutStartSec=7h
+Nice=10

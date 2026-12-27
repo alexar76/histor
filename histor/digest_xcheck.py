@@ -11,6 +11,7 @@ per server read:
                                                                     tools_jcs_sha256, jcs_tools_sha256
     read_at   when it was read, RFC 3339                     also: observed_at, checked_at, at
     protocol_version  optional: the MCP revision the server chose for that read   also: protocolVersion
+    requested_protocol_version  optional: the MCP revision the observer requested   also: protocol (mcpwatch)
 
 CrawlCheck's public change feed (https://crawlcheck.io/api/v1/mcp/changes, kind crawlcheck-mcp-tool-changes) is read
 as it is: each event with an RFC 8785 digest gives a row for the list after the change (tools_jcs_sha256_after at
@@ -73,6 +74,7 @@ import argparse
 import base64
 import csv
 import hashlib
+import html
 import http.client
 import io
 import json
@@ -105,6 +107,7 @@ FIELDS = {
     "digest": ("digest", "tool_set_digest", "toolSetDigest", "tools_jcs_sha256", "jcs_tools_sha256"),
     "read_at": ("read_at", "observed_at", "checked_at", "at"),
     "protocol": ("protocol_version", "protocolVersion"),
+    "requested_protocol": ("requested_protocol_version", "protocol"),
 }
 NUMBER = re.compile(r"[0-9][0-9.,\u00a0\u202f ]*")
 SRI = re.compile(r"^sha256-[A-Za-z0-9+/]{43}=$")
@@ -536,7 +539,9 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
         if verdict == "histor_robots":
             detail = server.get("lastDetail") if server.get("lastStatus") in ROBOTS_STATUSES else None
             extra = {**extra, "robots": detail or robots_reason(read_at, timeline, server) or "robots.txt"}
-        if their_protocol:
+        if their_protocol or verdict == "disagree":
+            if not their_protocol:
+                our_protocol = protocol_at(read_at, timeline)
             extra = {"protocol": {"theirs": their_protocol, "histor": our_protocol}, **extra}
         # Some servers change their list on every read (HISTOR reads a changing server about every 30 minutes),
         # so keep the run that matched and the runs nearest to read_at, and count the rest.
@@ -590,6 +595,10 @@ def xcheck(rows: list[dict], fetch: Callable[[str], Any], histor: str, window_ho
                     result = {**moved, "endpoint_then": other,
                               "note": "the listing had another address at the time of this read"}
                     break
+        requested_protocol = _pick(raw, "requested_protocol")
+        # A requested revision says nothing about which revision the server selected. Keep it out of the verdict.
+        if result["verdict"] == "disagree" and isinstance(requested_protocol, str) and requested_protocol.strip():
+            result["protocol"]["theirs_requested"] = requested_protocol.strip()[:32]
         out.append({**entry, **result})
     counts = {v: sum(1 for r in out if r["verdict"] == v) for v in VERDICTS}
     return {
@@ -614,10 +623,17 @@ def markdown(report: dict) -> str:
                   "", "| host | disagree |", "|---|---|"] + [f"| {h} | {n} |" for h, n in by_host.items()]
     odd = [r for r in report["rows"] if r["verdict"] not in ("agree", "agree_nearby")]  # the other revision is listed
     if odd:
-        lines += ["", "| verdict | server | endpoint | theirs | HISTOR at read |", "|---|---|---|---|---|"]
+        lines += ["", "| verdict | server | endpoint | theirs | HISTOR at read | peer MCP (requested) | "
+                  "peer MCP (negotiated) | HISTOR MCP |", "|---|---|---|---|---|---|---|---|"]
         for r in odd:
+            protocol = r.get("protocol") or {}
+            revisions = " | ".join(
+                html.escape(value, quote=False).replace("|", r"\|").replace("\n", " ").replace("\r", " ")
+                if value else "unknown"
+                for value in (protocol.get("theirs_requested"), protocol.get("theirs"), protocol.get("histor"))
+            )
             lines.append(f"| {r['verdict']} | {r.get('name') or ''} | {r.get('endpoint') or ''} | {r.get('digest') or ''} "
-                         f"| {r.get('histor_at_read') or r.get('note') or ''} |")
+                         f"| {r.get('histor_at_read') or r.get('note') or ''} | {revisions} |")
     return "\n".join(lines) + "\n"
 
 

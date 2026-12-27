@@ -73,7 +73,7 @@ ciclo informado entero; en SQLite y PostgreSQL. Con el código anterior a este c
 | `HISTOR_CRAWL_LIMIT` | `0` | dev: observar solo los primeros N endpoints |
 | `HISTOR_CRAWL_BATCH` | `400` | endpoints que se observan, escanean y guardan juntos; un reinicio pierde como máximo un lote, y el panel muestra el progreso a medida que se guardan los lotes |
 | `HISTOR_OPT_OUT` | vacío | hosts o prefijos de URL excluidos a petición, más `opt-out.txt` en el volumen de datos |
-| `HISTOR_CHECK_RATE_PER_MIN` / `_SCAN_RATE_PER_HOUR` | `30` / `20` | por dirección de cliente |
+| `HISTOR_CHECK_RATE_PER_MIN` / `_SCAN_RATE_PER_HOUR` | `120` / `20` | por dirección de cliente |
 | `HISTOR_TRUSTED_PROXIES` | `127.0.0.1,::1` | el archivo compose añade `172.16.0.0/12`: el proxy de Docker se conecta desde la puerta de enlace del bridge |
 | `HISTOR_PQC` | `0` | `1`: firmas de federación híbridas Ed25519 + ML-DSA-65 |
 | `HISTOR_RECEIPT_ISSUERS` | vacío (cerrado) | `did:key` separados por comas cuyos anclajes de recibos de trabajo acepta el registro de recibos (`/api/v1/receipts/*`). El DID de un hub se toma del `issuer` de cualquiera de sus recibos reales. Un emisor aún no listado recibe un rechazo reintentable, así que su hub mantiene el anclaje en cola hasta que lo añada. `docker-compose.yml` debe reenviarla, como cada variable que nombra |

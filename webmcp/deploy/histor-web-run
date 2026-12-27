@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# One run of the reader in its fence: gVisor, no capabilities, read-only root, no key, public internet only.
+# usage: histor-web-run weblog.read|weblog.discover [options]
+set -euo pipefail
+/usr/local/sbin/histor-web-firewall
+IMAGE=${HISTOR_WEB_IMAGE:-histor-web-reader:0.1.1} DATA=${HISTOR_WEB_DATA:-/var/lib/histor-web-reader} OUT=${HISTOR_WEB_OUT:-/var/www/histor-web-readings} NAME=histor-web-${1##*.}
+# Docker's own resolver (127.0.0.11) is not reachable from gVisor, so the container gets public ones.
+printf 'nameserver 1.1.1.1\nnameserver 9.9.9.9\noptions timeout:3 attempts:2\n' > /run/histor-web-resolv.conf
+docker rm -f "$NAME" >/dev/null 2>&1 || true
+exec docker run --rm --init --name "$NAME" --runtime runsc --network histor-web-read --cpus "${HISTOR_WEB_CPUS:-2}" --cpu-shares 128 \
+  --memory 3000m --memory-swap 3000m --pids-limit 1500 --cap-drop ALL --security-opt no-new-privileges --read-only \
+  --tmpfs /tmp:size=1000m,mode=1777 -v /run/histor-web-resolv.conf:/etc/resolv.conf:ro \
+  -v "$DATA/state:/state" -v "$OUT:/out" "$IMAGE" "$@"

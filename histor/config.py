@@ -318,7 +318,7 @@ def load_settings() -> Settings:
         trusted_proxies=tuple(
             p.strip() for p in os.environ.get("HISTOR_TRUSTED_PROXIES", "127.0.0.1,::1").split(",") if p.strip()
         ),
-        check_rate_per_min=_int("HISTOR_CHECK_RATE_PER_MIN", 30, minimum=1),
+        check_rate_per_min=_int("HISTOR_CHECK_RATE_PER_MIN", 120, minimum=1),
         check_scan_rate_per_hour=_int("HISTOR_CHECK_SCAN_RATE_PER_HOUR", 20, minimum=0),
         allow_private_targets=_truthy("HISTOR_ALLOW_PRIVATE_TARGETS", "0"),
         # Optional meaning-based classifier (OpenRouter). Off by default; a Chinese model reads

@@ -1,8 +1,10 @@
 """Synthetic boundary checks; no third-party code, Docker or external network."""
 
 import importlib.util
+import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -338,6 +340,42 @@ def test_valid_legacy_errors_without_id_still_initialize_in_same_session(code):
     assert [msg["method"] for msg in sent] == ["server/discover", "initialize"]
 
 
+def _observer_pages(monkeypatch, pages, *, repeat=False):
+    """Synthetic server: request *n* of tools/list gets ``pages[n]`` and a fresh cursor until the last page."""
+    def handler(rid, method, params, wait):
+        if method == "server/discover":
+            return _discover_result()
+        at = rid - 2
+        more = at + 1 < len(pages)
+        return {"result": {"resultType": "complete", "tools": pages[at],
+                           **({"nextCursor": "same" if repeat else f"c{at + 1}"} if more else {})}}
+    return _protocol_fixture(monkeypatch, handler)
+
+
+def test_observer_reads_a_long_list_paged_small(monkeypatch):
+    # 70 pages of one tool: more than the 64 pages that used to end in "too-many-pages".
+    pages = [[{"name": f"t{n}", "inputSchema": {"type": "object"}}] for n in range(70)]
+    calls, _ = _observer_pages(monkeypatch, pages)
+    result = obs.talk(None, obs.time.monotonic())
+    assert result["status"] == "ok" and [t["name"] for t in result["tools"]] == [f"t{n}" for n in range(70)]
+    assert [call[2].get("cursor") for call in calls[1:4]] == [None, "c1", "c2"]
+
+
+def test_observer_gives_empty_pages_a_budget_of_their_own(monkeypatch):
+    calls, _ = _observer_pages(monkeypatch, [[] for _ in range(30)])
+    result = obs.talk(None, obs.time.monotonic())
+    assert result["status"] == "too-many-pages" and "tools" not in result and "without tools" in result["detail"]
+    assert [call[1] for call in calls].count("tools/list") == 21
+
+
+def test_observer_refuses_a_cursor_that_comes_back(monkeypatch):
+    pages = [[{"name": f"t{n}", "inputSchema": {"type": "object"}}] for n in range(5)]
+    calls, _ = _observer_pages(monkeypatch, pages, repeat=True)
+    result = obs.talk(None, obs.time.monotonic())
+    assert result["status"] == "protocol" and "tools" not in result and "invalid pagination cursor" in result["detail"]
+    assert [call[1] for call in calls].count("tools/list") == 2
+
+
 @pytest.mark.parametrize("cursor", [False, 0, [], {}, "", 1, ["next"]])
 def test_invalid_observer_cursor_never_marks_listing_complete(monkeypatch, cursor):
     def handler(rid, method, params, wait):
@@ -453,8 +491,11 @@ def test_only_listed_pins_reach_pip(pins, registry):
 def test_the_mcp_1x_pin_goes_to_pip_next_to_the_package(tmp_path, monkeypatch):
     assert obs.check_config([], [], ["mcp<2"], "pypi")[2] == ["mcp<2"]
     seen = []
+    verified_id = "a" * 64
+    monkeypatch.setattr(obs, "verified_fetch_network", lambda: verified_id)
     monkeypatch.setattr(obs, "docker", lambda *a, **k: seen.append(a) or SimpleNamespace(returncode=0, stderr="", stdout=""))
     obs.install("pypi", "model-radar-mcp", "0.12.0", tmp_path, "r1", ["mcp<2"])
+    assert seen[0][seen[0].index("--network") + 1] == verified_id
     cmd = seen[0]
     assert cmd[-2:] == ("model-radar-mcp==0.12.0", "mcp<2") and "--only-binary=:all:" in cmd
 
@@ -1242,3 +1283,19 @@ def test_a_version_list_of_legacy_revisions_only_means_a_legacy_server(shape):
 ])
 def test_legacy_only_is_every_revision_before_the_first_modern_one(versions, expected):
     assert obs.legacy_only(versions) is expected
+
+
+@pytest.mark.parametrize("age, live, mode, accepted", [
+    (5, "a", 0o644, True), (66, "a", 0o644, False),
+    (5, "b", 0o644, False), (5, "a", 0o664, False),
+])
+def test_install_requires_current_root_verified_docker_network(age, live, mode, accepted, tmp_path, monkeypatch):
+    marker = {"policyVersion": 1, "verifiedAt": time.time() - age, "networkId": "a" * 64}
+    monkeypatch.setattr(obs, "FETCH_FIREWALL_MARKER", SimpleNamespace(
+        read_text=lambda: json.dumps(marker), stat=lambda: SimpleNamespace(st_uid=0, st_mode=mode)))
+    monkeypatch.setattr(obs, "docker", lambda *a, **k: SimpleNamespace(returncode=0, stdout=live * 64))
+    if accepted:
+        assert obs.verified_fetch_network() == marker["networkId"]
+    else:
+        with pytest.raises(obs.FetchIsolationUnavailable):
+            obs.install("pypi", "fixture", "1", tmp_path, "fixture")

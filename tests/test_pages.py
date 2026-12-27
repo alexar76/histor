@@ -328,3 +328,85 @@ def test_the_statistics_page_is_served_whole_with_its_json_and_is_in_the_sitemap
     data = json.loads(re.findall(r'<script type="application/ld\+json">(.*?)</script>', r.text, flags=re.S)[-1])
     assert data["@type"] == "Dataset" and data["dateModified"] == doc["generatedAt"]
     assert "/mcp-statistics</loc>" in client.get("/sitemap-site.xml").text
+
+
+# ── numbers that were not what the page said they were (audit of 2026-12-25) ──────────────────
+
+
+def _at(monkeypatch, stamp: str) -> None:
+    """Make the app's wall clock read `stamp` (the crawler's clock is the world's own)."""
+    import histor.app as app_module
+    from datetime import UTC, datetime
+
+    frozen = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return frozen if tz else frozen.replace(tzinfo=None)
+
+    monkeypatch.setattr(app_module, "datetime", _Clock)
+
+
+def test_a_week_read_while_it_ran_is_counted_again_once_it_is_over(site, monkeypatch):
+    """The unfinished and the finished week shared one cache entry, and the age test used the
+    asker's TTL: read on Sunday afternoon, the partial numbers were served after midnight as
+    the finished week for up to 24 hours, and nothing was kept."""
+    client, world, _targets, _digest = site
+    store = world["services"].store
+    _at(monkeypatch, "2026-11-29T14:00:00Z")                      # Sunday of 2026-W48
+    running = client.get("/api/v1/weekly/2026-W48").json()
+    assert running["complete"] is False
+    assert store.get_meta("weekly.numbers/2:2026-W48") is None
+    # More happens before the week ends: here, the records of the week change under the cache.
+    with store.db.transaction() as tx:
+        tx.execute("DELETE FROM changes")
+    _at(monkeypatch, "2026-11-30T00:05:00Z")                      # Monday, five minutes into W49
+    finished = client.get("/api/v1/weekly/2026-W48").json()
+    assert finished["complete"] is True
+    assert finished["changes"] == 0, "the numbers cached while the week ran were served as final"
+    assert running["changes"] == 1
+    kept = store.get_meta("weekly.numbers/2:2026-W48")
+    assert kept and json.loads(kept)["changes"] == 0
+
+
+def test_the_registry_figures_do_not_count_histors_own_list():
+    """On 2026-12-25 the page said the official registry lists 134,587 servers in 145,558
+    entries; 30,471 of those entries were HISTOR's own list of servers the registry does not
+    carry, and 30,424 of the 67,004 "registry packages" were from it."""
+    from histor.subject import REGISTRY_CURATED, REGISTRY_OFFICIAL
+
+    def entry(name, endpoint, registry, **kw):
+        return {**_entry(name, endpoint, **kw), "registry": registry}
+
+    rows = [entry("io.a/x", "https://a.example/mcp", REGISTRY_OFFICIAL, tools=3, recent=1, ever=1),
+            entry("io.a/x", "npm:a-x", REGISTRY_OFFICIAL, transport="stdio", tools=7),
+            entry("io.b/y", "npm:b-y", REGISTRY_OFFICIAL, transport="stdio", tools=9, ever=1)]
+    rows += [entry(f"histor/pkg-{i}", f"npm:pkg-{i}", REGISTRY_CURATED, transport="stdio", tools=40, recent=1, ever=1)
+             for i in range(20)]
+    rows += [entry("histor/remote-1", "https://elsewhere.example/mcp", REGISTRY_CURATED, tools=50)]
+    s = pages.survey(rows, "2026-12-25T12:00:00Z")
+    assert s["registry"] == {"servers": 2, "entries": 3}
+    assert s["remote"]["entries"] == 1 and s["remote"]["medianTools"] == 3
+    assert s["packages"]["entries"] == 2 and s["packages"]["medianTools"] == 7
+    assert s["packages"]["readForAMonth"] == {"servers": 2, "changedInLast30Days": 0, "changedSinceFirstReading": 1}
+    outside = s["outsideRegistry"]
+    assert (outside["entries"], outside["packageEntries"], outside["remoteEntries"]) == (21, 20, 1)
+    assert outside["readForAMonth"]["changedInLast30Days"] == 20
+    page = pages.statistics_page(s, [])
+    assert "The official MCP registry lists 2 servers." in page.html
+    assert "2 server names in the official registry, with 3 entries" in page.html
+    assert "HISTOR also reads 21 entries from its own list of servers the registry does not carry" in page.html
+    assert "(20 npm and PyPI packages, 1 remote endpoints)" in page.html
+    assert "none of them is in a figure on this page" in page.html
+    assert page.description.startswith("2 MCP servers in the official registry.")
+    # A log with nothing of its own list says nothing about one.
+    only = pages.survey(rows[:3], "2026-12-25T12:00:00Z")
+    assert only["outsideRegistry"]["entries"] == 0
+    assert "its own list" not in pages.statistics_page(only, []).html
+
+
+def test_the_store_says_which_registry_an_entry_is_from(site):
+    _client, world, _targets, _digest = site
+    rows = world["services"].store.survey_rows("2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z")
+    assert rows and all("registry" in dict(r) for r in rows)

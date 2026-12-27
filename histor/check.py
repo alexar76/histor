@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 from awr import SigningKey
 
-from histor import lineage_view, signed_revisions
+from histor import lineage_view, pinned_run, signed_revisions
 from histor.declared import public as declared_public
 from histor.logbook import sign_document, utcnow
 from histor.lookalike import default_index
@@ -166,6 +166,11 @@ NOTE_PAYCRAWL_NEVER = (
     " HISTOR does not read this endpoint: its site charges crawlers for each read, and HISTOR does not pay for "
     "reads, so HISTOR has no independent record of its tools."
 )
+# A package whose fresh install does not start, read with a dependency held back (histor.pinned_run).
+NOTE_PINNED_RUN = (
+    " A fresh install of this package does not start (lastStatus {status}); HISTOR read its tools with {pins} "
+    "(observed.pins). That reading is kept beside the log, not in it."
+)
 NOTE_LAST_FAILED = (
     " HISTOR's latest attempt at this endpoint produced no tool set ({status}); the comparison is with its "
     "last successful observation."
@@ -252,6 +257,10 @@ class Checker:
                 raise CheckError("toolSetDigest must be an MTL/1 tool-set digest (sha256-<base64>)")
             client_digest = body["toolSetDigest"]
 
+        previous_digest = body.get("previousToolSetDigest")
+        if previous_digest is not None and (not isinstance(previous_digest, str) or not SRI.fullmatch(previous_digest)):
+            raise CheckError("previousToolSetDigest must be an MTL/1 tool-set digest (sha256-<base64>)")
+
         candidates = self.store.targets_by(endpoint=endpoint) if endpoint else self.store.targets_by(name=name)
         target = next((t for t in candidates if not t["delisted"]), candidates[0] if candidates else None)
         predecessor: dict[str, Any] | None = None
@@ -262,6 +271,10 @@ class Checker:
             old = lineage_view.carried(target, predecessor, utcnow())
             from_predecessor = old is not None
             target = old or lineage_view.merged(target, predecessor)
+        pinned = pinned_run.reading(target) if target is not None else None
+        if target is not None and pinned:
+            target = {**target, "current_toolset": pinned["toolSetDigest"], "current_count": pinned["toolCount"],
+                      "last_ok": pinned["lastObserved"], "first_pinned": None, "unchanged_since": None}
 
         result: dict[str, Any] = {
             "type": CHECK_TYPE,
@@ -315,8 +328,9 @@ class Checker:
                         ("firstPinned", target["first_pinned"]),
                         ("unchangedSince", target["unchanged_since"]),
                         ("lastObserved", target["last_ok"]),
-                        ("observations", target["ok_observations"] if not from_predecessor else None),
-                        ("changes", target["changes"]),
+                        ("observations", target["ok_observations"] if not from_predecessor and not pinned else None),
+                        ("changes", target["changes"] if not pinned else None),
+                        ("pins", pinned["pins"] if pinned else None),
                         ("log", "predecessor" if from_predecessor else None),
                     ) if v is not None
                 }
@@ -325,7 +339,7 @@ class Checker:
             other_revision = handshake_reading if other_revision_public(handshake_reading) else None
             if other_revision:
                 result["otherRevision"] = other_revision_public(other_revision)
-            if not target["current_subject"] and not from_predecessor:
+            if not target["current_subject"] and not from_predecessor and not pinned:
                 state = "not-observed"
             elif digest_error:
                 state = "undigestible"
@@ -446,6 +460,8 @@ class Checker:
                 note += NOTE_DELISTED.format(day=str(target["last_listed"] or "")[:10])
             if left_alone:
                 note += left_alone[1].format(day=str(target["last_ok"] or "")[:10])
+            elif pinned:
+                note += NOTE_PINNED_RUN.format(status=target["last_status"], pins=", ".join(pinned["pins"]))
             elif target["last_status"] and target["last_status"] != "ok":
                 note += NOTE_LAST_FAILED.format(status=target["last_status"])
         result["note"] = note
@@ -458,6 +474,11 @@ class Checker:
         sth = self.store.latest_sth()
         if sth:
             result["log"] = {"treeSize": sth["treeSize"], "rootHash": sth["rootHash"], "timestamp": sth["timestamp"]}
+            if target is not None and previous_digest and client_digest and previous_digest != client_digest:
+                result["query"]["previousToolSetDigest"] = previous_digest
+                change_id = self.store.published_change_id(target["id"], previous_digest, client_digest, sth["treeSize"])
+                if change_id is not None:
+                    result["changeEvidence"] = {"changeId": change_id}
         return sign_document(self.key, result)
 
     def _classifier(self, client_digest: str | None, target: dict[str, Any] | None,

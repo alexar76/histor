@@ -1863,6 +1863,12 @@ class Crawler:
                 update["first_pinned"] = p.observed_at
             if new_subject:
                 update["unchanged_since"] = p.observed_at
+                if subject.tool_set_digest is None:
+                    # A set with no digest (MTL-NUM-001) is not scanned, so the counts on the
+                    # record are the previous set's: the server kept "2 blocking matches", or
+                    # "none", for definitions nobody matched. Unknown is what is true, as in
+                    # the branch above for a set that fails MTL-SUBJ.
+                    update.update(block_matches=None, advise_matches=None, record_matches=None, scan_sets=None)
             self._update_target(tx, t.id, update)
             if in_tx is not None:
                 in_tx(tx)

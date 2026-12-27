@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Integrate HISTOR into your catalog or CI</title>
+  <meta name="description" content="Compare MCP catalog observations with HISTOR, or use WARDEN to review changes to MCP tool definitions in CI. Start with two public examples."/>
+  <link rel="canonical" href="https://histor.modelmarket.dev/integrations"/>
+  <meta property="og:type" content="website"/>
+  <meta property="og:title" content="Integrate HISTOR into your catalog or CI"/>
+  <meta property="og:description" content="Set up a daily catalog comparison or review changes to MCP tool definitions in WARDEN CI."/>
+  <meta property="og:url" content="https://histor.modelmarket.dev/integrations"/>
+  <meta property="og:image" content="https://histor.modelmarket.dev/assets/og.png"/>
+  <meta name="theme-color" content="#05080d"/>
+  <link rel="stylesheet" href="/assets/fonts/fonts.css"/>
+  <link rel="stylesheet" href="/assets/histor.css"/>
+  <style>
+    .guide { max-width: 860px; padding-block: 48px 56px; }
+    .guide h1 { font-size: clamp(34px, 5.2vw, 58px); margin-block: 24px 12px; }
+    .guide > section { margin-top: 40px; scroll-margin-top: 16px; }
+    .guide .card { padding: clamp(18px, 4vw, 32px); }
+    .guide .card p { font-size: inherit; margin: 0 0 12px; }
+    .guide .card li + li { margin-top: 8px; }
+    .guide ol { padding-left: 24px; }
+    .guide pre { margin-block: 12px 18px; }
+    .guide .cta { margin-bottom: 0; }
+    #formguide-retest { margin: 18px 0; }
+    .guide .histor-retest-window { color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<div class="sky" aria-hidden="true"></div>
+<main class="wrap guide">
+  <header>
+    <a class="brand" href="/"><span class="pip" aria-hidden="true"></span>HISTOR</a>
+    <h1>Integrate HISTOR into your catalog or CI</h1>
+    <p class="lede">Compare what your MCP catalog saw with a second observer, or see what changed since your team reviewed an MCP server.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="#catalog">Compare catalog observations</a>
+      <a class="btn btn-ghost" href="#ci">Review changes in WARDEN CI</a>
+      <a class="btn btn-ghost" href="#retest">Try a retest checklist</a>
+    </div>
+  </header>
+
+  <section class="card" id="catalog" aria-labelledby="catalog-heading">
+    <h2 id="catalog-heading">Compare catalog observations with HISTOR</h2>
+    <p>mcpwatch publishes its own observations. HISTOR compares a share of that feed each day and publishes the results, including differences and reads it could not compare.</p>
+    <p>The 25 December 2026 report covers 874 rows. It records 739 matches at the time of the peer read, two matches at a nearby time or another protocol revision, four differences, and 129 rows without comparable observations. Read it with <code>curl</code> and <code>jq</code>.</p>
+    <pre><code>curl -fsS --max-time 20 \
+  https://histor.modelmarket.dev/datasets/peers/mcpwatch/2026-12-25/list.report.json \
+  | jq '{rows_in, counts}'</code></pre>
+    <h3>Start with a small set of public servers</h3>
+    <ol>
+      <li>Publish observations over HTTPS as JSON, JSON Lines or CSV. Each read includes the registry <code>name</code>, public <code>endpoint</code>, MTL/1 tool-set <code>digest</code> and RFC 3339 <code>read_at</code>. Include <code>protocol_version</code> when you have it.</li>
+      <li>Send the feed URL for a daily comparison. If you only need HISTOR's observations for a large catalog, download the <a href="/datasets/baseline/">daily baseline</a> and compare locally.</li>
+      <li>Show the result and observation date in your catalog, with a link to the comparison. A match means the observers saw the same definitions. Keep rows without comparable observations visible.</li>
+    </ol>
+    <p><a href="https://dev.to/anardimontlv/we-let-an-independent-index-check-our-mcp-tool-data-every-day-heres-how-it-went-24g8">mcpwatch’s account</a> ·
+      <a href="https://www.mcpwatch.io/digests.jsonl">mcpwatch’s source feed</a> ·
+      <a href="/datasets/peers/mcpwatch/latest/">Latest comparison</a> ·
+      <a href="https://github.com/alexar76/histor/blob/main/docs/cross-check.md#adding-an-observer">Feed format and comparison rules</a></p>
+  </section>
+
+  <section class="card" id="retest" aria-labelledby="retest-heading">
+    <h2 id="retest-heading">Try a retest checklist</h2>
+    <p>Between 04:37 and 11:07 UTC on 26 December 2026, HISTOR observed two changes at Formguide. The output schema description for <code>get_frontier</code> changed, and the server sent different instructions. Both observations reported version <code>1.0.0</code>.</p>
+    <div id="formguide-retest"></div>
+    <noscript><p>Enable JavaScript to generate the checklist, or open the recorded change below.</p></noscript>
+    <p class="muted">The checklist compares the two observations. The timeline shows when HISTOR saw each change.</p>
+    <p><a href="/api/v1/changes/1049608/evidence">Formguide change evidence</a> ·
+      <a href="/assets/histor-retest.js">Retest button module source</a></p>
+    <details>
+      <summary>Embed on an installed-tools list</summary>
+      <p>Save the module next to your page script. Pass the observation times when you have them, especially if a server returned to a tool set you reviewed earlier. If your Content Security Policy restricts requests, allow <code>https://histor.modelmarket.dev</code> in <code>connect-src</code>.</p>
+      <pre><code>&lt;div id="formguide-retest"&gt;&lt;/div&gt;
+&lt;script type="module" src="./retest.js"&gt;&lt;/script&gt;</code></pre>
+      <pre><code>import { mountRetestButton } from './histor-retest.js';
+
+mountRetestButton(document.getElementById('formguide-retest'), {
+  endpoint: 'https://formguide.dev/mcp',
+  previousToolSetDigest: 'sha256-CsZp6zHnofJjN4YQSpYe259dpLLfpD+j4YG1v1mgGSE=',
+  toolSetDigest: 'sha256-yHm6glfKR/gkONT2BLuv3flyIqnlJVEsPuxaCcQRuPY=',
+  beforeAt: '2026-12-26T04:37:03Z',
+  afterAt: '2026-12-26T11:07:49Z',
+  tools: ['get_frontier'],
+});</code></pre>
+    </details>
+  </section>
+
+  <section class="card" id="ci" aria-labelledby="ci-heading">
+    <h2 id="ci-heading">Review changes in WARDEN CI</h2>
+    <p>Use <a href="#retest">the recorded Formguide change</a> to see what a drift report looks like in CI. Read the exact diff with <code>curl</code> and <code>jq</code>.</p>
+    <pre><code>curl -fsS --max-time 20 https://histor.modelmarket.dev/api/v1/changes/1049608 \
+  | jq '.summary.modified[] | select(.tool == "get_frontier") | .fields.outputSchema[]'</code></pre>
+    <p>We replayed both archived tool lists in our own CI test using WARDEN built from source. WARDEN accepted the reviewed snapshot. With the changed snapshot it reported <code>TOOL_DEF_DRIFT</code> and linked to the HISTOR evidence in the job summary. The link in the job summary requires WARDEN 0.44.0 or a build containing that change.</p>
+    <h3>Try it with a configuration your team controls</h3>
+    <ol>
+      <li>Review a tool list and save it in <code>warden.lock.json</code> using WARDEN’s lock workflow.</li>
+      <li>Run WARDEN in a separate CI job and review the job summary. The <code>histor: 'true'</code> action input asks HISTOR to compare tool-set digests for a public endpoint or registry package. Leave <code>launch-stdio</code> disabled for untrusted pull requests.</li>
+      <li>Review the diff when the definitions change. The lock represents your team’s approval. Update it after your team accepts the change.</li>
+    </ol>
+    <p><a href="/api/v1/changes/1049608/evidence">Formguide change evidence</a> ·
+      <a href="/s/f167b258a178ca2f">Formguide observations</a> ·
+      <a href="https://github.com/alexar76/warden/blob/main/docs/scan.md#github-action">WARDEN CI setup</a></p>
+    <h3>Get a retest checklist through the API</h3>
+    <p>Give HISTOR the public tools each workflow uses. The upgrade brief lists affected tools and what to retest against the recorded change. Use local IDs to map the answer back to your workflows.</p>
+    <pre><code>curl -fsS --max-time 20 https://histor.modelmarket.dev/api/v1/changes/1049608/upgrade-brief \
+  -H 'Content-Type: application/json' \
+  --data '{"workflows":[{"id":"workflow-1","tools":["get_frontier"]}]}' \
+  | jq '.dependencies[0].workflows'</code></pre>
+  </section>
+
+  <section class="card" id="pilot" aria-labelledby="pilot-heading">
+    <h2 id="pilot-heading">Try it with your team</h2>
+    <p>Start with one catalog feed or one CI job. Tell us where you want the comparison to appear and which public servers you want to cover.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="mailto:qwezzy721@gmail.com?subject=HISTOR%20integration%20pilot">Email about an integration</a>
+      <a class="btn btn-ghost" href="/check">Check a tool set</a>
+    </div>
+  </section>
+</main>
+<script type="module" src="/assets/retest-demo.js"></script>
+</body>
+</html>

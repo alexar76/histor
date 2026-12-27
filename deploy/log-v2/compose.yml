@@ -2,7 +2,9 @@ name: histor-log-v2
 services:
   db:
     image: ${POSTGRES_IMAGE:?set POSTGRES_IMAGE}
-    command: [postgres, -c, wal_level=replica, -c, max_wal_senders=4, -c, max_replication_slots=2, -c, max_slot_wal_keep_size=2GB, -c, wal_sender_timeout=15s]
+    # 60 s since 2026-12-24 (owner: «Да, поднять»), 15 s before: the standby's host stalls for 20-34 s at night, and
+    # at 15 s each stall ended the stream (30 reconnects on 24 December), so heads waited for the reconnect as well.
+    command: [postgres, -c, wal_level=replica, -c, max_wal_senders=4, -c, max_replication_slots=2, -c, max_slot_wal_keep_size=2GB, -c, wal_sender_timeout=60s]
     environment:
       POSTGRES_DB: histor
       POSTGRES_USER: histor

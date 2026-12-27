@@ -2,7 +2,7 @@ import hashlib
 import json
 import urllib.request
 
-LOG = "https://histor.modelmarket.dev/api/v1/log"
+LOG = "https://logs.modelmarket.dev/log/v1/api/v1/log"
 SIZE, ROOT = 4419348, "c009af3b01769517710fb97a4b1e5eb2de29c66b1e0ab71e0aac7fd7f5780cca"
 
 def get(path):

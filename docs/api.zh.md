@@ -134,7 +134,7 @@ Content-Type: application/json
 定义；您发送的工具集是服务器在握手之后提供给 HISTOR 的那一份。日志中保存的是 2026-07-28 的读取
 （`observed`）；握手之后的读取保存在日志之外，只要两份列表不同，就会出现在 `otherRevision`
 （`protocolVersion`、`toolSetDigest`、`toolCount`、`readAt`、`besideToolSetDigest`）中。应答像树头一样签名（`type` 为 `histor.check/v1`）。如果该工具集从未
-被扫描过，而您的地址仍有扫描预算，WARDEN 边车会当场扫描它。限制：每个地址每分钟 30 次检查、每小时
+被扫描过，而您的地址仍有扫描预算，WARDEN 边车会当场扫描它。限制：每个地址每分钟 120 次检查、每小时
 20 次新扫描；超过 2 MiB 的请求体会被拒绝。使用 `contribute` 时，除了该摘要当天的计数之外，不存储
 任何内容。
 
@@ -144,7 +144,7 @@ Content-Type: application/json
 任何内容（不计入贡献，也不计入未列出主机），与上述限制共用额度，并带有 `Cache-Control: no-store`。
 未指明服务器的浏览器会被重定向到 `/check` 表单；其他客户端收到 400，并说明应发送什么。
 
-对于 stdio 服务器（由你的客户端启动的 npm 或 PyPI 软件包），用 `package`——`npm:<名称>` 或 `pypi:<名称>`——代替 `endpoint`；PyPI 名称会替你规范化。`target.packageVersion` 是 HISTOR 在其[软件包沙箱](operations.zh.md#软件包沙箱)中最近观察到的版本。软件包名称永远不会被计为未知主机。 对软件包还有两项应答。`packageLookalike`（`of`、`weekly`、`how`、`ownWeekly`）：对任何被询问的软件包（无论是否已收录），当某个热门软件包的下载量至少高出 100 倍时，指出此名称模仿的那个热门软件包——相差一个字符、在另一个 scope 下同名，或仅分隔符不同；`mcp-server` 这类通用名称不属于任何人。`target.packageSignals` 是注册表对 HISTOR 所观察版本的说明：`provenance`（经证明的 CI 构建）、`publisher`（从不包含邮箱）、`installScripts`，以及 `flags`——相对上一个观察到的版本发生了什么变化：`provenance-lost`、`publisher-changed`、`install-scripts-added`、`new-dependencies`，这些是发布令牌被盗的典型迹象。
+对于 stdio 服务器（由你的客户端启动的 npm 或 PyPI 软件包），用 `package`——`npm:<名称>` 或 `pypi:<名称>`——代替 `endpoint`；PyPI 名称会替你规范化。`target.packageVersion` 是 HISTOR 在其[软件包沙箱](operations.zh.md#软件包沙箱)中最近观察到的版本。`observed.pins`（`["mcp<2"]`）表示该软件包在全新安装后无法启动，因为它是为 MCP SDK 第 1 版编写的，HISTOR 使用旧版本读取了它的工具；该读取保存在日志旁边而不在日志中，因此没有 `firstPinned`、`unchangedSince` 和 `changes`，`lastStatus` 仍为 `exited`。软件包名称永远不会被计为未知主机。 对软件包还有两项应答。`packageLookalike`（`of`、`weekly`、`how`、`ownWeekly`）：对任何被询问的软件包（无论是否已收录），当某个热门软件包的下载量至少高出 100 倍时，指出此名称模仿的那个热门软件包——相差一个字符、在另一个 scope 下同名，或仅分隔符不同；`mcp-server` 这类通用名称不属于任何人。`target.packageSignals` 是注册表对 HISTOR 所观察版本的说明：`provenance`（经证明的 CI 构建）、`publisher`（从不包含邮箱）、`installScripts`，以及 `flags`——相对上一个观察到的版本发生了什么变化：`provenance-lost`、`publisher-changed`、`install-scripts-added`、`new-dependencies`，这些是发布令牌被盗的典型迹象。
 
 当你发送的工具集是服务器发布者声明的工具集时（见下一节），会出现 `declared`：`toolSetDigest`、`toolCount`、`when`（发布者的条件，用其原话）、`source`——`registry` 表示在注册表条目本身中，`url` 表示在条目指向的声明文件中（此时还有 `url`）——、`registryVersion`、`firstDeclared`、`lastDeclared`。`match` 仍然表示 HISTOR 观测到的情况：HISTOR 从未见过的已声明工具集仍为 `different`，HISTOR 完全没有工具集时为 `not-observed`，说明中会补充发布者声明了它以及在哪里声明。
 
@@ -200,6 +200,34 @@ npx -y @aimarket/warden declare --when "runner 1.4, macOS" --out mcp-tool-sets.j
 - `lastRun.registryEndpoints` 统计同一次抓取中该注册表的远程端点条目数。
 - `targets.listed` 统计当前索引中来自各来源的所有条目，包括远程端点和软件包。它等于同一时刻无筛选条件的 `/api/v1/servers` 返回的 `total`。
 - `targets.pinned` 统计当前索引中已固定工具集的条目。
+
+## 已签名的恶意包列表（离线）
+
+`/datasets/malware/warden-malware-list.gz` 收录两个公开来源记录为恶意的 npm 和 PyPI 包，每小时重新生成，文件头用日志密钥签名（`warden.malware-list/v1`）。客户端下载整个文件，在自己的机器上查找包名，因此 HISTOR 不会知道它运行哪些包。
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 340}}}%%
+flowchart TD
+  A["OpenSSF malicious-packages<br/>npm 和 PyPI 记录"] --> J["每小时：只保留名称、<br/>版本和编号"]
+  B["OpenSourceMalware.com<br/>报告，经由 Vulnesis"] --> J
+  J --> G["一个 gzip 文件，用日志密钥签名"]
+  G --> W["WARDEN 0.45.0 及以后版本，<br/>最多每 6 小时一次"]
+  G --> Y["你自己的脚本"]
+  W --> R["在客户端的机器上<br/>查找软件包"]
+  Y --> R
+```
+
+```bash
+curl -sO https://histor.modelmarket.dev/datasets/malware/warden-malware-list.gz
+gunzip -c warden-malware-list.gz | awk -F'\t' '$1 == "pypi" && $2 == "zotero-mcp-server"'
+```
+
+- 第一行是 JSON 文件头：日期、包的数量、每个来源的提交和日期，以及该行之后全部内容的大小和 SHA-256。Ed25519 签名覆盖 RFC 8785 形式的文件头；密钥在 `/api/v1/issuer`。同目录的 `warden-malware-list.json` 只包含文件头。
+- 其余各行以制表符分隔：生态系统、包名、来源（`ossf` 或 `osm`）、版本、版本范围、编号。`*` 表示所有版本，`-` 表示空字段。
+- HISTOR 不添加自己的判断。签名只说明两个来源在文件头所列提交时的内容。WARDEN 拦截 `ossf` 匹配，对 `osm` 匹配只作提示。
+- 不在列表中的包并不因此就是安全的。
+
+页面、格式与局限：<https://histor.modelmarket.dev/datasets/malware/>。
 
 ## 联邦（AIMarket Hub）
 

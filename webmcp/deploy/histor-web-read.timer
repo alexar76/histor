@@ -1,0 +1,7 @@
+[Unit]
+Description=HISTOR for the web: daily reading, 01:00 UTC
+[Timer]
+OnCalendar=*-*-* 01:00:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target

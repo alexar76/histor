@@ -75,6 +75,10 @@ def backup_roots(prefix: Path = Path('/')) -> list[Path]:
         'etc/letsencrypt/ssl-dhparams.pem',
         'etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh',
         'var/lib/histor-datasets', 'var/lib/histor-witness',
+        # HISTOR for the web (webmcp/): its key, entries, tool sets and daily readings. The entries file is replaced as a
+        # whole before the head marker is written, so a copy taken in between is still a log its key has signed.
+        'var/lib/histor-web/book', 'opt/histor-web', 'etc/histor-web.env',
+        'etc/nginx/snippets/histor-web.conf', 'etc/nginx/snippets/histor-web-headers.conf',
         'usr/local/sbin/histor-offhost-backup', 'usr/local/sbin/histor-borg',
     ]
     selected = {prefix / path for path in relative if (prefix / path).exists() or (prefix / path).is_symlink()}

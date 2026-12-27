@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from xml.sax.saxutils import escape as xml_escape
 
 from histor.signed_declaration import PASSED
+from histor.subject import REGISTRY_CURATED
 
 NAMESPACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 WEEK = re.compile(r"(\d{4})-W(\d{2})")
@@ -389,14 +390,26 @@ def _group(rows: list[dict[str, Any]]) -> dict[str, Any]:
 def survey(rows: list[dict[str, Any]], generated_at: str) -> dict[str, Any]:
     """``Store.survey_rows`` counted: remote endpoints and packages apart, because they fail and change for
     different reasons, and remote endpoints without the few hosts that serve thousands from one catalogue."""
-    remote = [(urlsplit(r["endpoint"]).hostname or "?", r) for r in rows if r["transport"] != "stdio"]
+    # The targets table also holds HISTOR's own list of servers the registry does not carry
+    # (histor/curated.json, 40,082 entries, nearly all npm and PyPI packages). They were counted
+    # into every figure here: on 2026-12-25 the page said the official registry lists 134,587
+    # servers in 145,558 entries, and 30,471 of those entries were from the list, not the registry
+    # (115,087 were the registry's); the packages group was 67,004 entries, 30,424 of them ours.
+    # The registry, remote and packages figures are the registry's; the list is a group of its own.
+    listed = [r for r in rows if r.get("registry") != REGISTRY_CURATED]
+    elsewhere = [r for r in rows if r.get("registry") == REGISTRY_CURATED]
+    remote = [(urlsplit(r["endpoint"]).hostname or "?", r) for r in listed if r["transport"] != "stdio"]
     large = {h: n for h, n in Counter(h for h, _r in remote).items() if n > LARGE_HOST}
     return {
         "type": "histor.mcp-statistics/v1", "generatedAt": generated_at,
-        "registry": {"servers": len({r["name"] for r in rows}), "entries": len(rows)},
+        "registry": {"servers": len({r["name"] for r in listed}), "entries": len(listed)},
         "remote": {**_group([r for h, r in remote if h not in large]),
                    "largeHosts": [{"host": h, "endpoints": n} for h, n in sorted(large.items(), key=lambda kv: (-kv[1], kv[0]))]},
-        "packages": _group([r for r in rows if r["transport"] == "stdio"]),
+        "packages": _group([r for r in listed if r["transport"] == "stdio"]),
+        # Read by HISTOR, in no figure above: servers and packages the official registry does not list.
+        "outsideRegistry": {**_group(elsewhere),
+                            "remoteEntries": sum(1 for r in elsewhere if r["transport"] != "stdio"),
+                            "packageEntries": sum(1 for r in elsewhere if r["transport"] == "stdio")},
         "license": "CC-BY-4.0", "observedSince": "2026-09-23",
     }
 
@@ -420,6 +433,7 @@ def statistics_page(s: dict[str, Any], weeks: list[tuple[str, dict[str, Any]]]) 
     """The questions people type into a search engine, each answered in its first sentence, then the tables."""
     at = datetime.strptime(s["generatedAt"], "%Y-%m-%dT%H:%M:%SZ")
     remote, packages, registry = s["remote"], s["packages"], s["registry"]
+    outside = s.get("outsideRegistry") or {"entries": 0, "packageEntries": 0, "remoteEntries": 0}
     tried = remote["entries"] - remote["lastReading"]["notTried"]
     ok, creds, robots, failed = (remote["lastReading"][k] for k in OUTCOMES[:4])
     month, pmonth = remote["readForAMonth"], packages["readForAMonth"]
@@ -438,7 +452,10 @@ def statistics_page(s: dict[str, Any], weeks: list[tuple[str, dict[str, Any]]]) 
            f"<p>{_n(registry['servers'])} server names in the official registry, with {_n(registry['entries'])} entries: a server can "
            f"list several addresses and packages. Hosts that serve more than {_n(LARGE_HOST)} endpoints each from one shared "
            f"catalogue are counted here and left out of the remote figures below ({_n(len(remote['largeHosts']))} hosts, "
-           f"{_n(sum(h['endpoints'] for h in remote['largeHosts']))} endpoints). Servers published only elsewhere are not included.</p>",
+           f"{_n(sum(h['endpoints'] for h in remote['largeHosts']))} endpoints). Servers published only elsewhere are not included"
+           + (f": HISTOR also reads {_n(outside['entries'])} entries from its own list of servers the registry does not carry "
+              f"({_n(outside['packageEntries'])} npm and PyPI packages, {_n(outside['remoteEntries'])} remote endpoints), "
+              "and none of them is in a figure on this page" if outside["entries"] else "") + ".</p>",
            '<h3 class="block-h">How many remote MCP servers answer?</h3>',
            f"<p>{_n(ok)} of {_n(tried)} ({_share(ok, tried)}) returned their tool list to an anonymous client at the last attempt. "
            "The rest are not all dead: most want credentials or keep crawlers out.</p>",

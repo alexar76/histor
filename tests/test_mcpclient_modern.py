@@ -499,25 +499,55 @@ def test_modern_error_in_sse_http_400_is_recognized_without_downgrade():
     assert obs.status == "protocol" and "-32021" in obs.detail and calls == ["server/discover"]
 
 
-@pytest.mark.parametrize("limit", ["bytes", "tools", "pages"])
+@pytest.mark.parametrize("limit", ["bytes", "tools", "empty-pages"])
 def test_modern_tool_set_limits_apply_across_all_pages(monkeypatch, limit):
     if limit == "bytes":
         monkeypatch.setattr(mcpclient, "MAX_SET_BYTES", 350)
     elif limit == "tools":
         monkeypatch.setattr(mcpclient, "MAX_TOOLS", 1)
     else:
-        monkeypatch.setattr(mcpclient, "MAX_PAGES", 2)
+        monkeypatch.setattr(mcpclient, "MAX_EMPTY_PAGES", 2)
 
     def handle(request):
         body = json.loads(request.content)
         if body["method"] == "server/discover":
             return discovery(body)
         cursor = int(body["params"].get("cursor", "0"))
-        return success(body, {"resultType": "complete", "tools": [tool(f"t{cursor}", "x" * 50)],
+        return success(body, {"resultType": "complete",
+                              "tools": [] if limit == "empty-pages" else [tool(f"t{cursor}", "x" * 50)],
                               "nextCursor": str(cursor + 1)})
 
     obs = observe(handle)
-    assert obs.status == ("partial" if limit == "pages" else "too-large") and obs.tools is None
+    assert obs.status == ("partial" if limit == "empty-pages" else "too-large") and obs.tools is None
+    if limit == "empty-pages":
+        assert "pages without tools" in obs.detail and obs.pages == 3
+
+
+def _paged(pages):
+    """A server that answers page *n* with ``pages[n]`` and ends the list after the last one."""
+    def handle(request):
+        body = json.loads(request.content)
+        if body["method"] == "server/discover":
+            return discovery(body)
+        at = int(body["params"].get("cursor", "0"))
+        return success(body, {"resultType": "complete", "tools": pages[at],
+                              **({"nextCursor": str(at + 1)} if at + 1 < len(pages) else {})})
+    return handle
+
+
+def test_a_long_list_paged_small_is_read_to_its_end():
+    # 60 pages of one tool: more pages than the limit of 50 that used to leave such a server "partial" on every read.
+    obs = observe(_paged([[tool(f"t{n}")] for n in range(60)]))
+    assert obs.status == "ok" and [t["name"] for t in obs.tools] == [f"t{n}" for n in range(60)] and obs.pages == 60
+
+
+def test_empty_pages_have_a_budget_of_their_own():
+    # The page-limit row of modelcontextprotocol/python-sdk#3907: 25 non-empty pages pass, 21 empty ones do not.
+    assert observe(_paged([[tool(f"t{n}")] for n in range(25)])).status == "ok"
+    twenty = observe(_paged([[tool("first")], *[[] for _ in range(20)], [tool("last")]]))
+    assert twenty.status == "ok" and [t["name"] for t in twenty.tools] == ["first", "last"]
+    refused = observe(_paged([[] for _ in range(30)]))
+    assert refused.status == "partial" and refused.tools is None and refused.pages == 21
 
 
 def test_modern_pages_share_the_original_deadline(monkeypatch):

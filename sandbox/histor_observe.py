@@ -82,6 +82,7 @@ STATE = Path(os.environ.get("HISTOR_SANDBOX_STATE", "/var/lib/histor-sandbox"))
 DOCKER = shutil.which("docker") or "/usr/bin/docker"
 RUNTIME = "runsc"
 FETCH_NETWORK = "histor-fetch"
+FETCH_FIREWALL_MARKER = Path("/run/histor-firewall/fetch.json")
 # Built on the sandbox host by install.sh from images/*.Dockerfile: node:22-bookworm-slim and
 # python:3.12-slim plus bash, git, Python 3 or Node 22, and a Java 21 runtime.
 IMAGES = {"npm": "histor-node:22", "pypi": "histor-python:3.12"}
@@ -102,7 +103,7 @@ INIT_TIMEOUT_S = 45
 DISCOVER_TIMEOUT_S = 10        # bounded modern probe before a silent legacy server is initialized
 MAX_OUTPUT = 16 * 1024 * 1024  # bytes read from the server's stdout, all pages together
 MAX_TOOLS = 4096
-MAX_PAGES = 64
+MAX_EMPTY_PAGES = 20           # pages are not counted as such; only those that carry no tool are
 PROTOCOL = "2025-06-18"
 MODERN_PROTOCOL = "2026-07-28"
 MODERN_ERRORS = {-32020, -32021, -32022}  # header mismatch, missing capability, unsupported version
@@ -808,11 +809,34 @@ def base_flags(run_id: str, runtime: str = RUNTIME) -> list[str]:
             "--label", "histor-sandbox=1"]
 
 
+class FetchIsolationUnavailable(Exception):
+    """The package installation network has no current firewall verification."""
+
+
+def verified_fetch_network() -> str | None:
+    try:
+        marker = json.loads(FETCH_FIREWALL_MARKER.read_text())
+        stat = FETCH_FIREWALL_MARKER.stat()
+        if (stat.st_uid != 0 or stat.st_mode & 0o022 or marker.get("policyVersion") != 1
+                or not 0 <= time.time() - marker["verifiedAt"] <= 65):
+            return None
+        result = docker("network", "inspect", "--format", "{{.Id}}", FETCH_NETWORK, timeout=10)
+        network_id = result.stdout.strip()
+        if result.returncode == 0 and re.fullmatch(r"[0-9a-f]{64}", network_id) and network_id == marker["networkId"]:
+            return network_id
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
 def install(registry: str, name: str, version: str, work: Path, run_id: str, pins: list[str] | None = None,
             image: str | None = None) -> tuple[bool, str]:
+    network_id = verified_fetch_network()
+    if network_id is None:
+        raise FetchIsolationUnavailable("package installation firewall has no current verification")
     # On a user-defined network Docker points resolv.conf at its embedded DNS (127.0.0.11), which
     # lives in iptables rules gVisor's own network stack never sees: name the resolvers instead.
-    flags = [*base_flags(run_id + "-i"), "--network", FETCH_NETWORK, "--memory", "1g", "--memory-swap", "1g", "--cpus", "1",
+    flags = [*base_flags(run_id + "-i"), "--network", network_id, "--memory", "1g", "--memory-swap", "1g", "--cpus", "1",
              "-v", f"{STATE / 'resolv.conf'}:/etc/resolv.conf:ro",
              "-v", f"{work}:/work", "-e", "HOME=/work/.home", "-w", "/work"]
     if registry == "npm":
@@ -1363,23 +1387,30 @@ def talk(proc: subprocess.Popen[bytes], start: float, tag: str = "", traced: boo
             session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         tools: list[Any] = []
         cursor = None
-        for page in range(MAX_PAGES):
+        cursors: set[str] = set()
+        page = empty = 0
+        while True:  # bounded by MAX_TOOLS, the empty-page budget and cursors that may not come back
             params = {"cursor": cursor} if cursor else {}
             listed = session.call(2 + page, "tools/list", modern_params(params, version) if modern else params, RUN_TIMEOUT_S)
+            page += 1
             body = complete_result(listed, "tools/list")
             page_tools = body.get("tools")
             if not isinstance(page_tools, list):
                 raise ProtocolFailure("tools/list: malformed tools; observation incomplete")
+            if not page_tools:
+                empty += 1
+                if empty > MAX_EMPTY_PAGES:
+                    return {**result, "status": "too-many-pages",
+                            "detail": f"more than {MAX_EMPTY_PAGES} pages without tools; tool listing incomplete"}
             tools.extend(page_tools)
             if len(tools) > MAX_TOOLS:
                 return {**result, "status": "too-many-tools", "detail": f"more than {MAX_TOOLS} tools"}
             cursor = body.get("nextCursor")
             if cursor is None:
                 break
-            if not isinstance(cursor, str) or not cursor:
+            if not isinstance(cursor, str) or not cursor or cursor in cursors:
                 raise ProtocolFailure("tools/list: invalid pagination cursor; observation incomplete")
-        if cursor:
-            return {**result, "status": "too-many-pages", "detail": "tool listing incomplete"}
+            cursors.add(cursor)
         marks["listed"] = time.time()
         if traced:
             coverage = {"total": len(tools), "attempted": 0, "successful": 0, "errors": 0, "timeouts": 0, "skipped": 0, "outcomes": []}
@@ -1547,6 +1578,7 @@ def selftest() -> dict[str, Any]:
             "kernel": probe.stdout.strip(), "gvisor": "gvisor" in probe.stdout,
             "trace": TRACE_RUNTIME in info, "traceSyscallGaps": trace_syscall_gaps(info),
             "dnsLogger": DNS is not None,
+            "fetchEgress": verified_fetch_network() is not None,
             "observeNetwork": docker("network", "inspect", OBSERVE_NETWORK).returncode == 0,
             "images": {k: image_digest(k) for k in IMAGES},
             "runtimeImages": {f"{r}:{n}": image_digest(r, img) for r, by in RUNTIMES.items() for n, img in by.items()}}
@@ -1652,6 +1684,8 @@ def serve() -> None:
                     self.reply(400, {"status": "refused", "detail": str(exc)})
                 except TimeoutError as exc:
                     self.reply(503, {"status": "busy", "detail": str(exc)})
+                except FetchIsolationUnavailable as exc:
+                    self.reply(503, {"status": "sandbox-unavailable", "detail": str(exc)})
                 except Exception as exc:  # noqa: BLE001 - failed inspection never means clean
                     self.reply(503, {"status": "inspection-failed", "detail": type(exc).__name__})
             finally:
@@ -1721,6 +1755,8 @@ def main() -> int:
         out(observe(req[1], req[2], req[3] if len(req) > 3 else None))
     except TimeoutError as exc:
         out({"status": "busy", "detail": str(exc)})
+    except FetchIsolationUnavailable as exc:
+        out({"status": "sandbox-unavailable", "detail": str(exc)})
     return 0
 
 

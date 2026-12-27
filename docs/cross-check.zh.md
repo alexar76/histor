@@ -80,6 +80,8 @@ HISTOR API 的一次请求，因此每天的份额有上限。
 
 2026 年 12 月 1 日的两项补充，来自 [histor#13](https://github.com/alexar76/histor/issues/13) 中的讨论。来源可以为每一行提供 `protocol_version`，即服务器为该次读取选择的 MCP 修订版（MCP Transparency Log 自 12 月 2 日起提供）；报告中随之带有记录双方修订版的 `protocol`。报告还按端点主机统计 `disagree` 行（`disagree_by_host`，两行及以上的主机）：一个从同一主机提供大量注册项并同时更改它们的网关只占一行，而不是几十个互不相关的服务器。
 
+每条 `disagree` 记录都显示这次比较中已知的协议版本。`protocol` 对象中的 `theirs` 是服务器为另一位观察者选定的 MCP 版本，`histor` 是 HISTOR 读取时的版本。如果另一位观察者公布了请求版本，则记录在 `theirs_requested` 中。例如，mcpwatch 输入中的 `protocol` 是其在 `initialize` 中请求的版本。只有协商后的版本才可能影响摘要比较。协商版本未知时，JSON 显示 `null`，Markdown 显示 `unknown`。
+
 服务器页面（`/api/v1/servers/<id>`）只带最近 400 次读取；对每半小时读取一次的服务器来说，大约是八天。CrawlCheck
 的变更流还给出每次变更之前的列表，有时是几周前读取的。如果某一行的窗口早于满页上最早的一次读取，就改用
 `/api/v1/servers/<id>?at=<read_at>` 来判断，它返回该时刻前后的时间线（两侧各至多 200 次读取），并在 `labelsAt` 中给出代表该时刻的标签（[labels.zh.md](labels.zh.md)）。2026-11-28 之前，

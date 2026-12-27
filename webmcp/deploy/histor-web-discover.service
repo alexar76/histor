@@ -1,0 +1,9 @@
+[Unit]
+Description=HISTOR for the web: look for more sites with tools
+After=docker.service histor-web-read.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/histor-web-run weblog.discover --workers 4 --minutes 480
+ExecStopPost=-/usr/bin/docker rm -f histor-web-discover
+TimeoutStartSec=9h
+Nice=15

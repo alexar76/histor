@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Point-in-time vectors from the 8 December 2026 log fork · HISTOR</title>
+  <meta name="description" content="Five test cases from a real transparency log fork: what can be proved about one entry at a time T. Signed heads, witness cosignatures, proofs and checkers.">
+  <link rel="canonical" href="https://histor.modelmarket.dev/datasets/log-fork-2026-12-08/vectors/">
+  <link rel="stylesheet" href="/assets/fonts/fonts.css">
+  <link rel="stylesheet" href="/assets/histor.css">
+  <style>
+    .incident { max-width: 860px; padding-block: 36px 64px; }
+    .incident section { margin-block: 2rem; }
+    .incident h1 { font-size: clamp(1.8rem, 4.5vw, 2.8rem); line-height: 1.15; }
+    .incident p, .incident li { line-height: 1.6; }
+    .incident li + li { margin-top: .55rem; }
+    .incident a { text-decoration: underline; text-underline-offset: .15em; }
+    .incident code { overflow-wrap: anywhere; }
+    .incident pre { overflow-x: auto; }
+    .incident .scroll { overflow-x: auto; }
+    .incident table { border-collapse: collapse; width: 100%; min-width: 620px; }
+    .incident th, .incident td { text-align: left; vertical-align: top; padding: .5rem .75rem .5rem 0; border-bottom: 1px solid currentColor; }
+  </style>
+</head>
+<body>
+<main class="wrap incident">
+  <p><a href="../">8 December 2026 log fork</a></p>
+  <h1>Test vectors from the log fork</h1>
+  <p>Published <time datetime="2026-12-26">26 December 2026</time></p>
+  <p>Five cases ask what a verifier can establish about one log entry at a time T, from the evidence the fork left:
+    two signed heads of the same size, the witnessed checkpoint before them and entries of both histories.
+    They were made for the SCITT work on point-in-time verification
+    (<a href="https://github.com/ietf-wg-scitt/examples/issues/9">ietf-wg-scitt/examples#9</a>).</p>
+  <p><a href="log-fork-2026-12-08-vectors.tar.gz">Download the set (tar.gz)</a>, or read the
+    <a href="README.md">README</a> for every field and the limits of the evidence.</p>
+
+  <section aria-labelledby="cases">
+    <h2 id="cases">The cases</h2>
+    <div class="scroll" tabindex="0" role="region" aria-labelledby="cases">
+    <table>
+      <thead><tr><th>Entry</th><th>T (UTC)</th><th>Not after</th><th>Held at T</th><th>Log view</th></tr></thead>
+      <tbody>
+        <tr><td><a href="v1/witnessed-entry-T0820/">4,419,340, under the witnessed checkpoint</a></td><td>08:20</td><td>08:15:20</td><td>Yes</td><td>Consistent</td></tr>
+        <tr><td><a href="v1/first-branch-entry-T0830/">4,419,498 of the first history</a></td><td>08:30</td><td>None</td><td>Not established</td><td>Inconsistent</td></tr>
+        <tr><td><a href="v1/second-branch-entry-T1000/">4,419,498 of the second history</a></td><td>10:00</td><td>None</td><td>Not established</td><td>Inconsistent</td></tr>
+        <tr><td><a href="v1/second-branch-entry-moved-T1000/">The same document, now at 4,420,140</a></td><td>10:00</td><td>15:14:03</td><td>Not established</td><td>Consistent</td></tr>
+        <tr><td><a href="v1/second-branch-entry-moved-T1600/">The same document, now at 4,420,140</a></td><td>16:00</td><td>15:14:03</td><td>Yes</td><td>Consistent</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p>“Not after” is the earliest witness cosignature over a tree that contains the entry. The set also gives it for
+      two to six witnesses.</p>
+  </section>
+
+  <section aria-labelledby="shows">
+    <h2 id="shows">What they show</h2>
+    <ul>
+      <li>Two different entries have the same index and tree size, a valid log signature and a valid inclusion proof.
+        No witness signed either, so neither has a time.</li>
+      <li>Whether the log looks inconsistent depends on what the verifier saved. The holder of the witnessed checkpoint
+        can prove that the log extends it. The holder of either later head cannot.</li>
+      <li>An entry appended again after a repair gets the time of the repair.</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="verify">
+    <h2 id="verify">Check it</h2>
+    <pre><code>tar xzf log-fork-2026-12-08-vectors.tar.gz
+cd log-fork-2026-12-08-vectors
+shasum -a 256 -c SHA256SUMS
+pip install cryptography
+python3 check.py</code></pre>
+    <p><a href="check.py">check.py</a> is written from RFC 9162 and the C2SP texts.
+      <a href="check_proofbundle.py">check_proofbundle.py</a> compares the same facts through proofbundle 7.0.0, except
+      the inclusion of the two entries kept only as leaf hashes. Neither opens a network connection.</p>
+  </section>
+</main>
+</body>
+</html>

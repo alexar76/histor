@@ -144,6 +144,7 @@ def test_a_server_history_reads_across_the_switch_once_the_final_snapshot_is_imp
     with TestClient(create_app(services)) as client:
         before = client.get(f"/api/v1/servers/{t['id']}").json()
         assert before["server"]["firstPinned"] == t["first_pinned"] and "thisLog" not in before["server"]
+        assert "earlier log" not in client.get(f"/s/{t['id']}").text  # nothing imported: the card is this log's alone
         snap = _snapshot(tmp_path, [
             {"id": t["id"], "firstPinned": EARLY, "unchangedSince": STEADY, "toolSetDigest": t["current_toolset"],
              "toolCount": 1, "changes": 17, "lastObserved": "2026-12-20T15:00:00Z"},
@@ -160,6 +161,14 @@ def test_a_server_history_reads_across_the_switch_once_the_final_snapshot_is_imp
         assert page["predecessor"]["record"] == f"{PUBLIC}/log/api/v1/servers/{t['id']}"
         listed = client.get("/api/v1/servers", params={"q": "weather"}).json()["servers"][0]
         assert listed["firstPinned"] == EARLY and listed["thisLog"]["firstPinned"] == t["first_pinned"]
+        # The card a crawler, a link preview or an assistant reads without scripts tells the same history.
+        card = client.get(f"/s/{t['id']}").text
+        assert "17 changes on record since 2026-08-10; unchanged since 2026-08-16." in card
+        assert card.count("17 changes on record since 2026-08-10") == 2  # description and og:description
+        assert '<dd class="v">2026-08-10</dd>' in card and '<dd class="v">17</dd>' in card
+        assert ("Includes HISTOR’s earlier log, which read this server from 2026-08-10 to 2026-12-20 and recorded "
+                f'17 changes: <a href="{PUBLIC}/log/api/v1/servers/{t["id"]}">{OLD}</a>') in card
+        assert "Учтён прежний журнал HISTOR" in client.get(f"/s/{t['id']}", params={"lang": "ru"}).text
         checked = client.post("/api/v1/check", json={"endpoint": t["endpoint"],
                                                       "tools": world["mcp"].tools["/a"]}).json()
         assert checked["observed"]["firstPinned"] == EARLY and checked["observed"]["unchangedSince"] == STEADY
@@ -451,3 +460,23 @@ def test_a_server_that_changed_only_in_the_predecessor_counts_as_changed(switche
                                                               "2026-12-01T00:00:00Z")}["io.example/known"]
     assert (later["recent"], later["ever"]) == (0, 1)
     assert pages_mod.survey(list(rows.values()), "2026-12-02T12:00:00Z")["remote"]["readForAMonth"]["changedInLast30Days"] == 1
+
+
+def test_a_set_that_differs_across_the_switch_ages_out_of_the_last_30_days(switched):
+    """It is a change dated by when this log first read the server. Undated, it stayed
+    "changed in the last 30 days" for ever: a fixed floor of that figure from thirty days
+    after the switch."""
+    services, ids, _doc = switched
+    with services.store.db.transaction() as tx:
+        tx.execute("UPDATE targets SET changes = 0, first_pinned = ? WHERE id = ?", ("2026-12-21T06:00:00Z", ids["known"]))
+        tx.execute("UPDATE predecessor_servers SET toolset = 'sha256-what-the-first-log-held', changes = 0 "
+                   "WHERE target_id = ?", (ids["known"],))
+
+    def known(changed_since):
+        rows = services.store.survey_rows(changed_since, "2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z")
+        return next(r for r in rows if r["name"] == "io.example/known")
+
+    soon = known("2026-12-01T00:00:00Z")            # counted on 31 December: the switch is inside the window
+    assert (soon["recent"], soon["ever"]) == (1, 1)
+    later = known("2027-01-30T00:00:00Z")           # counted on 1 March: it is not
+    assert (later["recent"], later["ever"]) == (0, 1)

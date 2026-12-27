@@ -117,6 +117,18 @@ def events(store, *, after=0, limit=100, targets=None):
     return [{"cursor": r["seq"], "event": json.loads(r["body"])} for r in rows]
 
 
+def newest_events(store, *, targets, limit=50):
+    """The newest ``limit`` events of the given targets, oldest first (the order ``events`` gives)."""
+    targets = list(targets or [])
+    if not targets:
+        return []
+    sql = ("SELECT seq, body FROM security_events WHERE target_id IN ("  # noqa: S608 - placeholders only
+           + ",".join("?" for _ in targets) + ") ORDER BY seq DESC LIMIT ?")
+    with store.db.read() as tx:
+        rows = list(tx.execute(sql, [*targets, min(200, max(1, limit))]))
+    return [{"cursor": r["seq"], "event": json.loads(r["body"])} for r in reversed(rows)]
+
+
 def destination_binding(source: str, url: str) -> str:
     """What a cursor is bound to. The original feed keeps its binding, so existing cursors stay
     valid; a changes feed binds its source too, so reusing an id for the other feed cannot resume

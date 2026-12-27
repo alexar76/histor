@@ -308,6 +308,51 @@ class Store:
             return None
         return {"first_seen": row["first_seen"], "last_seen": row["last_seen"], "observations": int(row["n"])}
 
+    def comparison_reading(self, target_id: str, digest: str, *, at: str | None = None,
+                           before: str | None = None) -> dict[str, Any] | None:
+        """Resolve a window endpoint. An explicit time picks the read first, then checks its digest."""
+        query = ("SELECT id, observed_at, subject, toolset, protocol, server_version, package_version, "
+                 "registry_version, instructions FROM observations WHERE target_id=? AND status='ok'")
+        args = [target_id]
+        if at is not None:
+            query += " AND observed_at<=?"
+            args.append(at)
+        else:
+            query += " AND toolset=?"
+            args.append(digest)
+        if before is not None:
+            query += " AND observed_at<?"
+            args.append(before)
+        with self.db.read() as tx:
+            row = tx.one(query + " ORDER BY observed_at DESC, id DESC LIMIT 1", args)
+            if row:
+                # The public time reference is precise to seconds. We cannot unambiguously
+                # place a change relative to this boundary if the target was read twice in it.
+                other = tx.one("SELECT 1 AS found FROM observations WHERE target_id=? AND observed_at=? "
+                               "AND id<>? LIMIT 1", (target_id, row["observed_at"], row["id"]))
+                row["ambiguous"] = other is not None
+            return row
+
+    def comparison_history(self, target_id: str, start: str, end: str, end_id: int,
+                           *, observation_limit: int, change_limit: int, tree_size: int
+                           ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Return bounded row slices between two reads of one target, in observation order."""
+        with self.db.read() as tx:
+            readings = tx.execute(
+                "SELECT observed_at, status, protocol, instructions, toolset FROM observations "
+                "WHERE target_id=? AND observed_at>? AND (observed_at<? OR (observed_at=? AND id<=?)) "
+                "ORDER BY observed_at, id LIMIT ?", (target_id, start, end, end, end_id, observation_limit),
+            )
+            changes = tx.execute(
+                "SELECT c.id, c.observed_at, c.from_toolset, c.to_toolset, "
+                "CASE WHEN length(c.summary)<=65536 THEN c.summary ELSE NULL END AS summary, "
+                "l.id AS published_label FROM changes c "
+                "LEFT JOIN labels l ON l.id=c.label_id AND l.leaf_index<? "
+                "WHERE c.target_id=? AND c.observed_at>? AND c.observed_at<=? "
+                "ORDER BY c.observed_at, c.id LIMIT ?", (tree_size, target_id, start, end, change_limit),
+            )
+        return readings, changes
+
     # -- the other-revision reading (migration 027) ---------------------------------
 
     def revision_reading(self, target_id: str) -> dict[str, Any] | None:
@@ -453,6 +498,16 @@ class Store:
                 "SELECT id, method, verdict, subject, observed_at, issued_at, digest, leaf_index FROM labels "
                 "WHERE target_id=? ORDER BY leaf_index DESC LIMIT ?",
                 (target_id, limit),
+            )
+
+    def comparison_anchor(self, target_id: str, subject: str, at: str, tree_size: int,
+                          method: str) -> dict[str, Any] | None:
+        """The signed label for the same subject, no later than the selected read."""
+        with self.db.read() as tx:
+            return tx.one(
+                "SELECT id, observed_at FROM labels WHERE target_id=? AND subject=? AND method=? "
+                "AND observed_at<=? AND leaf_index<? ORDER BY leaf_index DESC LIMIT 1",
+                (target_id, subject, method, at, tree_size),
             )
 
     # The trees this store holds: the label log, the receipts log (histor.receipts), and the
@@ -700,6 +755,34 @@ class Store:
                 (change_id,),
             )
         return self._change_row(row) if row else None
+
+    def published_change_id(self, target_id: str, before: str, after: str, tree_size: int) -> int | None:
+        """The latest exact transition of this target with a continuity label in a signed head."""
+        with self.db.read() as tx:
+            row = tx.one(
+                "SELECT c.id FROM changes c JOIN labels l ON l.id=c.label_id "
+                "WHERE c.target_id=? AND c.from_toolset=? AND c.to_toolset=? AND l.leaf_index<? "
+                "ORDER BY c.observed_at DESC, c.id DESC LIMIT 1",
+                (target_id, before, after, tree_size),
+            )
+        return row["id"] if row else None
+
+    def change_readings(self, change: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """The two successful reads around a transition, ordered by observation time then insertion id."""
+        with self.db.read() as tx:
+            after = tx.one(
+                "SELECT id, observed_at, protocol FROM observations WHERE target_id=? AND toolset=? AND subject=? "
+                "AND observed_at=? AND status='ok' AND (run_id=? OR run_id IS NULL) ORDER BY id DESC LIMIT 1",
+                (change["target_id"], change["to_toolset"], change["to_subject"], change["observed_at"], change["run_id"]),
+            )
+            before = tx.one(
+                "SELECT observed_at, protocol FROM observations WHERE target_id=? AND toolset=? AND subject=? "
+                "AND status='ok' AND (observed_at<? OR (observed_at=? AND id<?)) "
+                "ORDER BY observed_at DESC, id DESC LIMIT 1",
+                (change["target_id"], change["from_toolset"], change["from_subject"], change["observed_at"],
+                 change["observed_at"], after["id"] if after else 0),
+            )
+        return before, after
 
     def count_changes_since(self, since: str) -> int:
         """Changes recorded since then, the predecessor log's included (those to the hour: its import keeps counts)."""
@@ -1112,14 +1195,18 @@ class Store:
         crossed = "(p.toolset IS NOT NULL AND t.changes = 0 AND p.toolset <> t.current_toolset)"
         with self.db.read() as tx:
             return list(tx.execute(
-                "SELECT t.name, t.transport, t.endpoint, t.last_status, t.current_count, "  # noqa: S608 - fixed text
+                "SELECT t.name, t.transport, t.endpoint, t.registry, t.last_status, t.current_count, "  # noqa: S608 - fixed text
                 "CASE WHEN t.current_toolset IS NOT NULL AND t.last_ok >= ? "
                 "AND (t.first_pinned <= ? OR p.first_pinned <= ?) THEN 1 ELSE 0 END AS steady, "
                 "CASE WHEN (t.changes > 0 AND t.unchanged_since >= ?) OR (p.changes > 0 AND p.unchanged_since >= ?) "
-                f"OR {crossed} THEN 1 ELSE 0 END AS recent, "
+                # A set that differs across the log switch is a change dated by when THIS log first
+                # read the server. Without a date it stayed "changed in the last 30 days" for ever:
+                # every such server would have been a fixed floor of that figure from about
+                # 20 January 2027, thirty days after the switch.
+                f"OR ({crossed} AND t.first_pinned >= ?) THEN 1 ELSE 0 END AS recent, "
                 f"CASE WHEN t.changes > 0 OR p.changes > 0 OR {crossed} THEN 1 ELSE 0 END AS ever "
                 "FROM targets t LEFT JOIN predecessor_servers p ON p.target_id = t.id WHERE t.delisted = 0",
-                (read_since, first_read_by, first_read_by, changed_since, changed_since)))
+                (read_since, first_read_by, first_read_by, changed_since, changed_since, changed_since)))
 
     # -- client reports -------------------------------------------------------------
 

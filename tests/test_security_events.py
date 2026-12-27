@@ -151,3 +151,34 @@ def test_watch_webhooks_deliver_definition_changes_of_watched_servers_only(api):
         deliver(s.store, {**sub, "id": "bad", "watch": []}, now=103, **kw)
     with pytest.raises(ValueError, match="source"):
         deliver(s.store, {**sub, "id": "bad2", "source": "everything"}, now=104, **kw)
+
+
+def test_a_watched_feed_holds_the_watched_servers_events_however_busy_the_log_is(world):
+    """The feed took the last 200 events of the whole log and applied the watch inside that
+    window: one event of a watched server followed by 250 events of others gave no entry."""
+    from histor.security_events import newest_events
+
+    s = world["services"]
+    watched, other = "0123456789abcdef", "fedcba9876543210"
+    with s.store.db.transaction() as tx:
+        for i in range(3):
+            append_event(tx, s.key, watched, f"2026-10-10T00:00:0{i}Z", {}, {"version": f"w{i}"})
+        for i in range(250):
+            append_event(tx, s.key, other, f"2026-10-11T00:{i // 60:02d}:{i % 60:02d}Z", {}, {"version": f"o{i}"})
+    desk = TestClient(create_app(s))
+    feed = desk.get(f"/security-feed.xml?watch={watched}")
+    assert feed.status_code == 200
+    assert feed.text.count("<entry>") == 3
+    assert feed.text.count(f"package: {watched}") == 3 and other not in feed.text
+    # Newest first in the feed, and its date is the newest watched event's.
+    assert feed.text.index("w2") < feed.text.index("w0")
+    assert "<updated>2026-10-10T00:00:02Z</updated>" in feed.text
+    # The unwatched feed is the newest of everything, as before.
+    plain = desk.get("/security-feed.xml")
+    assert plain.text.count("<entry>") == 50 and watched not in plain.text
+    # Two watched servers, and more events than the feed holds.
+    both = desk.get(f"/security-feed.xml?watch={watched},{other}")
+    assert both.text.count("<entry>") == 50
+    assert [r["event"]["evidence"]["version"] for r in newest_events(s.store, targets=[watched], limit=2)] == ["w1", "w2"]
+    assert newest_events(s.store, targets=[], limit=5) == []
+    assert desk.get("/security-feed.xml?watch=bad").status_code == 400

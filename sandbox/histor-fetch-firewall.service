@@ -1,0 +1,9 @@
+[Unit]
+Description=Isolate the HISTOR package installation network
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/histor-fetch-firewall

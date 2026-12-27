@@ -513,7 +513,7 @@ function serverRecordHref(id, approvalRelaxing = false, event = null) {
   if (event !== null) params.set("event", event);
   if (lang !== "en") params.set("lang", lang);
   const query = params.toString();
-  const anchor = event !== null ? `#approval-change-${encodeURIComponent(event)}` : "";
+  const anchor = event !== null ? `#${approvalRelaxing ? "approval-" : ""}change-${encodeURIComponent(event)}` : "";
   return `${DESK}/s/${encodeURIComponent(id)}${query ? `?${query}` : ""}${anchor}`;
 }
 
@@ -560,8 +560,10 @@ async function approvalRelaxingView(id, done) {
 }
 
 async function serverView(id, done) {
+  const event = new URLSearchParams(location.search).get("event");
+  const query = event === null ? "" : `?event=${encodeURIComponent(event)}`;
   let data, issuer;
-  try { [data, issuer] = await Promise.all([api(`/api/v1/servers/${encodeURIComponent(id)}`), api("/api/v1/issuer")]); }
+  try { [data, issuer] = await Promise.all([api(`/api/v1/servers/${encodeURIComponent(id)}${query}`), api("/api/v1/issuer")]); }
   catch (err) { return unreachable(done, err); }
   const s = data.server;
   const matchesFor = (name) => (data.patternMatches || []).filter((m) => m.tool === name);
@@ -569,12 +571,18 @@ async function serverView(id, done) {
   const pageUrl = `${DESK || location.origin}/s/${s.id}`;
   const md = `[![MCP tool defs](${badgeUrl})](${pageUrl})`;
   const latest = data.changes?.[0];
-  const labelId = latest ? latest.label_id : data.labels.find((label) => label.methodShort === "observation")?.id;
+  const highlighted = data.selectedChange || latest;
+  const labelId = highlighted ? highlighted.label_id : data.labels.find((label) => label.methodShort === "observation")?.id;
   const entry = el("div", { class: "desk-entry" },
     el("h2", { class: "desk-heading" }, ...visible(s.title || s.name).nodes),
     el("p", { class: "mono muted" }, ...visible(s.name).nodes, " · ", ...visible(s.endpoint).nodes));
-  if (latest) entry.append(el("p", {}, el("strong", { text: t("js_latest_change") }), " · ",
-    el("time", { datetime: latest.observed_at, text: `${fmt(latest.observed_at)} UTC` }), versions(latest)));
+  if (highlighted) {
+    const text = t(data.selectedChange ? "js_server_diff" : "js_latest_change");
+    const heading = highlighted.log ? el("strong", { text })
+      : el("strong", {}, el("a", { href: serverRecordHref(s.id, false, highlighted.id), text }));
+    entry.append(el("p", {}, heading, " · ", el("time", { datetime: highlighted.observed_at,
+      text: `${fmt(highlighted.observed_at)} UTC` }), versions(highlighted)));
+  }
   const actions = el("div", { class: "cta" },
     el("a", { class: "btn btn-primary", href: `${API}/feed.xml?watch=${encodeURIComponent(s.id)}`,
       "data-journey": "watch_feed_clicked", text: t("js_server_atom") }),
@@ -584,9 +592,9 @@ async function serverView(id, done) {
   if (labelId) actions.append(el("a", { class: "btn btn-ghost",
     href: `${API}/api/v1/labels/${encodeURIComponent(labelId)}/proof`, text: t("js_server_proof") }));
   entry.append(actions);
-  if (latest) entry.append(el("details", { class: "result", id: `change-${latest.id}`,
-    open: location.hash === `#change-${latest.id}` },
-    el("summary", { text: t("js_server_diff") }), renderDiff(latest)));
+  if (highlighted) entry.append(el("details", { class: "result", id: `change-${highlighted.id}`,
+    open: Boolean(data.selectedChange) || location.hash === `#change-${highlighted.id}` },
+    el("summary", { text: t("js_server_diff") }), renderDiff(highlighted)));
   const root = el("div", { class: "detail" },
     entry,
     el("p", {}, stateChip(s), safeHref(s.repository) ? el("a", { class: "pill", href: safeHref(s.repository), rel: "noopener noreferrer", text: "repository" }) : "",
@@ -690,10 +698,14 @@ async function serverView(id, done) {
     root.append(el("div", { class: "empty", text: s.transport === "stdio" && s.packageVersion
       ? t("js_unobserved_pkg", { status: s.lastStatus || "—" }) : t("js_unobserved_why", { status: reasonText(s) }) }));
   }
-  if (data.changes?.length > 1) {
+  const earlierVisible = (data.changes || []).filter(c => c.id !== highlighted?.id || c.log !== highlighted?.log);
+  if (earlierVisible.length) {
     root.append(el("h3", { class: "block-h", text: t("js_h_changes") }));
-    for (const c of data.changes.slice(1)) root.append(el("div", { class: "result", id: `change-${c.id}` },
-      el("p", { class: "warn-t mono", text: `${fmt(c.observed_at)} · ${t("js_changed")}${versions(c)}` }), renderDiff(c)));
+    for (const c of earlierVisible) {
+      const text = `${fmt(c.observed_at)} · ${t("js_changed")}${versions(c)}`;
+      const header = c.log ? text : el("a", { href: serverRecordHref(s.id, false, c.id), text });
+      root.append(el("div", { class: "result", id: `change-${c.id}` }, el("p", { class: "warn-t mono" }, header), renderDiff(c)));
+    }
   }
   const clsByIndex = new Map();
   if (data.classifier?.findings) for (const f of data.classifier.findings) {
@@ -945,7 +957,7 @@ async function changesView(done) {
   for (const c of data.changes) {
     const s = c.summary;
     const head = el("div", { class: "row-card" },
-      el("div", {}, el("a", { class: "nm", href: href(`/s/${c.target_id}`), "data-route": `/s/${c.target_id}`, text: c.title || c.name }),
+      el("div", {}, el("a", { class: "nm", href: serverRecordHref(c.target_id, false, c.id), text: c.title || c.name }),
         el("div", { class: "ep", text: c.endpoint })),
       el("span", { class: "state changed", text: `${fmt(c.observed_at)}` }));
     const counts = el("p", { class: "mono faint", text: `+${s.added.length} −${s.removed.length} ~${s.modified.length}${versions(c)}` });
@@ -1233,13 +1245,21 @@ async function checkView(done) {
         box.append(el("p", { class: "faint", text: c.note || "" }));
       }
       box.append(el("p", {}, verdictLine(sig, "js_check_sig_ok", "js_check_sig_bad")));
-      if (res.target?.id) {
-        box.append(el("p", {}, el("a", {
-          class: "btn btn-ghost",
-          href: `${API}/feed.xml?watch=${encodeURIComponent(res.target.id)}`,
-          "data-journey": "watch_feed_clicked",
-          text: t("js_check_watch"),
-        })));
+      if (res.target?.id || sig === "ok") {
+        box.append(el("div", { class: "btn-row" },
+          res.target?.id ? el("a", {
+            class: "btn btn-ghost",
+            href: `${API}/feed.xml?watch=${encodeURIComponent(res.target.id)}`,
+            "data-journey": "watch_feed_clicked",
+            text: t("js_check_watch"),
+          }) : null,
+          sig === "ok" ? el("a", {
+            class: "btn btn-ghost",
+            href: `${DESK}/integrations`,
+            hreflang: "en",
+            referrerpolicy: "no-referrer",
+            text: t("js_check_integrations"),
+          }) : null));
       }
       box.append(el("details", {}, el("summary", { text: "JSON" }), el("pre", { text: JSON.stringify(res, null, 2) })));
       out.replaceChildren(box);

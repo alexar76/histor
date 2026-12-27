@@ -4,7 +4,8 @@
 #
 # Like the weekly export (deploy/export_dataset.sh) it runs in a throw-away container from the service's own image:
 # same database, the data volume READ-ONLY (the log's key signs the header), no network but the compose one, and only
-# the settings it reads, never the API keys or sandbox tokens. It takes about 10 seconds and does not wait for a crawl:
+# the settings it reads, never the API keys or sandbox tokens. The other observers' digests come from the daily
+# cross-check's published files ($PEERS, read-only; histor-peers.timer, 12:00 UTC). It takes about a minute and does not wait for a crawl:
 # it reads one database snapshot.
 #
 # Output: $DIR/histor-baseline.jsonl.gz (replaced in one step) and $DIR/days/histor-baseline-<date>.jsonl.gz, the
@@ -16,6 +17,7 @@ DIR="${HISTOR_BASELINE_DIR:-/var/lib/histor-datasets/baseline}"
 KEEP="${HISTOR_BASELINE_KEEP:-30}"
 APP="${HISTOR_APP_CONTAINER:-histor-log-v2-log-1}"
 VOLUME="${HISTOR_DATA_VOLUME:-/srv/histor-log-v2/data}"
+PEERS="${HISTOR_PEERS_DIR:-/var/lib/histor-datasets/peers}"
 NETWORK="${HISTOR_NETWORK:-histor-log-v2_default}"
 # Fewer rows than this is a broken read, not a day's news (71,421 on 2026-12-23).
 MIN_ROWS="${HISTOR_BASELINE_MIN_ROWS:-50000}"
@@ -37,7 +39,7 @@ docker inspect "$APP" --format '{{range .Config.Env}}{{println .}}{{end}}' \
 run=(docker run --rm --user "$UIDGID" --read-only --tmpfs /tmp --cap-drop ALL
      --security-opt no-new-privileges:true --memory 1g --pids-limit 64)
 timeout 600 "${run[@]}" --name "histor-baseline-$day" --network "$NETWORK" --env-file "$envfile" \
-  -v "$VOLUME:/data:ro" -v "$staging:/out" --entrypoint python "$image" -m histor.baseline "/out/$NAME"
+  -v "$VOLUME:/data:ro" -v "$staging:/out" -v "$PEERS:/peers:ro" -e HISTOR_PEERS_DIR=/peers --entrypoint python "$image" -m histor.baseline "/out/$NAME"
 
 # Read it back the way a stranger does: the published client, no network, no key but the public one.
 timeout 120 "${run[@]}" --network none -v "$staging:/out:ro" -v "$DIR:/client:ro" -e PYTHONDONTWRITEBYTECODE=1 \

@@ -2,7 +2,7 @@
 # (see oracles/core/pyproject.toml). Distribution name is always aimarket-*.
 [project]
 name = "aimarket-histor"
-version = "0.14.25"
+version = "0.14.32"
 description = "HISTOR — public transparency log of MCP tool definitions: signed MTL/1 labels over what each server advertised, when it changed, and a Merkle log anyone can audit"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -104,3 +104,8 @@ extend-exclude = [".github/release-gate"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 ignore = ["E501"]
+
+# Measured on 25 December 2026 the way CI measures it (lines and branches, without the integration
+# tests): 88.96 %. Three points under that, so a change that drops coverage fails the run.
+[tool.coverage.report]
+fail_under = 86

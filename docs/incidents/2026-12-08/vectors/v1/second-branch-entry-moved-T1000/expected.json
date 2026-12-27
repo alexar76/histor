@@ -1,0 +1,78 @@
+{
+  "description": "The same document after the repair: appended again to the restored log, 642 positions later. Its anchor time is that of the repair.",
+  "views": [
+    {
+      "file": "checkpoint-4419348.txt",
+      "tree_size": 4419348,
+      "root": "c009af3b01769517710fb97a4b1e5eb2de29c66b1e0ab71e0aac7fd7f5780cca",
+      "log_signature": "not in the file",
+      "witness_times": {
+        "markovianprotocol.com/witness": 1796717720,
+        "witness.stagemole.eu": 1796717720,
+        "staging.witness.transparency.goog/ring-any-bells": 1796717722,
+        "crawlcheck.io/witness": 1796717724,
+        "krabbel.ct.ipng.ch": 1796717725,
+        "witness.navigli.sunlight.geomys.org": 1796717725
+      },
+      "inclusion_verified": false,
+      "consistent_with_current": true
+    },
+    {
+      "file": "current.txt",
+      "tree_size": 4458657,
+      "root": "0018715ee46f327c9e412762c37e2488714c31d0a55eb8b82f65635ce06a2f69",
+      "log_signature": "valid",
+      "witness_times": {
+        "witness.stagemole.eu": 1796742843,
+        "markovianprotocol.com/witness": 1796742847,
+        "staging.witness.transparency.goog/ring-any-bells": 1796742848,
+        "crawlcheck.io/witness": 1796742849,
+        "witness.navigli.sunlight.geomys.org": 1796742851,
+        "krabbel.ct.ipng.ch": 1796742852
+      },
+      "inclusion_verified": true
+    }
+  ],
+  "not_after": {
+    "basis": "witness cosignature",
+    "by_quorum": {
+      "1": {
+        "time": 1796742843,
+        "file": "current.txt"
+      },
+      "2": {
+        "time": 1796742847,
+        "file": "current.txt"
+      },
+      "3": {
+        "time": 1796742848,
+        "file": "current.txt"
+      },
+      "4": {
+        "time": 1796742849,
+        "file": "current.txt"
+      },
+      "5": {
+        "time": 1796742851,
+        "file": "current.txt"
+      },
+      "6": {
+        "time": 1796742852,
+        "file": "current.txt"
+      }
+    }
+  },
+  "not_before": {
+    "time": 1796720268,
+    "basis": "service claim"
+  },
+  "held_at_T": {
+    "1": false,
+    "2": false,
+    "3": false,
+    "4": false,
+    "5": false,
+    "6": false
+  },
+  "view_consistent": true
+}

@@ -1,0 +1,9 @@
+[Unit]
+Description=HISTOR for the web: log, sign and publish the day's readings
+After=docker.service network-online.target
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/histor-web.env
+ExecStart=/usr/local/sbin/histor-web-publish
+TimeoutStartSec=30min
+Nice=10

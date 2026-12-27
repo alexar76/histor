@@ -193,7 +193,12 @@ def targets_from_servers(servers: list[dict[str, Any]], *, allow_cleartext: bool
                 skip = "sandbox-not-configured"
             if opted_out(endpoint, opt_out):
                 skip = OPT_OUT
-            packages_seen.add(endpoint)
+            # Seen means "will be observed under this listing". Every listing used to be recorded,
+            # also one with a skip reason: a first listing of a package over streamable-http
+            # (transport-not-observed) made the stdio listing of the same package
+            # "observed under another name", so the package was run under no name at all.
+            if skip is None:
+                packages_seen.add(endpoint)
             out.append(Target(
                 id=target_id(name, endpoint),
                 name=name,
@@ -269,7 +274,12 @@ def with_curated(registry_targets: list[Target], curated: list[Target]) -> list[
     One endpoint keeps one record: when a curated server is published to the registry, the
     registry's listing replaces ours (our record is delisted at that crawl, its history kept).
     """
-    listed = {t.endpoint for t in registry_targets}
+    # A registry listing replaces ours when the registry's will be read, or when its owner opted
+    # out. A listing the registry holds only in a form HISTOR does not observe (another transport,
+    # a bad name) used to drop our entry too, and the package was then read under no name.
+    listed = {t.endpoint for t in registry_targets
+              if t.skip_reason in (None, OPT_OUT, "sandbox-not-configured", "cleartext-url",
+                                   "package-observed-under-another-name")}
     return registry_targets + [t for t in curated if t.endpoint not in listed]
 
 

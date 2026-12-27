@@ -85,6 +85,14 @@ SERVER = textwrap.dedent('''
                     reply["result"]["nextCursor"] = "page-2"
                 if mode.startswith("invalid-cursor-"):
                     reply["result"]["nextCursor"] = json.loads(mode.split("invalid-cursor-", 1)[1])
+                if mode in ("empty-pages", "many-pages"):
+                    at = int(params.get("cursor") or 0)
+                    reply["result"]["tools"] = [] if mode == "empty-pages" else [{"name": f"t{at}", "inputSchema": {"type": "object"}}]
+                    reply["result"].pop("nextCursor", None)
+                    if mode == "empty-pages" or at < 59:
+                        reply["result"]["nextCursor"] = str(at + 1)
+                if mode == "repeat-cursor":
+                    reply["result"]["nextCursor"] = "page-2"
         else:
             raise AssertionError(method)
         print(json.dumps(reply), flush=True)
@@ -183,6 +191,23 @@ def test_invalid_stdio_cursor_never_marks_listing_complete(fixture_server, curso
     with pytest.raises(SourceError, match="invalid pagination cursor.*incomplete"):
         client.tools()
     assert [msg["method"] for msg in messages()] == ["server/discover", "tools/list"]
+
+
+def test_stdio_pages_are_bounded_by_what_they_carry_not_by_their_number(fixture_server):
+    client, messages = fixture_server("many-pages", timeout=20)
+    assert [t["name"] for t in client.tools()] == [f"t{n}" for n in range(60)]  # the old limit was 50 pages
+
+    client, messages = fixture_server("empty-pages", timeout=20)
+    with pytest.raises(SourceError, match="more than 20 pages without tools.*incomplete"):
+        client.tools()
+    assert [msg["method"] for msg in messages()].count("tools/list") == 21
+
+
+def test_a_stdio_cursor_that_comes_back_never_marks_listing_complete(fixture_server):
+    client, messages = fixture_server("repeat-cursor")
+    with pytest.raises(SourceError, match="invalid pagination cursor.*incomplete"):
+        client.tools()
+    assert [msg["method"] for msg in messages()] == ["server/discover", "tools/list", "tools/list"]
 
 
 @pytest.mark.parametrize("wrapped", [False, True])

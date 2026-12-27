@@ -115,3 +115,44 @@ def test_curated_entries_fill_gaps_and_give_way_to_the_registry(tmp_path):
     assert len(by_endpoint) == len(merged), "one endpoint, one record"
     assert by_endpoint["https://both.example/mcp"].registry == REGISTRY_OFFICIAL, "the registry's listing wins"
     assert by_endpoint["https://only.example/mcp"].registry == REGISTRY_CURATED
+
+
+def _packaged(name, identifier, transport="stdio", kind="npm"):
+    record = entry(name, [])
+    record["server"]["packages"] = [{"registryType": kind, "identifier": identifier, "transport": {"type": transport}}]
+    return record
+
+
+def test_a_package_first_listed_in_a_form_that_is_not_read_is_still_read_under_the_next_listing():
+    """Every listing was recorded as "seen", also one with a skip reason. A first listing of a
+    package over streamable-http (not read) made the stdio listing of the same package
+    "observed under another name", and the package was then run under no name at all."""
+    targets = targets_from_servers([
+        _packaged("io.a/http-variant", "shared-pkg", "streamable-http"),
+        _packaged("io.b/stdio-variant", "shared-pkg"),
+        _packaged("io.c/again", "shared-pkg"),
+    ], observe_packages=True)
+    reasons = {t.name: t.skip_reason for t in targets}
+    assert reasons == {
+        "io.a/http-variant": "transport-not-observed",
+        "io.b/stdio-variant": None,
+        "io.c/again": "package-observed-under-another-name",
+    }
+
+
+def test_a_registry_listing_that_is_not_read_does_not_remove_our_own(tmp_path):
+    import json
+
+    from histor.registry import curated_targets, with_curated
+    from histor.subject import REGISTRY_CURATED
+
+    path = tmp_path / "curated.json"
+    path.write_text(json.dumps({"servers": [{"name": "histor/shared-pkg", "endpoint": "npm:shared-pkg"},
+                                            {"name": "histor/read-pkg", "endpoint": "npm:read-pkg"}]}))
+    curated = curated_targets(path, observe_packages=True)
+    listed = targets_from_servers([_packaged("io.a/http-variant", "shared-pkg", "streamable-http"),
+                                   _packaged("io.r/read", "read-pkg")], observe_packages=True)
+    merged = with_curated(listed, curated)
+    ours = [t for t in merged if t.registry == REGISTRY_CURATED]
+    assert [t.endpoint for t in ours] == ["npm:shared-pkg"], "the package nobody else reads stays ours; the read one gives way"
+    assert ours[0].skip_reason is None

@@ -135,6 +135,36 @@ def tool_extras(tools: Any, scheme: str = LEGACY) -> tuple[str | None, dict[str,
     return digest_of(body, scheme), body
 
 
+def annotations_object(tools: dict[str, Any]) -> dict[str, Any] | None:
+    """``{"tools": {name: {"annotations": value}}}`` for the tools that carry an ``annotations`` member, from
+    ``{name: extra members}``; None when no tool carries one. It is the extras object of mcp-tool-set-digest/1
+    section 8 with every other extra member left out."""
+    kept = {name: {"annotations": members["annotations"]} for name, members in tools.items()
+            if isinstance(members, dict) and "annotations" in members}
+    return {"tools": kept} if kept else None
+
+
+def annotations_digest(body: dict[str, Any]) -> str | None:
+    """The digest of the annotations in a stored extras body: SHA-256 over the RFC 8785 text of
+    ``annotations_object``, whatever scheme the log writes its extras digests in; None when no tool has annotations.
+
+    ``readOnlyHint`` and ``destructiveHint`` decide whether a client asks a person before a call, and the tool-set
+    digest does not cover them. The whole extras digest would move with every title, icon and ``_meta`` as well.
+
+    ValueError when the body cannot say: a cap left tools out of it (``oversized``, ``omitted``), or a value has
+    no RFC 8785 text."""
+    if not isinstance(body, dict) or not isinstance(body.get("tools"), dict) or body.get("oversized") or body.get("omitted"):
+        raise ValueError("the stored extras do not hold every tool")
+    kept = annotations_object(body["tools"])
+    if kept is None:
+        return None
+    try:
+        data = canonical_tool_bytes(kept)
+    except (AwrError, OverflowError) as exc:
+        raise ValueError("annotations with no RFC 8785 text") from exc
+    return "sha256-" + base64.b64encode(hashlib.sha256(data).digest()).decode("ascii")
+
+
 def _annotation_flips(old: Any, new: Any) -> dict[str, list[Any]]:
     """``{hint: [before, after]}`` for every annotation key whose value moved (absent is None)."""
     old = old if isinstance(old, dict) else {}

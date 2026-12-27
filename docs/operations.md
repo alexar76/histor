@@ -77,7 +77,7 @@ SQLite and PostgreSQL. On the code before this change it fails.
 | `HISTOR_CRAWL_LIMIT` | `0` | dev: observe only the first N endpoints |
 | `HISTOR_CRAWL_BATCH` | `400` | endpoints observed, scanned and saved together; a restart loses at most one batch, and the desk shows progress as batches land |
 | `HISTOR_OPT_OUT` | empty | hosts or URL prefixes left out on request, plus `opt-out.txt` on the data volume |
-| `HISTOR_CHECK_RATE_PER_MIN` / `_SCAN_RATE_PER_HOUR` | `30` / `20` | per client address |
+| `HISTOR_CHECK_RATE_PER_MIN` / `_SCAN_RATE_PER_HOUR` | `120` / `20` | per client address |
 | `HISTOR_TRUSTED_PROXIES` | `127.0.0.1,::1` | the compose file adds `172.16.0.0/12`: Docker's proxy dials from the bridge gateway |
 | `HISTOR_PQC` | `0` | `1`: hybrid Ed25519 + ML-DSA-65 federation signatures |
 | `HISTOR_CHECKPOINT_MLDSA44` | `0` | `1`: the log adds an ML-DSA-44 line of its own (key type `0x06`, under the checkpoint origin) to every checkpoint, beside the Ed25519 signature. The key, `checkpoint-mldsa44.key` on the data volume, is made on the first start with this on; from then on a start without that file is refused. Heads older than the key carry no such line. Needs the `pqc` extra |
@@ -324,7 +324,7 @@ Most MCP servers people run are npm or PyPI packages that their client starts on
 
 **What one observation does** (`histor/sandbox/histor_observe.py`, stdlib only):
 
-1. Install, under gVisor: npm with `--ignore-scripts`, pip with `--only-binary=:all:` — no code of the package runs. A PyPI package that only ships an sdist is reported as `no-wheel`, never built.
+1. Install under gVisor with `npm --ignore-scripts` or `pip --only-binary=:all:`. A PyPI package that only ships an sdist is reported as `no-wheel`. The `histor-fetch` bridge can reach public IPv4 HTTP/HTTPS and the two configured DNS resolvers. Its firewall blocks connections to the host, private and special-use ranges, other interfaces, forwarded published ports, and IPv6. The observer requires a fresh root-owned firewall verification for the exact Docker network ID before starting an install.
 2. Run, under gVisor's tracing runtime (`runsc-trace`): an internal network with no route out whose only resolver is the observer's DNS logger, read-only root, the package's own writable copy, `/tmp` a 64 MB tmpfs, an unprivileged uid, no capabilities, no new privileges, 512 MB memory with swap off, one CPU, 256 processes, no environment beyond `PATH`/`HOME`. HOME holds decoy credentials (SSH keys, cloud, registry and Git tokens, a wallet, shell history) and the working directory a decoy `.env`. The observer speaks MCP over stdin/stdout: `server/discover`, `tools/list` (legacy: `initialize`), then each of up to 15 tools once with canary arguments built from its schema (an address on `histor-trap.invalid`, a path to a decoy note) — inside the sandbox, against nothing real — then kills the container. npm install scripts, skipped at install, run on their own in a traced stage first.
 3. Answer: the version, its integrity hash, the image digest, a status (`ok`, `exited` — most often a server that needs a key or a path to start —, `install-failed`, `no-entry-point`, `no-wheel`, `timeout`, `protocol`) and the tools.
 
@@ -348,7 +348,7 @@ fully account for this run" never reads as "clean". Suggested by a reader of the
 
 **Which versions.** A version with successful, complete observer-3 evidence is cached. New versions, incomplete observations and older observers are retried, ordered by oldest attempt so popular failures cannot starve unobserved packages. `HISTOR_SANDBOX_MAX_PER_CRAWL` caps work per crawl. Sandbox infrastructure errors are not clean package results. Details and acceptance evidence: [observer 3](behaviour-v3.md).
 
-**Set up the sandbox host** (Ubuntu 24.04, Docker):
+**Set up the sandbox host** (Ubuntu 24.04, Docker, `nftables`):
 
 ```bash
 # gVisor from Google's signed apt repository, pinned to one release
@@ -356,7 +356,7 @@ curl -fsSL https://gvisor.dev/archive.key | gpg --dearmor -o /usr/share/keyrings
 #   fingerprint 6F1D F85E 3A71 C249 18E7  27D5 6FC6 D554 E32B D943 (The gVisor Authors)
 echo "deb [arch=amd64 signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases 20261005 main" \
   > /etc/apt/sources.list.d/gvisor.list
-apt-get update && apt-get install -y runsc
+apt-get update && apt-get install -y runsc nftables
 runsc install && systemctl reload docker      # a reload, not a restart: running containers stay up
 
 # the observer: user, network, images, TLS, token, systemd unit, firewall rule for HISTOR's host only

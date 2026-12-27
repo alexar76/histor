@@ -2,8 +2,8 @@
 
 > 🌐 **English** · [Русский](api.ru.md) · [Español](api.es.md) · [Français](api.fr.md) · [中文](api.zh.md)
 
-Base URL: `https://histor.modelmarket.dev`. Everything is public, unauthenticated and read-only
-except `POST /api/v1/check` (rate-limited) and the operator route. Public reads send
+Base URL: `https://histor.modelmarket.dev`. Public routes need no credentials.
+`POST /api/v1/check` and the upgrade brief are rate-limited. Public reads send
 `Access-Control-Allow-Origin: *`. OpenAPI: [`/api/openapi.json`](https://histor.modelmarket.dev/api/openapi.json).
 
 ```mermaid
@@ -52,6 +52,9 @@ For a package, each `timeline` row carries `packageVersion`, the version that ru
 |---|---|---|
 | GET | `/api/v1/changes?limit=&before=` | newest first; each with `summary.added`, `summary.removed`, `summary.modified[].fields` (word diff of descriptions, JSON-path diff of schemas) |
 | GET | `/api/v1/changes/<id>` | one change |
+| GET | `/api/v1/changes/<id>/evidence` | the recorded contract diff, both content-addressed snapshots and descriptors, and links to their labels and inclusion proofs at one signed head |
+| POST | `/api/v1/changes/<id>/upgrade-brief` | affected workflows and a retest checklist for a recorded change and your selection of public tools |
+| POST | `/api/v1/compare` | compare two public observations of the same target, review the events between them, and plan retests |
 | GET | `/api/v1/changes/<id>/cost` | what the change did to the tool list's token cost: every total before and after (`sent`, split into `names`, `descriptions`, `inputSchemas` and `structure`; `outputSchemas` and `listed` beside it), tools added and removed, and each tool whose count moved, with its description, its input schema and each top-level property of that schema apart |
 | GET | `/api/v1/servers/<id>/cost?limit=` | the current list's cost per tool, and the totals of its last changes (up to 50) |
 | GET | `/api/v1/servers/<id>/card` | the server's card next to what the server serves, tool by tool: `comparison.class` (`same`, `names`, `description`, `parameters`, `cosmetic`, the first that fits), the tools only one side lists, and for tools both list the description text (`card`, `served`), parameters (`onlyCard`, `onlyServed`, `changed`, `required`, `annotationsOnly`) and output schema that differ; `comparison` is null when the card lists no complete tool set or HISTOR has no served set; 404 when no card was found. The desk shows it at `/s/<id>#card` |
@@ -60,6 +63,89 @@ For a package, each `timeline` row carries `packageVersion`, the version that ru
 | GET | `/feed.xml` | Atom feed of the latest 50 changes; `?watch=<id>,<id>,…` (up to 100 target ids, as `/check` and the server pages give them) keeps only those servers and packages — a subscription in any feed reader |
 
 Counted as [tool-list-cost.md](tool-list-cost.md) counts (`o200k_base`). A deployment without the `cost` extra answers these three with 503.
+
+A `histor.change-evidence/v1` response has `before` and `after` in change order. Fetch each `toolSetUrl`,
+recompute its `mcp-tool-set-digest/1`, and compare it with `toolSetDigest` in the response, descriptor and label.
+Check each descriptor's RFC 8785 SHA-256 digest against the label's `verifiedWork.digestSRI`, and verify both
+`proofUrl` proofs against `sth` using the expected log key. The after label's `priorLabel` id and digest must
+identify the before label. The contract diff (`added`, `removed`, `modified`) can be recomputed from the two
+snapshots. `observedAt` and `protocolVersion` come from the crawl's observation rows and may be null for older
+records. The proof covers the signed contract labels. HTTP 404 means the change or a pair of distinct digested
+contracts is absent. HTTP 409 means the label pair or signed head is unavailable.
+
+With `toolSetDigest` and `previousToolSetDigest` in `POST /api/v1/check`, the signed answer includes
+`changeEvidence.changeId` when HISTOR has recorded that exact directed transition for the resolved target and
+the signed head covers its continuity label. It is omitted for unknown, reversed or unpublished pairs.
+
+### Upgrade brief
+
+Choose a recorded change and give each workflow an opaque ID and the public tool names it uses. This example asks what to retest after the recorded Formguide change.
+
+```bash
+curl -fsS https://histor.modelmarket.dev/api/v1/changes/1049608/upgrade-brief \
+  -H 'Content-Type: application/json' \
+  --data '{"workflows":[{"id":"workflow-1","tools":["get_frontier"]}]}' \
+  | jq '.dependencies[0].workflows'
+```
+
+The report uses `histor.upgrade-brief/v1`. Each workflow reports `retest`, `no_observed_change`, or
+`unknown`, plus the affected tools and suggested checks. `source` gives the change ID, both tool-set
+digests and the relative evidence URL when available. Coverage and limitations describe what HISTOR
+recorded. The checklist concerns published definitions. It leaves runtime behavior for your team to test.
+
+HISTOR computes the report against stored public observations, without invoking the tools. Keep workflow
+names, descriptions and launch configuration on your side. The personalised response uses `Cache-Control: no-store`.
+
+### Compare from a saved baseline
+
+Use `POST /api/v1/compare` with a public `endpoint` or a HISTOR `targetId`, both MTL/1 tool-set digests,
+and the same `workflows` and optional `lang` as the upgrade brief. Use the timestamps of your baseline and
+new reading to distinguish separate occurrences of the same digest. The example uses the two public
+observations in the Formguide demo.
+
+```bash
+curl -fsS https://histor.modelmarket.dev/api/v1/compare \
+  -H 'Content-Type: application/json' \
+  --data '{
+    "endpoint": "https://formguide.dev/mcp",
+    "previousToolSetDigest": "sha256-CsZp6zHnofJjN4YQSpYe259dpLLfpD+j4YG1v1mgGSE=",
+    "toolSetDigest": "sha256-yHm6glfKR/gkONT2BLuv3flyIqnlJVEsPuxaCcQRuPY=",
+    "beforeAt": "2026-12-26T04:37:03Z",
+    "afterAt": "2026-12-26T11:07:49Z",
+    "workflows": [{"id": "workflow-1", "tools": ["get_frontier"]}]
+  }'
+```
+
+Each optional RFC 3339 cutoff picks the most recent successful public observation at or before that time.
+The picked digest must match. With no `afterAt`, HISTOR selects the newest observation of the requested
+after digest. With no `beforeAt`, it selects the newest observation of the baseline digest strictly before
+the selected after observation. Equal digests require `beforeAt`. Compare the returned `observedAt` times
+to the window you intended, especially if a digest can recur. The response is confined to this log instance.
+
+A `histor.compare/v1` response has `status: "compared"` when it can compare both public core snapshots.
+If signed boundaries are available but the stored tool sets are unavailable or exceed report limits, it returns
+`status: "partial"` with `reason: "snapshot-unavailable"`, `report: null`, and the same recorded history and
+instructions evidence. Missing readings, unclear boundaries or missing proofs give `status: "unknown"` with a reason.
+The `report` contains the same workflow checklist format as the upgrade brief and describes the net difference.
+Both observation references include proof URLs under the same signed `sth`. A `labelObservedAt` can precede
+its selected reading when successive readings have the same contract. The labels authenticate the tool
+contract snapshots and their own observation times. The recorded read timestamps and server instructions digests
+come from the public observation rows.
+
+`history.changes` contains observed contract transitions between the two readings, including temporary
+changes that were reverted. Each entry has a change ID, a link, and `affectedTools` scoped to the requested
+names. `toolChangesCoverage` is `full`, `names-only` or `unknown`; large stored summaries are omitted
+from the in-request analysis and retain their links. `history.instructionsChanges` lists digest differences
+between successive successful readings with known instruction coverage and the same protocol. The
+`instructions.status` at the top compares only the two boundary readings. An empty digest means instructions
+were observed absent and `null` means they were unread. The API returns no instruction text.
+
+The history examines at most 400 readings and returns at most 50 contract changes. `history.truncated` indicates
+that a cap was reached, and `history.instructionsCoverage` describes how much of the recorded history supports
+the comparison. Both the report and the history are limited to what was observed. Failed reads and time between
+polls can hide changes. The workflow report compares core tool definitions and leaves historical extras
+coverage unknown. The API reads stored data only, limits request size to 16,384 UTF-8 bytes and shares the
+upgrade brief's rate limit. Responses use `Cache-Control: no-store`.
 
 For a package, a change also carries `from_package_version` and `to_package_version` (in `/cost`, `fromPackageVersion` and `toPackageVersion`): the last version that served the old list and the version that served the new one. Both are `null` for a remote server; `from_package_version` is `null` when the old list was last served before 2026-10-26.
 
@@ -168,8 +254,9 @@ holds the 2026-07-28 reading (`observed`); the handshake reading is kept beside 
 `otherRevision` (`protocolVersion`, `toolSetDigest`, `toolCount`, `readAt`, `besideToolSetDigest`)
 whenever the two lists differ. The answer is signed like a tree head (`type` `histor.check/v1`). If the
 set was never scanned and your address still has scan budget, the WARDEN sidecar scans it on the
-spot. Limits: 30 checks a minute and 20 fresh scans an hour per address; bodies over 2 MiB are
-refused. With `contribute`, nothing but the day's count for that digest is stored.
+spot. Limits: 120 checks a minute and 20 fresh scans an hour per address; a 429 says in `Retry-After` when
+to come back. For a long list take the [signed daily file](https://histor.modelmarket.dev/datasets/baseline/) instead.
+Bodies over 2 MiB are refused. With `contribute`, nothing but the day's count for that digest is stored.
 
 `url` is read as `endpoint` when `endpoint` is absent. The same lookup also answers a GET, for links
 and one-line clients: `GET /api/v1/check?endpoint=https://example.com/mcp` (or `url=`, `package=`,
@@ -178,7 +265,7 @@ digest or reports what HISTOR observed. A GET writes nothing (no contribution, n
 count), shares the limits above and is sent with `Cache-Control: no-store`. A browser that names no
 server is redirected to the form at `/check`; any other caller gets a 400 that says what to send.
 
-For a stdio server (an npm or PyPI package your client starts), send `package` — `npm:<name>` or `pypi:<name>` — instead of `endpoint`; PyPI names are normalised for you. `target.packageVersion` is the version HISTOR last observed in its [package sandbox](operations.md#package-sandbox). A package name is never counted as an unlisted host. Two more answers for a package. `packageLookalike` (`of`, `weekly`, `how`, `ownWeekly`), for any package asked about, listed or not, names the popular package this one is named like — one character away, the same name under another scope, or other separators — when that one is downloaded at least 100 times more; generic names such as `mcp-server` are nobody's to imitate. `target.packageSignals` is what the registry says about the version HISTOR observed: `provenance` (an attested CI build), `publisher` (never an email), `installScripts`, and `flags` for what changed since the version observed before it — `provenance-lost`, `publisher-changed`, `install-scripts-added`, `new-dependencies` — the marks of a stolen publishing token.
+For a stdio server (an npm or PyPI package your client starts), send `package` — `npm:<name>` or `pypi:<name>` — instead of `endpoint`; PyPI names are normalised for you. `target.packageVersion` is the version HISTOR last observed in its [package sandbox](operations.md#package-sandbox). `observed.pins` (`["mcp<2"]`) means that a fresh install of the package does not start, because it was written for version 1 of the MCP SDK, and that HISTOR read its tools with the old version; that reading is kept beside the log, so `firstPinned`, `unchangedSince` and `changes` are absent and `lastStatus` stays `exited`. A package name is never counted as an unlisted host. Two more answers for a package. `packageLookalike` (`of`, `weekly`, `how`, `ownWeekly`), for any package asked about, listed or not, names the popular package this one is named like — one character away, the same name under another scope, or other separators — when that one is downloaded at least 100 times more; generic names such as `mcp-server` are nobody's to imitate. `target.packageSignals` is what the registry says about the version HISTOR observed: `provenance` (an attested CI build), `publisher` (never an email), `installScripts`, and `flags` for what changed since the version observed before it — `provenance-lost`, `publisher-changed`, `install-scripts-added`, `new-dependencies` — the marks of a stolen publishing token.
 
 `declared` appears when the set you sent is one the server's publisher declares (next section): `toolSetDigest`, `toolCount`, `when` (the publisher's condition, in its words), `source` — `registry` for the registry entry itself, `url` for the declaration file it points at (then with `url`) — `registryVersion`, `firstDeclared`, `lastDeclared`. `match` still says what HISTOR observed: a declared set HISTOR never saw stays `different`, or `not-observed` when HISTOR holds no set at all, and the note adds that the publisher declares it, and where.
 
@@ -307,7 +394,35 @@ What it is and is not. It is what an unauthenticated read from HISTOR's address 
 
 ## The signed baseline (offline)
 
-`/datasets/baseline/histor-baseline.jsonl.gz` holds, once a day, what `/check` compares with: the tool-set digest of every server and package HISTOR has read, the earlier ones, and the dates, under a header signed by the log's key (`histor.baseline/v1`, `histor/baseline.py`). A client downloads it whole and compares on its own machine, so the question which server it runs is never sent. `clients/python/histor_baseline.py` verifies the file, reads a server and compares; `warden scan --histor-offline` (WARDEN 0.44.0 and later) does the same for the servers in a user's MCP configs. Answers are `/check`'s `match` values plus `not-in-baseline`. Page, format and limits: <https://histor.modelmarket.dev/datasets/baseline/>.
+`/datasets/baseline/histor-baseline.jsonl.gz` holds, once a day, what `/check` compares with: the tool-set digest of every server and package HISTOR has read, the earlier ones, and the dates, under a header signed by the log's key (`histor.baseline/v1`, `histor/baseline.py`). A client downloads it whole and compares on its own machine, so the question which server it runs is never sent. `clients/python/histor_baseline.py` verifies the file, reads a server and compares; `warden scan --histor-offline` (WARDEN 0.44.0 and later) does the same for the servers in a user's MCP configs. Answers are `/check`'s `match` values plus `not-in-baseline`. Rows name the other public observers that last read the same set (`observers`), from the files of the daily cross-check. Page, format and limits: <https://histor.modelmarket.dev/datasets/baseline/>.
+
+## The signed malware list (offline)
+
+`/datasets/malware/warden-malware-list.gz` holds the npm and PyPI packages that two public sources record as malware, rebuilt every hour. The header is signed with the log's key (`warden.malware-list/v1`). A client downloads the whole file and looks names up on its own machine, so HISTOR does not learn which packages it runs.
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 340}}}%%
+flowchart TD
+  A["OpenSSF malicious-packages<br/>npm and PyPI records"] --> J["every hour: reduced to names,<br/>versions and identifiers"]
+  B["OpenSourceMalware.com<br/>reports, through Vulnesis"] --> J
+  J --> G["one gzip file, signed with the log's key"]
+  G --> W["WARDEN 0.45.0 and later,<br/>at most every 6 hours"]
+  G --> Y["your own script"]
+  W --> R["the package is looked up<br/>on the client's machine"]
+  Y --> R
+```
+
+```bash
+curl -sO https://histor.modelmarket.dev/datasets/malware/warden-malware-list.gz
+gunzip -c warden-malware-list.gz | awk -F'\t' '$1 == "pypi" && $2 == "zotero-mcp-server"'
+```
+
+- The first line is a JSON header: the date, the number of packages, the commit and date of each source, and the size and SHA-256 of everything after that line. The Ed25519 signature covers the header in RFC 8785 form; the key is at `/api/v1/issuer`. `warden-malware-list.json` beside the file is the header alone.
+- Every other line is tab-separated: ecosystem, package, source (`ossf` or `osm`), versions, version ranges, identifiers. `*` means every version, `-` an empty field.
+- HISTOR adds no judgement of its own. The signature says what the two sources held at the commits in the header. WARDEN blocks an `ossf` match and only reports an `osm` one.
+- A package that is not listed is not thereby safe.
+
+Page, format and limits: <https://histor.modelmarket.dev/datasets/malware/>.
 
 ## Subregistry (the MCP registry's v0.1 API)
 

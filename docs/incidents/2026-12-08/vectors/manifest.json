@@ -1,0 +1,163 @@
+{
+  "vectors": [
+    {
+      "id": "witnessed-entry-T0820",
+      "dir": "v1/witnessed-entry-T0820",
+      "description": "Entry in the last checkpoint both the witnesses and the first history share. The restored log extends it.",
+      "not_after": {
+        "basis": "witness cosignature",
+        "by_quorum": {
+          "1": {
+            "time": 1796717720,
+            "file": "checkpoint-4419348.txt"
+          },
+          "2": {
+            "time": 1796717720,
+            "file": "checkpoint-4419348.txt"
+          },
+          "3": {
+            "time": 1796717722,
+            "file": "checkpoint-4419348.txt"
+          },
+          "4": {
+            "time": 1796717724,
+            "file": "checkpoint-4419348.txt"
+          },
+          "5": {
+            "time": 1796717725,
+            "file": "checkpoint-4419348.txt"
+          },
+          "6": {
+            "time": 1796717725,
+            "file": "checkpoint-4419348.txt"
+          }
+        }
+      },
+      "held_at_T": {
+        "1": true,
+        "2": true,
+        "3": true,
+        "4": true,
+        "5": true,
+        "6": true
+      },
+      "view_consistent": true
+    },
+    {
+      "id": "first-branch-entry-T0830",
+      "dir": "v1/first-branch-entry-T0830",
+      "description": "Entry of the first history, added after the witnessed checkpoint. The log signed a head over it; no witness did.",
+      "not_after": null,
+      "held_at_T": {
+        "1": false,
+        "2": false,
+        "3": false,
+        "4": false,
+        "5": false,
+        "6": false
+      },
+      "view_consistent": false
+    },
+    {
+      "id": "second-branch-entry-T1000",
+      "dir": "v1/second-branch-entry-T1000",
+      "description": "Entry of the second history at the same index and tree size. The log signed a head over it; the witnesses refused that history.",
+      "not_after": null,
+      "held_at_T": {
+        "1": false,
+        "2": false,
+        "3": false,
+        "4": false,
+        "5": false,
+        "6": false
+      },
+      "view_consistent": false
+    },
+    {
+      "id": "second-branch-entry-moved-T1000",
+      "dir": "v1/second-branch-entry-moved-T1000",
+      "description": "The same document after the repair: appended again to the restored log, 642 positions later. Its anchor time is that of the repair.",
+      "not_after": {
+        "basis": "witness cosignature",
+        "by_quorum": {
+          "1": {
+            "time": 1796742843,
+            "file": "current.txt"
+          },
+          "2": {
+            "time": 1796742847,
+            "file": "current.txt"
+          },
+          "3": {
+            "time": 1796742848,
+            "file": "current.txt"
+          },
+          "4": {
+            "time": 1796742849,
+            "file": "current.txt"
+          },
+          "5": {
+            "time": 1796742851,
+            "file": "current.txt"
+          },
+          "6": {
+            "time": 1796742852,
+            "file": "current.txt"
+          }
+        }
+      },
+      "held_at_T": {
+        "1": false,
+        "2": false,
+        "3": false,
+        "4": false,
+        "5": false,
+        "6": false
+      },
+      "view_consistent": true
+    },
+    {
+      "id": "second-branch-entry-moved-T1600",
+      "dir": "v1/second-branch-entry-moved-T1600",
+      "description": "The same evidence asked at a later T.",
+      "not_after": {
+        "basis": "witness cosignature",
+        "by_quorum": {
+          "1": {
+            "time": 1796742843,
+            "file": "current.txt"
+          },
+          "2": {
+            "time": 1796742847,
+            "file": "current.txt"
+          },
+          "3": {
+            "time": 1796742848,
+            "file": "current.txt"
+          },
+          "4": {
+            "time": 1796742849,
+            "file": "current.txt"
+          },
+          "5": {
+            "time": 1796742851,
+            "file": "current.txt"
+          },
+          "6": {
+            "time": 1796742852,
+            "file": "current.txt"
+          }
+        }
+      },
+      "held_at_T": {
+        "1": true,
+        "2": true,
+        "3": true,
+        "4": true,
+        "5": true,
+        "6": true
+      },
+      "view_consistent": true
+    }
+  ]
+}

@@ -16,6 +16,7 @@ HISTOR respects robots.txt: servers whose robots.txt disallows it have no recent
 - [Server pages](https://histor.modelmarket.dev/servers): every listed server, each with its tool sets and the word-level diff of every change.
 - [API reference](https://github.com/alexar76/histor/blob/main/docs/api.md): all routes, request and response fields.
 - [Signed daily baseline](https://histor.modelmarket.dev/datasets/baseline/): one 7 MB file with the current tool-set digest of every server and package read, to check a tool list offline before pinning it. Python client and LiteLLM example.
+- [Known-malicious npm and PyPI packages](https://histor.modelmarket.dev/datasets/malware/): one signed file, rebuilt every hour from OpenSSF malicious-packages and OpenSourceMalware.com. WARDEN checks launch lines against it.
 - [A month of pinned MCP tools](https://histor.modelmarket.dev/datasets/pins-2026-12/): of 16,265 remote servers, 35.3% served another tool list within 30 days (20 November to 20 December 2026), 76% of those with the same server version. CSV per server.
 
 ## Changes across the ecosystem
@@ -25,6 +26,12 @@ HISTOR respects robots.txt: servers whose robots.txt disallows it have no recent
 - [Weekly summary](https://histor.modelmarket.dev/weekly): changes per week, with and without a version change.
 - [Live counts](https://histor.modelmarket.dev/api/v1/stats): servers listed and pinned, changes in the last 24 hours, 7 and 30 days, log size.
 - [Atom feed](https://histor.modelmarket.dev/feed.xml)
+
+## Websites (WebMCP)
+
+- [HISTOR for the web](https://histor.modelmarket.dev/web/): the tools that websites register for an AI agent in the visitor's browser (WebMCP), read once a day, with the history of each site at `https://histor.modelmarket.dev/web/s/<site>/` and as JSON at `https://histor.modelmarket.dev/web/api/<site>.json`. A separate signed log.
+- [How the websites are read](https://histor.modelmarket.dev/web/about/)
+- [How many websites use WebMCP](https://histor.modelmarket.dev/web/statistics/): the share of popular sites with tools, counted daily, next to Chrome's usage counters and other counts; as JSON at `https://histor.modelmarket.dev/web/statistics.json`.
 
 ## Open data and citation
 

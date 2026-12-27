@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from histor import __version__, toolcost
-from histor.mcpclient import MAX_PAGES, MAX_TOOLS, PROTOCOL_VERSION
+from histor.mcpclient import MAX_EMPTY_PAGES, MAX_TOOLS, PROTOCOL_VERSION
 
 MAX_LINE_BYTES = 8 * 1024 * 1024
 MODERN_PROTOCOL_VERSIONS = ("2026-07-28",)
@@ -209,21 +209,27 @@ class _Stdio:
         self.negotiate()
         tools: list[Any] = []
         cursor = None
-        for _ in range(MAX_PAGES):
+        seen: set[str] = set()
+        empty = 0
+        while True:  # bounded by MAX_TOOLS, the empty-page budget and cursors that may not come back
             params = {"cursor": cursor} if cursor else {}
             result = self.request("tools/list", self.metadata(params, self.protocol_version) if self.modern else params)
             page = result.get("tools")
             if not isinstance(page, list):
                 raise SourceError("tools/list returned no tools array")
+            if not page:
+                empty += 1
+                if empty > MAX_EMPTY_PAGES:
+                    raise SourceError(f"tools/list sent more than {MAX_EMPTY_PAGES} pages without tools; observation incomplete")
             tools += page
             if len(tools) > MAX_TOOLS:
                 raise SourceError(f"more than {MAX_TOOLS} tools")
             cursor = result.get("nextCursor")
             if cursor is None:
                 return tools
-            if not isinstance(cursor, str) or not cursor:
+            if not isinstance(cursor, str) or not cursor or cursor in seen:
                 raise SourceError("tools/list returned an invalid pagination cursor; observation incomplete")
-        raise SourceError(f"tools/list still had pages after {MAX_PAGES}")
+            seen.add(cursor)
 
     def close(self) -> None:
         try:

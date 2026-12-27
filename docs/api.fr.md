@@ -145,7 +145,7 @@ après poignée de main est conservée à côté du journal et figure dans `othe
 (`protocolVersion`, `toolSetDigest`, `toolCount`, `readAt`, `besideToolSetDigest`) chaque fois que les
 deux listes diffèrent. La réponse est signée comme une tête d’arbre (`type` `histor.check/v1`).
 Si l’ensemble n’a jamais été analysé et que votre adresse dispose encore d’un budget d’analyse, le
-sidecar WARDEN l’analyse sur-le-champ. Limites : 30 contrôles par minute et 20 nouvelles analyses par
+sidecar WARDEN l’analyse sur-le-champ. Limites : 120 contrôles par minute et 20 nouvelles analyses par
 heure, par adresse ; les corps de plus de 2 MiB sont refusés. Avec `contribute`, rien d’autre que le
 décompte du jour pour cette empreinte n’est stocké.
 
@@ -157,7 +157,7 @@ dans une URL : un GET compare une empreinte ou indique ce que HISTOR a observé.
 `Cache-Control: no-store`. Un navigateur qui ne nomme aucun serveur est redirigé vers le formulaire
 `/check` ; tout autre client reçoit un 400 qui dit quoi envoyer.
 
-Pour un serveur stdio (un paquet npm ou PyPI que votre client lance), envoyez `package` — `npm:<nom>` ou `pypi:<nom>` — au lieu d’`endpoint` ; les noms PyPI sont normalisés pour vous. `target.packageVersion` est la dernière version qu’HISTOR a observée dans son [bac à sable des paquets](operations.fr.md#bac-à-sable-des-paquets). Un nom de paquet n’est jamais compté comme hôte inconnu. Deux réponses de plus pour un paquet. `packageLookalike` (`of`, `weekly`, `how`, `ownWeekly`), pour tout paquet demandé, listé ou non, nomme le paquet populaire auquel ce nom ressemble — à un caractère près, le même nom sous un autre scope, ou d’autres séparateurs — quand celui-ci est téléchargé au moins 100 fois plus ; les noms génériques comme `mcp-server` ne sont à personne. `target.packageSignals` est ce que dit le registre de la version qu’HISTOR a observée : `provenance` (une compilation attestée en CI), `publisher` (jamais un e-mail), `installScripts`, et `flags` pour ce qui a changé depuis la version observée avant : `provenance-lost`, `publisher-changed`, `install-scripts-added`, `new-dependencies` — les marques d’un jeton de publication volé.
+Pour un serveur stdio (un paquet npm ou PyPI que votre client lance), envoyez `package` — `npm:<nom>` ou `pypi:<nom>` — au lieu d’`endpoint` ; les noms PyPI sont normalisés pour vous. `target.packageVersion` est la dernière version qu’HISTOR a observée dans son [bac à sable des paquets](operations.fr.md#bac-à-sable-des-paquets). `observed.pins` (`["mcp<2"]`) signifie qu’une nouvelle installation du paquet ne démarre pas, car il a été écrit pour la version 1 du SDK MCP, et qu’HISTOR a lu ses outils avec l’ancienne version ; cette lecture est conservée à côté du journal, donc `firstPinned`, `unchangedSince` et `changes` sont absents et `lastStatus` reste `exited`. Un nom de paquet n’est jamais compté comme hôte inconnu. Deux réponses de plus pour un paquet. `packageLookalike` (`of`, `weekly`, `how`, `ownWeekly`), pour tout paquet demandé, listé ou non, nomme le paquet populaire auquel ce nom ressemble — à un caractère près, le même nom sous un autre scope, ou d’autres séparateurs — quand celui-ci est téléchargé au moins 100 fois plus ; les noms génériques comme `mcp-server` ne sont à personne. `target.packageSignals` est ce que dit le registre de la version qu’HISTOR a observée : `provenance` (une compilation attestée en CI), `publisher` (jamais un e-mail), `installScripts`, et `flags` pour ce qui a changé depuis la version observée avant : `provenance-lost`, `publisher-changed`, `install-scripts-added`, `new-dependencies` — les marques d’un jeton de publication volé.
 
 `declared` apparaît quand l’ensemble envoyé est un ensemble que déclare l’éditeur du serveur (section suivante) : `toolSetDigest`, `toolCount`, `when` (la condition de l’éditeur, dans ses mots), `source` — `registry` s’il est dans l’entrée du registre elle-même, `url` s’il est dans le fichier de déclaration vers lequel elle pointe (alors avec `url`) —, `registryVersion`, `firstDeclared`, `lastDeclared`. `match` dit toujours ce qu’HISTOR a observé : un ensemble déclaré qu’HISTOR n’a jamais vu reste `different`, ou `not-observed` quand HISTOR n’a aucun ensemble, et la note ajoute que l’éditeur le déclare, et où.
 
@@ -213,6 +213,34 @@ Une déclaration est la parole de l’éditeur : le registre garantit qu’elle 
 - `lastRun.registryEndpoints` compte les entrées de points de terminaison distants de ce registre lors de la même exploration.
 - `targets.listed` compte toutes les entrées de l’index actuel, dont les points de terminaison distants et les paquets des différentes sources. Ce chiffre correspond au `total` renvoyé par `/api/v1/servers` sans filtre au même moment.
 - `targets.pinned` compte les entrées de l’index actuel qui ont un ensemble d’outils épinglé.
+
+## La liste signée des logiciels malveillants (hors ligne)
+
+`/datasets/malware/warden-malware-list.gz` contient les paquets npm et PyPI que deux sources publiques recensent comme malveillants. Elle est reconstruite toutes les heures et son en-tête est signé avec la clé du journal (`warden.malware-list/v1`). Le client télécharge le fichier entier et cherche les noms sur sa propre machine ; HISTOR n'apprend donc pas quels paquets il exécute.
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 340}}}%%
+flowchart TD
+  A["OpenSSF malicious-packages<br/>fiches npm et PyPI"] --> J["toutes les heures : restent les noms,<br/>versions et identifiants"]
+  B["OpenSourceMalware.com<br/>signalements, via Vulnesis"] --> J
+  J --> G["un fichier gzip, signé avec la clé du journal"]
+  G --> W["WARDEN 0.45.0 et suivants,<br/>au plus toutes les 6 heures"]
+  G --> Y["votre propre script"]
+  W --> R["le paquet est cherché<br/>sur la machine du client"]
+  Y --> R
+```
+
+```bash
+curl -sO https://histor.modelmarket.dev/datasets/malware/warden-malware-list.gz
+gunzip -c warden-malware-list.gz | awk -F'\t' '$1 == "pypi" && $2 == "zotero-mcp-server"'
+```
+
+- La première ligne est un en-tête JSON : la date, le nombre de paquets, le commit et la date de chaque source, ainsi que la taille et le SHA-256 de tout ce qui suit cette ligne. La signature Ed25519 couvre l'en-tête sous sa forme RFC 8785 ; la clé se trouve à `/api/v1/issuer`. `warden-malware-list.json`, à côté du fichier, ne contient que l'en-tête.
+- Les autres lignes sont séparées par des tabulations : écosystème, paquet, source (`ossf` ou `osm`), versions, plages de versions, identifiants. `*` signifie toutes les versions, `-` un champ vide.
+- HISTOR n'ajoute aucun jugement. La signature dit ce que contenaient les deux sources aux commits de l'en-tête. WARDEN bloque une correspondance `ossf` et se contente de signaler une correspondance `osm`.
+- Un paquet absent de la liste n'est pas sûr pour autant.
+
+Page, format et limites : <https://histor.modelmarket.dev/datasets/malware/>.
 
 ## Fédération (AIMarket Hub)
 

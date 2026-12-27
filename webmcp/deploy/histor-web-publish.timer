@@ -1,0 +1,7 @@
+[Unit]
+Description=HISTOR for the web: publish each hour until the day's readings are in
+[Timer]
+OnCalendar=*-*-* *:20:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target

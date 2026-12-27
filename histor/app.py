@@ -10,6 +10,7 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import json
+import math
 import re
 import secrets
 import threading
@@ -32,6 +33,7 @@ from histor import (
     __version__,
     badge,
     card_compare,
+    compare,
     diffing,
     fingerprint_profiles,
     fingerprints,
@@ -39,6 +41,7 @@ from histor import (
     predecessor_reader,
     subregistry,
     toolcost,
+    upgrade_brief,
     watch_paid,
 )
 from histor import instructions as instructions_mod
@@ -58,6 +61,7 @@ from histor.delivery_links import DeliveryLinks
 from histor.extras import scheme_for_digest
 from histor.journey import EVENTS as JOURNEY_EVENTS
 from histor.journey import SOURCES as JOURNEY_SOURCES
+from histor.kept import Kept
 from histor.labels import CONTINUITY, OBSERVATION, SHORT
 from histor.lookalike import default_index
 from histor.packages import package_key
@@ -133,6 +137,7 @@ PRODUCT_ID = "histor"
 #: How often server cards differ from what their servers serve, and where the card lives (2026-11-28).
 CARD_STUDY = "https://modelmarket.dev/blog/more-than-one-in-three-mcp-server-cards-disagrees-with-its-own-server/"
 MAX_CHECK_BYTES = 2 * 1024 * 1024
+UPGRADE_BRIEF_RATE_PER_MIN = 20
 
 
 SPA_ROUTES = ("/", "/servers", "/changes", "/log", "/check", "/about", "/stats", "/watch")
@@ -168,6 +173,7 @@ DESK_ROUTE_META = {
     ),
 }
 MONGODB_GUIDE = "/mongodb-mcp-read-only-tools.html"
+INTEGRATIONS_GUIDE = "/integrations"
 VC_MEDIA = "application/vc"
 # A proof whose path crosses a tree node the log does not hold. On 2026-12-08 a host move lost the nodes under
 # positions 4,418,706-4,419,347; the tree above them is whole (the witnesses cosign it), but an inclusion proof for
@@ -281,6 +287,11 @@ def _approval_event_path(target_id: str, event_id: int, *, lang: str = "en", exa
     return f"/s/{target_id}?{APPROVAL_FILTER}{event_query}{lang_query}#approval-change-{event_id}"
 
 
+def _tool_event_path(target_id: str, event_id: int, *, lang: str = "en") -> str:
+    lang_query = "" if lang == "en" else f"&lang={lang}"
+    return f"/s/{target_id}?event={event_id}{lang_query}#change-{event_id}"
+
+
 def _approval_card(change: dict[str, Any], lang: str, *, global_view: bool = False) -> str:
     event_id = change["id"]
     observed = _shown(change["observedAt"])
@@ -355,7 +366,8 @@ def _server_summary(t: dict[str, Any], copy: dict[str, Any]) -> str:
     )
 
 
-def _server_prerender(t: dict[str, Any], tools_json: str | None, lang: str, change: dict[str, Any] | None) -> str:
+def _server_prerender(t: dict[str, Any], tools_json: str | None, lang: str, change: dict[str, Any] | None,
+                      earlier: dict[str, Any] | None = None, *, exact: bool = False) -> str:
     """What the desk shows for one server, as plain HTML inside #view.
 
     Without it all /s/<id> pages were the landing page with another <title> — 99.7% the same
@@ -366,14 +378,27 @@ def _server_prerender(t: dict[str, Any], tools_json: str | None, lang: str, chan
     name = t["title"] or t["name"]
     day = lambda v: str(v)[:10] if v else "—"  # noqa: E731
     copy = CARD_TEXT[lang]
+    # Numbers as text: _shown() turns a bare 0 into an empty cell, and "Changes on record" with nothing after it
+    # read as unknown on every server that has never changed (seen live on 25 December 2026).
     values = (day(t["first_pinned"]), day(t["unchanged_since"]), day(t["last_ok"]),
-              t["ok_observations"], t["changes"], "—" if t["current_count"] is None else t["current_count"])
+              str(int(t["ok_observations"] or 0)), str(int(t["changes"] or 0)),
+              "—" if t["current_count"] is None else str(int(t["current_count"])))
     facts = zip(copy["facts"], values, strict=True)
     out = [f'<div class="detail"><div class="desk-entry"><h2 class="desk-heading">{_shown(name, 200)}</h2>',
            f'<p class="mono muted">{_shown(t["name"], 200)} · {_shown(t["endpoint"], 300)}</p>']
     target_id = t["id"]
     if change:
-        out.append(f'<p><strong>{copy["latest"]}</strong> · {_shown(change["observed_at"])}</p>')
+        event = change["id"]
+        when = _shown(change["observed_at"])
+        heading = copy["selected_change" if exact else "latest"]
+        href = xml_escape(_tool_event_path(target_id, event, lang=lang))
+        summary = change["summary"]
+        counts = {key: len(summary.get(key) or []) for key in ("added", "removed", "modified")}
+        count_text = copy["change_names" if summary.get("detail") == "names-only" else "change_counts"]
+        out.append(f'<article class="result" id="change-{event}">'
+                   f'<p><strong><a href="{href}">{heading}</a></strong> · '
+                   f'<time datetime="{when}">{when}</time></p>'
+                   f'<p>{count_text.format(**counts)}</p></article>')
     out.append('<div class="cta">')
     out.append(f'<a class="btn btn-primary" data-journey="watch_feed_clicked" href="/feed.xml?watch={target_id}">'
                f'{copy["follow"]}</a>')
@@ -391,6 +416,13 @@ def _server_prerender(t: dict[str, Any], tools_json: str | None, lang: str, chan
         out.append(f'<p class="muted">{_shown(t["description"])}</p>')
     out.append('<dl class="facts">' + "".join(f"<div class=\"fact\"><dt class=\"k\">{k}</dt><dd class=\"v\">{_shown(v)}</dd></div>"
                                              for k, v in facts) + "</dl>")
+    if earlier and earlier.get("firstPinned") and str(earlier.get("record") or "").startswith("https://"):
+        # The dates and the count above run across both logs; this says which part the earlier one holds and where.
+        n = int(earlier.get("changes") or 0)
+        record = f'<a href="{_shown(earlier["record"], 400)}">{_shown(earlier.get("origin") or earlier["record"], 200)}</a>'
+        out.append('<p class="faint">' + copy["earlier"].format(
+            first=day(earlier["firstPinned"]), last=day(earlier.get("lastObserved")),
+            changes=f"{n} change{'' if n == 1 else 's'}", changes_n=n, record=record) + "</p>")
     try:
         tools = json.loads(tools_json) if tools_json else []
     except ValueError:
@@ -411,6 +443,10 @@ def _server_prerender(t: dict[str, Any], tools_json: str | None, lang: str, chan
         out.append(f'<p class="faint"><a href="/p/{_shown(namespace, 200)}">{_shown(namespace, 200)}</a></p>')
     out.append("</div>")
     return "".join(out)
+
+
+# The daily file of every current tool set (histor.baseline): what a caller with a long list should read.
+BASELINE_PAGE = "https://histor.modelmarket.dev/datasets/baseline/"
 
 
 class RateLimiter:
@@ -443,6 +479,13 @@ class RateLimiter:
                 return False
             hits.append(now)
             return True
+
+    def wait_s(self, key: str, limit: int, window_s: float) -> int:
+        """Whole seconds until *key* has room again, 0 when it has some now. Counts nothing."""
+        now = time.monotonic()
+        with self._lock:
+            hits = [t for t in self._hits.get(key, ()) if now - t <= window_s]
+        return 0 if len(hits) < limit else max(1, math.ceil(window_s - (now - hits[-limit])))
 
 
 def _xml_text(value: Any) -> str:
@@ -514,6 +557,7 @@ def create_app(services: Services) -> FastAPI:
     # pages are published at logs.modelmarket.dev or at histor.modelmarket.dev.
     tiles_path = settings.log_path
     limiter = RateLimiter()
+    upgrade_brief_slots = threading.BoundedSemaphore(2)
     proxies = []
     for entry in settings.trusted_proxies:
         try:
@@ -521,10 +565,16 @@ def create_app(services: Services) -> FastAPI:
         except ValueError:
             continue
 
+    warm_at_start: list[Kept] = []
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         thread = threading.Thread(target=scheduler, args=(services,), name="histor-scheduler", daemon=True)
         thread.start()
+        if settings.is_prod:
+            # Made while the server starts, so the first reader after a restart does not wait for it.
+            for kept in warm_at_start:
+                kept.refresh_in_background()
         threading.Thread(target=watch_paid.worker, args=(services,), name="histor-watch", daemon=True).start()
         if services.delivery_links is not None:
             threading.Thread(target=delivery_links.worker, args=(services.stop,), name="histor-delivery",
@@ -563,6 +613,8 @@ def create_app(services: Services) -> FastAPI:
         return response
 
     @app.options("/api/v1/check")
+    @app.options("/api/v1/compare")
+    @app.options("/api/v1/changes/{change_id}/upgrade-brief")
     @app.options("/ai-market/v2/invoke")
     def preflight() -> Response:
         # A JSON POST from another origin (the GitHub Pages desk) is preceded by this. No
@@ -717,6 +769,12 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(status_code=404, detail="unknown confirmation hint change")
         return [row]
 
+    def _tool_change_record(target_id: str, event: int) -> dict[str, Any]:
+        row = store.change(event)
+        if row is None or row["target_id"] != target_id:
+            raise HTTPException(status_code=404, detail="unknown tool change for this server")
+        return row
+
     def _approval_atom_discovery(html: str, feed_path: str) -> str:
         feed_url = xml_escape(settings.public_base + feed_path)
         return re.sub(r'<link rel="alternate" type="application/atom\+xml"[^>]*/>',
@@ -773,7 +831,16 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(status_code=404, detail="guide missing")
         return Response(mongodb_guide.read_text(encoding="utf-8"), media_type="text/html")
 
-    @app.get("/s/{target_id}", include_in_schema=False)
+    integrations_guide = settings.landing_dir / "integrations.html"
+
+    @app.api_route(INTEGRATIONS_GUIDE, methods=["GET", "HEAD"], include_in_schema=False)
+    def integrations_page() -> Response:
+        if not integrations_guide.is_file():
+            raise HTTPException(status_code=404, detail="guide missing")
+        return Response(integrations_guide.read_text(encoding="utf-8"), media_type="text/html",
+                        headers={"Cache-Control": "no-cache"})
+
+    @app.api_route("/s/{target_id}", methods=["GET", "HEAD"], include_in_schema=False)
     def server_page(request: Request, target_id: str, lang: str = "en", approval_relaxing: bool = False,
                     event: int | None = Query(None, ge=1, le=_ID_MAX)) -> Response:
         """The desk, with this server's own title and description in the HTML: what a search engine
@@ -781,19 +848,25 @@ def create_app(services: Services) -> FastAPI:
         page = spa(request)
         t = store.target(target_id) if re.fullmatch(r"[0-9a-f]{16}", target_id) else None
         if t is None:
-            if approval_relaxing and event is not None:
+            if event is not None:
                 raise HTTPException(status_code=404, detail="unknown server")
+            page.status_code = 404
             return page
         lang = lang if lang in CARD_TEXT else "en"
         copy = CARD_TEXT[lang]
+        # The whole history, as /api/v1/servers/<id> reads it: across a log switch the first pin, "unchanged since"
+        # and the number of changes include the predecessor log's record of the server (histor.lineage_view). The
+        # card and the link preview counted from the day of the switch: on 25 December 2026 a server with 37 recorded
+        # changes since 5 December said "8 changes on record since 2026-12-20" to every reader without scripts.
+        held = store.predecessor_servers([target_id]).get(target_id)
+        t = lineage_view.merged(t, held)
+        earlier = _predecessor(target_id) if held and held.get("first_pinned") else None
         package = t["transport"] == "stdio"
-        title = copy["title_package" if package else "title_remote"].format(name=t["title"] or t["name"])
-        desc = copy["description"].format(endpoint=t["endpoint"])
+        name = t["title"] or t["name"]
+        title = copy["title_package" if package else "title_remote"].format(name=name)
         summary = _server_summary(t, copy)
-        if summary:
-            desc = summary + " " + desc
-        if package:
-            desc += " " + copy["sandbox"]
+        desc = (f'{summary} {copy["description"]}' if summary
+                else copy["unobserved"].format(name=name))
 
         base_url = f"{settings.public_base}/s/{target_id}"
         variants = {code: base_url if code == "en" else f"{base_url}?lang={code}" for code in CARD_TEXT}
@@ -823,8 +896,12 @@ def create_app(services: Services) -> FastAPI:
             html = _approval_atom_discovery(html, f"/feed.xml?watch={target_id}&{APPROVAL_FILTER}")
         else:
             tools = store.blob_text(t["current_toolset"], "toolset") if t["current_toolset"] else None
-            latest = store.changes(limit=1, target_id=target_id) if t["changes"] else []
-            record = _server_prerender(t, tools, lang, latest[0] if latest else None)
+            if event is not None:
+                change = _tool_change_record(target_id, event)
+            else:
+                latest = store.changes(limit=1, target_id=target_id) if t["changes"] else []
+                change = latest[0] if latest else None
+            record = _server_prerender(t, tools, lang, change, earlier, exact=event is not None)
         html = html.replace('<div id="view" aria-live="polite"></div>',
                             f'<div id="view" aria-live="polite">{_safe_view_html(record)}</div>', 1)
         # schema.org for this server (the page, the server, its publisher as breadcrumb): after the site's own block.
@@ -928,7 +1005,12 @@ def create_app(services: Services) -> FastAPI:
         if not count:
             kept = store.get_meta(key)
             return (json.loads(kept) if kept else None), True
-        return _cached(f"week:{slug}", 86400, load), True
+        # Its own key. The unfinished week is cached under f"week:{slug}" for ten minutes, and
+        # the age test uses the TTL of whoever asks: read on Sunday afternoon, that entry was
+        # still "fresh" under this 24-hour TTL after midnight, so the first hours of Monday
+        # served the partial numbers as the finished week (complete: true, and in the Atom
+        # feed, whose entries never change once a week is over), with nothing kept in meta.
+        return _cached(f"week-final:{slug}", 86400, load), True
 
     def _week_response(request: Request, slug: str) -> Response:
         numbers, complete = _week(slug)
@@ -964,10 +1046,14 @@ def create_app(services: Services) -> FastAPI:
         numbers, complete = _week(slug)
         return {"type": "histor.week/v1", "week": slug, "complete": complete, **numbers}
 
+    # One pass over the index, small rows: five seconds on the production log. Kept for six hours outside the page
+    # cache, which is emptied when crawlers fill it; after the first making no reader waits for the next one.
+    statistics_kept = Kept("mcp-statistics", 6 * 3600, lambda: pages_mod.survey(
+        store.survey_rows(changed_since=_ago(30), first_read_by=_ago(30), read_since=_ago(7)), _now()))
+    warm_at_start.append(statistics_kept)
+
     def _statistics() -> dict[str, Any]:
-        # One pass over the index, small rows; kept for six hours.
-        return _cached("mcp-statistics", 6 * 3600, lambda: pages_mod.survey(
-            store.survey_rows(changed_since=_ago(30), first_read_by=_ago(30), read_since=_ago(7)), _now()))
+        return statistics_kept.get()
 
     @app.api_route("/mcp-statistics", methods=["GET", "HEAD"], include_in_schema=False)
     def statistics_page(request: Request) -> Response:
@@ -1022,6 +1108,8 @@ def create_app(services: Services) -> FastAPI:
     @app.get("/sitemap-site.xml", include_in_schema=False)
     def sitemap_site() -> Response:
         routes = SPA_ROUTES + ((MONGODB_GUIDE,) if mongodb_guide.is_file() else ())
+        if integrations_guide.is_file():
+            routes += (INTEGRATIONS_GUIDE,)
         routes += tuple(r for r in settings.sitemap_extra if r not in routes)
         last = pages_mod.last_complete_week(datetime.now(UTC))
         routes += ("/mcp-statistics", "/declared", "/zh", "/weekly") + tuple(
@@ -1422,6 +1510,7 @@ def create_app(services: Services) -> FastAPI:
         t = store.target_with_extras(target_id)
         if t is None:
             raise HTTPException(status_code=404, detail="unknown server")
+        selected_change = _tool_change_record(target_id, event) if event is not None else None
         history = store.history(target_id)
         # Runs of the same outcome collapse into one row: 300 identical "ok" days are one fact. Two
         # versions (package, server-reported or registry-listed) are two facts even when they served
@@ -1483,6 +1572,8 @@ def create_app(services: Services) -> FastAPI:
             # The server's history before this log began, in the predecessor log; null when there is none.
             "predecessor": _predecessor(target_id),
         }
+        if selected_change is not None:
+            page["selectedChange"] = delivery_links.decorate([selected_change])[0]
         # The predecessor's timeline and changes after this log's own, each of its rows marked with its log ("log"),
         # so the record holds the server's whole history without a second request. predecessor.included says whether
         # they are in (false: the predecessor could not be read just now; the link still works).
@@ -1558,13 +1649,19 @@ def create_app(services: Services) -> FastAPI:
 
     @app.get("/security-feed.xml")
     def security_feed(watch: str | None = Query(None, max_length=1800)) -> Response:
-        from histor.security_events import events
+        from histor.security_events import events, newest_events
         ids = watch.split(",") if watch else None
         if ids and (len(ids) > 100 or any(not re.fullmatch(r"[0-9a-f]{16}", v) for v in ids)):
             raise HTTPException(status_code=400, detail="watch requires target ids")
-        with store.db.read() as tx:
-            latest = tx.one("SELECT MAX(seq) AS seq FROM security_events")
-        rows = events(store, after=max(0, int((latest or {}).get("seq") or 0) - 200), limit=200, targets=ids)[-50:]
+        if ids:
+            # The newest 50 events of the watched servers. The window used to be the last 200
+            # events of the whole log with the watch applied inside it: one event of a watched
+            # server followed by 250 events of others gave a feed with no entry.
+            rows = newest_events(store, targets=ids, limit=50)
+        else:
+            with store.db.read() as tx:
+                latest = tx.one("SELECT MAX(seq) AS seq FROM security_events")
+            rows = events(store, after=max(0, int((latest or {}).get("seq") or 0) - 200), limit=200)[-50:]
         entries = []
         for row in reversed(rows):
             event = row["event"]
@@ -1625,6 +1722,130 @@ def create_app(services: Services) -> FastAPI:
         if row is None:
             raise HTTPException(status_code=404, detail="unknown change")
         return delivery_links.decorate([row])[0]
+
+    def change_anchor(row: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        if not (row["from_toolset"] and row["to_toolset"] and row["from_toolset"] != row["to_toolset"]):
+            raise HTTPException(status_code=404, detail="no change between two digested tool contracts")
+        after = store.label(row["label_id"]) if row["label_id"] else None
+        if after is None or after["method"] != CONTINUITY:
+            raise HTTPException(status_code=409, detail="the change has no continuity label")
+        detail = json.loads(after["body"])["credentialSubject"]["mcpTrustLabel"]
+        prior = detail["priorLabel"]
+        before = store.label(prior["id"])
+        if (before is None or before["digest"] != prior["digestSRI"]
+                or before["target_id"] != row["target_id"] or after["target_id"] != row["target_id"]
+                or before["subject"] != row["from_subject"] or after["subject"] != row["to_subject"]):
+            raise HTTPException(status_code=409, detail="the change has no matching prior label")
+        sth = store.latest_sth()
+        if sth is None or not before["leaf_index"] < after["leaf_index"] < sth["treeSize"]:
+            raise HTTPException(status_code=409, detail="no signed tree head covers this change yet")
+        return before, after, sth
+
+    @app.get("/api/v1/changes/{change_id}/evidence")
+    def change_evidence(change_id: int) -> Response:
+        """The two contract snapshots, linked by a continuity label in a common signed tree head."""
+        row = store.change(change_id) if 0 < change_id <= _ID_MAX else None
+        if row is None:
+            raise HTTPException(status_code=404, detail="unknown change")
+        before, after, sth = change_anchor(row)
+
+        def side(prefix: str, label_row: dict[str, Any], reading: dict[str, Any] | None) -> dict[str, Any]:
+            toolset = row[f"{prefix}_toolset"]
+            subject = row[f"{prefix}_subject"]
+            label_url = f"/api/v1/labels/{quote(label_row['id'], safe='')}"
+            return {"toolSetDigest": toolset, "toolSetUrl": f"/api/v1/toolsets/{quote(toolset, safe='')}",
+                    "subjectDigest": subject, "descriptorUrl": f"/api/v1/descriptors/{quote(subject, safe='')}",
+                    "observedAt": reading["observed_at"] if reading else None,
+                    "protocolVersion": reading["protocol"] if reading else None,
+                    "serverVersion": row[f"{prefix}_server_version"],
+                    "packageVersion": row[f"{prefix}_package_version"],
+                    "labelId": label_row["id"], "labelUrl": label_url, "labelObservedAt": label_row["observed_at"],
+                    "proofUrl": f"{label_url}/proof?tree_size={sth['treeSize']}"}
+
+        before_reading, after_reading = store.change_readings(row)
+        return JSONResponse({
+            "type": "histor.change-evidence/v1", "changeId": change_id,
+            "target": {"id": row["target_id"], "name": row["name"], "endpoint": row["endpoint"]},
+            "digestProfile": "mcp-tool-set-digest/1", "sth": sth,
+            "before": side("from", before, before_reading), "after": side("to", after, after_reading),
+            "summary": row["summary"],
+        }, headers={"Cache-Control": "public, max-age=300"})
+
+    def recorded_upgrade_brief(change_id: int, workflows: list[dict[str, Any]], lang: str) -> dict[str, Any]:
+        if not upgrade_brief_slots.acquire(blocking=False):
+            raise HTTPException(status_code=503, detail="upgrade brief is busy", headers={"Retry-After": "5"})
+        try:
+            row = store.change(change_id) if 0 < change_id <= _ID_MAX else None
+            if row is None:
+                raise HTTPException(status_code=404, detail="unknown change")
+            try:
+                change_anchor(row)
+            except HTTPException:
+                evidence_url = None
+            else:
+                evidence_url = f"/api/v1/changes/{change_id}/evidence"
+            before, after = row["from_toolset"], row["to_toolset"]
+            blobs = (store.blob_text(before, "toolset") if before else None,
+                     store.blob_text(after, "toolset") if after else None)
+            return upgrade_brief.build_recorded_report(row, blobs, store.change_readings(row), workflows,
+                                                       lang=lang, evidence_url=evidence_url)
+        finally:
+            upgrade_brief_slots.release()
+
+    @app.post("/api/v1/changes/{change_id}/upgrade-brief", openapi_extra={
+        "requestBody": {
+            "required": True,
+            "description": f"At most {upgrade_brief.MAX_PUBLIC_REQUEST_BYTES} UTF-8 bytes and "
+                           f"{upgrade_brief.MAX_SELECTED_TOOLS} distinct tool names across workflows.",
+            "content": {"application/json": {
+                "schema": upgrade_brief.PUBLIC_REQUEST_SCHEMA,
+                "example": {"workflows": [{"id": "workflow-1", "tools": ["get_weather"]}]},
+            }},
+        },
+    })
+    async def change_upgrade_brief(change_id: int, request: Request) -> Response:
+        """Review public snapshots for a recorded change and a list of opaque workflow selections."""
+        if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
+            raise HTTPException(status_code=415, detail="request must use application/json")
+        bucket = f"upgrade-brief:{client_ip(request)}"
+        if not limiter.allow(bucket, UPGRADE_BRIEF_RATE_PER_MIN, 60):
+            wait = max(1, limiter.wait_s(bucket, UPGRADE_BRIEF_RATE_PER_MIN, 60))
+            raise HTTPException(status_code=429, detail="upgrade brief rate limit", headers={"Retry-After": str(wait)})
+        raw = await read_bounded_body(request, upgrade_brief.MAX_PUBLIC_REQUEST_BYTES)
+        try:
+            workflows, lang = upgrade_brief.parse_public_workflows(raw)
+        except upgrade_brief.InvalidInput as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        report = await run_in_threadpool(recorded_upgrade_brief, change_id, workflows, lang)
+        return JSONResponse(report, headers={"Cache-Control": "no-store"})
+
+    def public_comparison(query: compare.Comparison) -> dict[str, Any]:
+        if not upgrade_brief_slots.acquire(blocking=False):
+            raise HTTPException(status_code=503, detail="comparison is busy", headers={"Retry-After": "5"})
+        try:
+            return compare.build(store, query, log_origin=settings.checkpoint_origin)
+        finally:
+            upgrade_brief_slots.release()
+
+    @app.post("/api/v1/compare", openapi_extra={"requestBody": {"required": True, "content": {
+        "application/json": {"schema": compare.REQUEST_SCHEMA},
+    }}})
+    async def comparison(request: Request) -> Response:
+        """Review two public observations and the recorded events between them."""
+        if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
+            raise HTTPException(status_code=415, detail="request must use application/json")
+        # Share the report request budget and worker slots with the single-change report.
+        bucket = f"upgrade-brief:{client_ip(request)}"
+        if not limiter.allow(bucket, UPGRADE_BRIEF_RATE_PER_MIN, 60):
+            wait = max(1, limiter.wait_s(bucket, UPGRADE_BRIEF_RATE_PER_MIN, 60))
+            raise HTTPException(status_code=429, detail="comparison rate limit", headers={"Retry-After": str(wait)})
+        raw = await read_bounded_body(request, upgrade_brief.MAX_PUBLIC_REQUEST_BYTES)
+        try:
+            query = compare.parse_request(raw)
+        except upgrade_brief.InvalidInput as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        report = await run_in_threadpool(public_comparison, query)
+        return JSONResponse(report, headers={"Cache-Control": "no-store"})
 
     # -- what a tool list costs (histor.toolcost) -------------------------------------
 
@@ -1804,7 +2025,7 @@ def create_app(services: Services) -> FastAPI:
                 parts.append(f"removed: {', '.join(s['removed'][:10])}")
             if s["modified"]:
                 parts.append(f"modified: {', '.join(m['tool'] for m in s['modified'][:10])}")
-            link = f"{settings.public_base}/s/{c['target_id']}"
+            link = settings.public_base + _tool_event_path(c["target_id"], c["id"])
             entries.append(
                 "<entry>"
                 f"<id>{_xml_text(settings.public_base)}/changes/{c['id']}</id>"
@@ -2001,13 +2222,19 @@ def create_app(services: Services) -> FastAPI:
         # spend the shared ceiling for the others.
         return all(limiter.allow(f"{kind}:{key}", per_min, 60) for key, per_min in reversed(buckets))
 
+    def refused(kind: str, buckets: list[tuple[str, int]], detail: str) -> HTTPException:
+        """The 429 for a caller over its limit: when to come back, and for checks where the whole record is one file."""
+        wait = max([1, *(limiter.wait_s(f"{kind}:{key}", per_min, 60) for key, per_min in buckets)])
+        return HTTPException(status_code=429, detail=detail, headers={"Retry-After": str(wait)})
+
     def run_check(body: dict[str, Any], who: list[tuple[str, int]], *, count_unlisted: bool = True) -> dict[str, Any]:
         """Synchronous on purpose: callers run it in the threadpool, never on the event loop.
 
         *count_unlisted* False keeps a lookup from writing anything: a GET stays a safe method, so
         a link a crawler follows cannot add a host to the operator's list of unlisted ones."""
         if not allow_all("check", who):
-            raise HTTPException(status_code=429, detail="too many checks; slow down")
+            raise refused("check", who, f"too many checks: {who[-1][1]} a minute. To compare many servers or packages, "
+                          f"take the signed daily file instead: {BASELINE_PAGE}")
         addr = who[0][0]  # the bare address — always first, and not forgeable by a header
         key = who[-1][0]  # the narrowest identity: the buyer when a hub names one
         scan_rate = settings.check_scan_rate_per_hour
@@ -2358,7 +2585,7 @@ def create_app(services: Services) -> FastAPI:
         if cap == "histor.check@v1":
             return receipt(run_check(inner, who), cap, inner)
         if not allow_all("invoke", who):
-            raise HTTPException(status_code=429, detail="too many calls; slow down")
+            raise refused("invoke", who, "too many calls; slow down")
         if cap == "histor.server@v1":
             endpoint, name = inner.get("endpoint"), inner.get("name")
             for value in (endpoint, name):

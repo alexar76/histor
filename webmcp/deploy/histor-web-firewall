@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# The reader opens strangers' pages, so its network reaches the public internet and nothing else: not this host, not
+# its other containers, not private or link-local ranges. Run before every start; any failure stops the run.
+# histor-firewall keeps the first rule of INPUT and DOCKER-USER for itself, so these go to the second place.
+set -euo pipefail
+NET=histor-web-read BR=br-histor-web IPT="iptables -w"
+docker network inspect "$NET" >/dev/null 2>&1 || docker network create --driver bridge --subnet 10.233.0.0/24 \
+  -o com.docker.network.bridge.name="$BR" -o com.docker.network.bridge.enable_icc=false "$NET" >/dev/null
+[ "$(docker network inspect "$NET" --format '{{index .Options "com.docker.network.bridge.name"}} {{.EnableIPv6}}')" = "$BR false" ]
+$IPT -N HISTOR-WEB 2>/dev/null || true
+$IPT -F HISTOR-WEB
+for range in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3; do
+  $IPT -A HISTOR-WEB -d "$range" -j DROP
+done
+$IPT -A HISTOR-WEB -p tcp -m multiport --dports 80,443 -j RETURN
+$IPT -A HISTOR-WEB -p udp -m multiport --dports 53,443 -j RETURN
+$IPT -A HISTOR-WEB -p tcp --dport 53 -j RETURN
+$IPT -A HISTOR-WEB -j DROP
+place() { # chain rule...
+  local chain=$1; shift
+  while $IPT -D "$chain" "$@" 2>/dev/null; do :; done
+  if [ "$($IPT -S "$chain" | grep -c '^-A')" -ge 1 ]; then $IPT -I "$chain" 2 "$@"; else $IPT -I "$chain" 1 "$@"; fi
+}
+place INPUT -i "$BR" -j DROP
+place DOCKER-USER -i "$BR" -m conntrack --ctstate NEW -j HISTOR-WEB
+$IPT -C INPUT -i "$BR" -j DROP
+$IPT -C DOCKER-USER -i "$BR" -m conntrack --ctstate NEW -j HISTOR-WEB

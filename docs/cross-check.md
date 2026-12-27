@@ -87,6 +87,8 @@ Each row the observer published is compared with HISTOR's timeline for that serv
 
 Two additions of 1 December 2026, from the exchange in [histor#13](https://github.com/alexar76/histor/issues/13). A source may give each row `protocol_version`, the MCP revision the server chose for that read (MCP Transparency Log does from 2 December); the report then carries `protocol` with both revisions. And the report counts `disagree` rows by endpoint host (`disagree_by_host`, hosts with two or more), so a gateway that serves many listings from one host and changes them all at once is one line, not dozens of unrelated servers.
 
+Every `disagree` row also shows the versions available for that comparison. In `protocol`, `theirs` is the MCP revision the server selected for the peer, `histor` is the revision from HISTOR's comparison, and `theirs_requested` is the revision the peer requested when it publishes one. For example, mcpwatch's input field `protocol` records the request in `initialize`. Only the negotiated peer version can affect how the digests are compared. JSON uses `null` for unknown negotiated versions, and the Markdown table shows `unknown`.
+
 The server page (`/api/v1/servers/<id>`) carries the newest 400 reads, which for a server read every half hour is about
 eight days. CrawlCheck's feed also gives the list before each change, read up to weeks earlier. A row whose window
 starts before the oldest read on a full page is judged against `/api/v1/servers/<id>?at=<read_at>`, which returns the

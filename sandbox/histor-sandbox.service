@@ -1,7 +1,7 @@
 [Unit]
 Description=HISTOR package sandbox (observes npm/PyPI MCP servers under gVisor)
-After=docker.service network-online.target
-Requires=docker.service
+After=docker.service network-online.target histor-fetch-firewall.service
+Requires=docker.service histor-fetch-firewall.service
 
 [Service]
 User=histor-sandbox
