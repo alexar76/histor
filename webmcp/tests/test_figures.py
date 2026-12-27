@@ -1,7 +1,6 @@
 import json
 
 import pytest
-
 from weblog import figures
 from weblog.book import Book, Refused, parse_readings
 from weblog.pages import build

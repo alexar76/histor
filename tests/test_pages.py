@@ -335,8 +335,9 @@ def test_the_statistics_page_is_served_whole_with_its_json_and_is_in_the_sitemap
 
 def _at(monkeypatch, stamp: str) -> None:
     """Make the app's wall clock read `stamp` (the crawler's clock is the world's own)."""
-    import histor.app as app_module
     from datetime import UTC, datetime
+
+    import histor.app as app_module
 
     frozen = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
 
