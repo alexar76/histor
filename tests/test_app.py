@@ -1060,6 +1060,12 @@ def test_integrations_guide_serves_both_examples_and_is_crawlable(api):
     assert 'id="retest"' in response.text and 'id="formguide-retest"' in response.text
     for asset in ("retest-demo.js", "histor-retest.js"):
         assert client.get(f"/assets/{asset}").status_code == 200
+    kit_path = "/assets/mcp-upgrade-ci-google-ads-v1.zip"
+    assert f'href="{kit_path}" download' in response.text
+    kit = client.get(kit_path)
+    assert kit.status_code == client.head(kit_path).status_code == 200
+    assert kit.headers["content-type"] == "application/zip"
+    assert kit.content.startswith(b"PK\x03\x04")
     assert f"{path}</loc>" in client.get("/sitemap-site.xml").text
 
 

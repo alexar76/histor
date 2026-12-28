@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.14.32 (unreleased)
+## 0.14.32 — 2026-12-27
 
 - **`/datasets/malware/`: known-malicious npm and PyPI packages as one signed file.** `deploy/malware-list/` rebuilds
   WARDEN's list every hour from OpenSSF malicious-packages and OpenSourceMalware.com (through the Vulnesis database,

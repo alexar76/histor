@@ -4,7 +4,7 @@
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>Integrate HISTOR into your catalog or CI</title>
-  <meta name="description" content="Compare MCP catalog observations with HISTOR, or use WARDEN to review changes to MCP tool definitions in CI. Start with two public examples."/>
+  <meta name="description" content="Compare MCP catalog observations with HISTOR, review tool changes with WARDEN in CI, or replay a recorded package upgrade offline."/>
   <link rel="canonical" href="https://histor.modelmarket.dev/integrations"/>
   <meta property="og:type" content="website"/>
   <meta property="og:title" content="Integrate HISTOR into your catalog or CI"/>
@@ -102,6 +102,14 @@ mountRetestButton(document.getElementById('formguide-retest'), {
     <p><a href="/api/v1/changes/1049608/evidence">Formguide change evidence</a> ·
       <a href="/s/f167b258a178ca2f">Formguide observations</a> ·
       <a href="https://github.com/alexar76/warden/blob/main/docs/scan.md#github-action">WARDEN CI setup</a></p>
+    <h3 id="google-ads-ci">Replay an MCP upgrade offline</h3>
+    <p>Two captures of <code>mcp-google-ads</code> 3.1.2 match. The 4.0.0 capture keeps the same 21 tools and negotiates a different MCP revision. The CI check reports that revision change for review.</p>
+    <p><a href="/assets/mcp-upgrade-ci-google-ads-v1.zip" download>Download the Google Ads MCP CI kit (ZIP)</a> ·
+      <a href="https://modelmarket.dev/blog/same-mcp-tools-different-runtime-a-300-pair-replay/">Read the Version Lab study</a></p>
+    <pre><code>python3 check_upgrade.py demo</code></pre>
+    <h3 id="toolscope-ci">Compare the same Google Ads snapshots with ToolScope</h3>
+    <p>ToolScope v0.3.1 matched all 21 tool definitions in both comparisons. HISTOR flagged the change in negotiated MCP revision from <code>2024-11-05</code> to <code>2026-07-28</code>. The example runs both checks offline in CI and saves their results in one JSON report.</p>
+    <p><a href="/assets/toolscope-google-ads-ci-example.zip" download>Download the ToolScope and HISTOR CI example (ZIP)</a></p>
     <h3>Get a retest checklist through the API</h3>
     <p>Give HISTOR the public tools each workflow uses. The upgrade brief lists affected tools and what to retest against the recorded change. Use local IDs to map the answer back to your workflows.</p>
     <pre><code>curl -fsS --max-time 20 https://histor.modelmarket.dev/api/v1/changes/1049608/upgrade-brief \
