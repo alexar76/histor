@@ -8,7 +8,6 @@ from pathlib import Path
 
 from tool_set_digest import DigestError, contract, extras
 
-
 FORMAT = "histor.mcp-upgrade-snapshot/v1"
 FIELDS = ("protocolVersion", "toolSetDigest", "toolExtrasDigest")
 SIZE_LIMIT = 16 * 1024 * 1024

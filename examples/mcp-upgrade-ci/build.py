@@ -8,7 +8,6 @@ import lzma
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 MTL = REPO / "mcp-tool-set-digest"

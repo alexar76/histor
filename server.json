@@ -7,13 +7,13 @@
     "url": "https://github.com/alexar76/histor",
     "source": "github"
   },
-  "version": "0.14.32",
+  "version": "0.14.33",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "aimarket-histor",
-      "version": "0.14.32",
+      "version": "0.14.33",
       "transport": {
         "type": "stdio"
       },

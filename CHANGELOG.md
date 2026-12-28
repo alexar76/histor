@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.33 — 2026-12-28
+
+- **The PyPI build's ruff check passes.** `examples/mcp-upgrade-ci/` had an extra blank line after
+  each import block (I001) and two `zip()` calls without `strict=` (B905). Tag v0.14.32 exists and
+  stays; this is the version that publishes.
+
 ## 0.14.32 — 2026-12-27
 
 - **`/datasets/malware/`: known-malicious npm and PyPI packages as one signed file.** `deploy/malware-list/` rebuilds

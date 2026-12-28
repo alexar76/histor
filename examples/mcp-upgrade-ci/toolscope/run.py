@@ -14,7 +14,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
-
 HISTOR_SHA = "ff4bb51b19f8446c9d30fb6e5fb5f75a91252a00d7cebe67829eac508a376ef7"
 TOOLSCOPE_SHA = "24bfc5bb8eca70bb798f10af71bede6e8a376d605a9515e60b4f16e5b9cf489d"
 HISTOR_ROOT = "mcp-upgrade-ci-google-ads"
@@ -100,7 +99,7 @@ def run_checks(node, work, paths):
     if code == 2:
         return result
     converted = [work / f"scope-{i}.json" for i in range(len(paths))]
-    for source, target in zip(paths, converted):
+    for source, target in zip(paths, converted, strict=True):
         export_toolscope(source, target)
     baseline, repeat, candidate = converted
     control = scope_compare(node, work, baseline, repeat)
@@ -133,7 +132,7 @@ def main(argv=None):
             unpack_members(args.toolscope_kit, TOOLSCOPE_SHA, TOOLSCOPE_ROOT, (f"scripts/{COMPARATOR}",), work)
             paths = [work / "fixtures" / name for name in FIXTURES]
             if args.mode == "compare":
-                for original, copy in zip((args.baseline, args.repeat, args.candidate), paths):
+                for original, copy in zip((args.baseline, args.repeat, args.candidate), paths, strict=True):
                     copy.write_bytes(read_bounded(original))
             result = run_checks(node_runner(args.node), work, paths)
     except (OSError, ValueError, KeyError, BadZipFile, RecursionError, subprocess.TimeoutExpired) as error:
