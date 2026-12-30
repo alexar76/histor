@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Build the public ZIP of this example, byte for byte the same on every run."""
+"""Build the public ZIP of this example, byte for byte the same on every run.
+
+LICENSE-HISTOR is a copy kept here: the GitHub mirror writes its own LICENSE at the root, and the ZIP must not differ there.
+"""
 
 import argparse
 import hashlib
@@ -8,12 +11,12 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 HERE = Path(__file__).resolve().parent
 DESTINATION = HERE.parents[1] / "docs/landing/assets/mcp-same-version-ci-v1.zip"
-NAMES = ("README.md", "same_version.py", "workflow.yml", "fixtures/release-1.json", "fixtures/release-2.json", "fixtures/today.json")
+NAMES = ("README.md", "same_version.py", "workflow.yml", "fixtures/release-1.json", "fixtures/release-2.json", "fixtures/today.json",
+         "LICENSE-HISTOR")
 
 
 def build(output: Path) -> None:
     files = {name: (HERE / name).read_bytes() for name in NAMES}
-    files["LICENSE-HISTOR"] = (HERE.parents[1] / "LICENSE").read_bytes()
     files["SHA256SUMS"] = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in sorted(files.items())).encode("utf-8")
     with ZipFile(output, "w") as archive:
         for name, data in sorted(files.items()):
