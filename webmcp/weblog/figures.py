@@ -76,7 +76,8 @@ they are <a href="https://shopify.dev/docs/api/web-mcp">on every store with a Li
     chrome = "".join(f"<tr><td>{day(d)}</td><td>{v}</td></tr>" for d, v in CHROME)
     return f"""<header class="web-head"><p class="kicker">Counted daily</p><h1>How many websites use WebMCP?</h1>
 <p class="lead">{lead} The number depends on what is counted, so here is ours, with the method, next to the counts made by others.</p>
-<p class="quiet">Our figures: {day(ours['date'])}, renewed every day. <a href="/web/statistics.json">The same as JSON</a>.</p></header>
+<p class="quiet">Our figures: {day(ours['date'])}, renewed every day.
+<a href="/web/compare/">Compare readings by site</a> · <a href="/web/statistics.json">The same as JSON</a></p></header>
 <div class="web-metrics">{tile}
 <div class="metric"><div class="v">{ours['sitesWithTools']:,}</div><div class="k">websites with tools read on {day(ours['date'])}</div></div>
 <div class="metric"><div class="v">{ours['tools']:,}</div><div class="k">tools on them</div></div>

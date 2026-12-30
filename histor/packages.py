@@ -68,6 +68,34 @@ def parse_package(key: str) -> tuple[str, str] | None:
 SANDBOX_NETWORK = "no route out"
 
 
+LIBRARY_NAME = re.compile(r"^(?:@[a-z0-9][a-z0-9._-]{0,63}/)?[a-z0-9][a-z0-9._-]{0,63}$")
+LIBRARY_VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$")
+LIBRARIES_MAX = 12
+
+
+def resolved_libraries(value: Any) -> dict[str, str] | None:
+    """The observer's ``libraries`` member as it is kept: the SDK and schema libraries an install resolved, name to
+    version. None when the observer did not report the member (an older one), which is not the same as ``{}``, an
+    install that holds none of them. Anything that is not a plain name and version is left out."""
+    if not isinstance(value, dict):
+        return None
+    kept = {name: version for name, version in value.items()
+            if isinstance(name, str) and isinstance(version, str) and LIBRARY_NAME.match(name) and LIBRARY_VERSION.match(version)}
+    return dict(sorted(kept.items())[:LIBRARIES_MAX])
+
+
+def moved_libraries(before: Any, after: Any) -> list[dict[str, str | None]] | None:
+    """Which of those libraries differ between two launch records, as ``{name, from, to}`` with None for a side that
+    did not have the library. None when either record does not say (a remote server, an older observer): the answer is
+    then unknown, and an empty list would claim that nothing moved."""
+    old = before.get("libraries") if isinstance(before, dict) else None
+    new = after.get("libraries") if isinstance(after, dict) else None
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return None
+    return [{"name": name, "from": old.get(name), "to": new.get(name)}
+            for name in sorted(set(old) | set(new)) if old.get(name) != new.get(name)]
+
+
 def launch_record(observer: str, conditions: dict[str, Any] | None, supplied: dict[str, Any] | None) -> dict[str, Any]:
     """How one package run was launched, for its observation: who ran it, in what, with what supplied."""
     record: dict[str, Any] = {"observer": observer or None, **(conditions or {}), "network": SANDBOX_NETWORK}
@@ -282,7 +310,11 @@ class PackageReader:
         observed = doc.get("version") if isinstance(doc.get("version"), str) else ""
         observer = str(doc.get("observer") or "")[:20]
         behaviour = doc.get("behaviour") if isinstance(doc.get("behaviour"), dict) else None
-        conditions = {k: str(doc[k])[:200] for k in ("image", "imageTag", "runtime", "entry") if isinstance(doc.get(k), str) and doc[k]} or None
+        conditions: dict[str, Any] | None = {k: str(doc[k])[:200] for k in ("image", "imageTag", "runtime", "entry")
+                                             if isinstance(doc.get(k), str) and doc[k]} or None
+        libraries = resolved_libraries(doc.get("libraries"))
+        if libraries is not None:
+            conditions = {**(conditions or {}), "libraries": libraries}
         given = doc.get("supplied") if isinstance(doc.get("supplied"), dict) else {}
         supplied = {k: [str(v)[:100] for v in given.get(k) or [] if isinstance(v, str)][:8] for k in ("env", "args", "pins")}
         if isinstance(given.get("runtime"), str) and given["runtime"]:

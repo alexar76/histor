@@ -783,3 +783,90 @@ def test_a_failure_of_observer_5_before_its_fixes_runs_once_more(world, status, 
     world["clock"].advance(days=1)
     services.crawler.run()
     assert len(fake.runs) == (2 if retried else 1)
+
+
+def test_resolved_libraries_keeps_names_and_versions_and_tells_not_reported_from_none_installed():
+    from histor.packages import launch_record, moved_libraries, resolved_libraries
+
+    assert resolved_libraries(None) is None and resolved_libraries(["mcp"]) is None   # an observer that does not report them
+    assert resolved_libraries({}) == {}                                                # an install that holds none
+    assert resolved_libraries({"pydantic": "2.14.4", "mcp": "2.4.1", "@modelcontextprotocol/sdk": "1.32.3",
+                               "<script>": "1", "mcp-types": "not a version", "zod": 4}) == {
+        "@modelcontextprotocol/sdk": "1.32.3", "mcp": "2.4.1", "pydantic": "2.14.4"}
+    old = launch_record("5", {"image": "python:3.12", "libraries": {"mcp": "1.26.0", "pydantic": "2.12.5"}}, None)
+    new = launch_record("5", {"image": "python:3.12", "libraries": {"mcp": "2.4.1", "pydantic": "2.12.5", "mcp-types": "0.3.0"}}, None)
+    assert moved_libraries(old, new) == [{"name": "mcp", "from": "1.26.0", "to": "2.4.1"},
+                                         {"name": "mcp-types", "from": None, "to": "0.3.0"}]
+    assert moved_libraries(old, old) == []
+    # Unknown is not "nothing moved": a remote server, or a run by an observer that did not report them.
+    assert moved_libraries(None, new) is None and moved_libraries(launch_record("5", {"image": "x"}, None), new) is None
+
+
+def test_a_package_that_stands_still_is_installed_again_and_a_moved_library_is_named(world):
+    """The dependency study of 2026-12-30: 38 of 150 packages served another tool list at the same version once
+    their dependencies had moved. Off by default; with both settings, an old good run is repeated, a list that moved
+    is a change between one version and itself, and the change names the libraries the two installs resolved."""
+    from dataclasses import replace
+
+    from fastapi.testclient import TestClient
+
+    from histor.app import create_app
+
+    s = world["services"]
+    fake = FakePackages()
+    s.crawler.packages = fake
+    key = "pypi:acme-mcp"
+    t = package_target("io.a/acme", key)
+    world["targets"].append(t)
+    fake.latest[key] = "1.0.0"
+    fake.tools[(key, "1.0.0")] = [tool("read_graph", "Read the knowledge graph.\n\nArgs:\n    name: the node")]
+    fake.conditions["1.0.0"] = {"image": "python:3.12", "libraries": {"mcp": "1.26.0", "pydantic": "2.12.5"}}
+    s.crawler.run()
+    world["clock"].advance(days=40)
+    stats = s.crawler.run()["packages"]
+    assert (stats["unchanged"], stats["repeated"], stats["repeatable"]) == (1, 0, 0) and len(fake.runs) == 1, "off by default"
+
+    s.crawler.settings = replace(s.crawler.settings, package_repeat_days=30, package_repeat_per_crawl=5)
+    # The framework now writes the description itself: the same package version, another list.
+    fake.tools[(key, "1.0.0")] = [tool("read_graph", "Read the knowledge graph.")]
+    fake.conditions["1.0.0"] = {"image": "python:3.12", "libraries": {"mcp": "2.4.1", "pydantic": "2.12.5"}}
+    stats = s.crawler.run()["packages"]
+    assert (stats["repeated"], stats["repeatable"], stats["due"]) == (1, 1, 1)
+    assert [r[2] for r in fake.runs] == ["1.0.0", "1.0.0"]
+    (change,) = s.store.changes(target_id=t.id)
+    assert (change["from_package_version"], change["to_package_version"]) == ("1.0.0", "1.0.0")
+    assert change["libraries"] == [{"name": "mcp", "from": "1.26.0", "to": "2.4.1"}]
+    assert [json.loads(h["launch"])["libraries"]["mcp"] for h in s.store.history(t.id)] == ["2.4.1", "1.26.0"]
+
+    world["clock"].advance(days=1)
+    stats = s.crawler.run()["packages"]
+    assert (stats["repeated"], stats["repeatable"]) == (0, 0) and len(fake.runs) == 2, "its good run is a day old now"
+
+    with TestClient(create_app(s)) as client:
+        assert client.get(f"/api/v1/changes/{change['id']}").json()["libraries"] == change["libraries"]
+        assert client.get(f"/api/v1/changes/{change['id']}/cost").json()["change"]["libraries"] == change["libraries"]
+        page = client.get(f"/s/{t.id}").text
+        assert "The package version did not change (1.0.0)." in page
+        assert "Libraries the install resolved differently: mcp 1.26.0 → 2.4.1." in page
+        assert "Версия пакета не менялась (1.0.0)." in client.get(f"/s/{t.id}?lang=ru").text
+
+
+def test_a_change_says_nothing_about_libraries_when_a_side_did_not_report_them(world):
+    s = world["services"]
+    fake = FakePackages()
+    s.crawler.packages = fake
+    t = package_target()
+    world["targets"].append(t)
+    v1 = [tool("read_graph", "Read the knowledge graph.")]
+    plan = (("1.0.0", v1, {"image": "node:22-slim"}),                                     # an observer before the member
+            ("1.0.1", v1 + [tool("write_graph", "Write to it.")], {"image": "node:22-slim", "libraries": {"zod": "3.25.76"}}),
+            ("1.0.2", v1, {"image": "node:22-slim", "libraries": {"zod": "3.25.76"}}))
+    for version, tools, conditions in plan:
+        fake.latest["npm:@a/mem"] = version
+        fake.tools[("npm:@a/mem", version)] = tools
+        fake.conditions[version] = conditions
+        s.crawler.run()
+        world["clock"].advance(days=1)
+    newest, oldest = s.store.changes(target_id=t.id)
+    assert oldest["libraries"] is None, "one side unknown: not a claim that nothing moved"
+    assert newest["libraries"] == [], "both sides reported them and none differs"

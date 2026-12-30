@@ -154,3 +154,17 @@ def test_002_backfills_scan_sets_so_an_upgrade_reissues_nothing(backend, monkeyp
     with backend.read() as tx:
         rows = {r["id"]: r["scan_sets"] for r in tx.execute("SELECT id, scan_sets FROM targets")}
     assert rows == {"pinned": "sha256-P|sha256-R", "never-read": None}
+
+
+def test_029_adds_the_moved_libraries_and_leaves_older_changes_unknown(backend, monkeypatch):
+    import histor.migrations as m
+
+    monkeypatch.setattr(m, "MIGRATIONS", m.MIGRATIONS[:28])
+    apply_migrations(backend)
+    with backend.transaction() as tx:
+        tx.execute("INSERT INTO changes(target_id, observed_at, summary) VALUES(?, ?, ?)", ("pkg", "2026-12-29T10:00:00Z", "{}"))
+    monkeypatch.undo()
+    assert apply_migrations(backend) == m.MIGRATIONS[-1][0] == 29
+    with backend.read() as tx:
+        row = tx.one("SELECT libraries FROM changes WHERE target_id='pkg'")
+    assert row["libraries"] is None

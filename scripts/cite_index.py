@@ -28,10 +28,34 @@ SERIES_DOI = "10.5281/zenodo.23512759"
 AUTHOR = "Artamokhov, Aleksandr"
 UA = {"User-Agent": "histor-cite-index (+https://histor.modelmarket.dev/datasets/cite/)"}
 
+RUGSNARE_CHECKS = "https://github.com/Paraphern/rugsnare/pull/87"
+ASGP_V6 = "https://github.com/HazemOraby/ASGP/blob/85242e2f5b057f0a79b0a85f94876c32c929c57a/ai/"
+ASGP_SPLIT = ASGP_V6 + "results/v6/data.json#L612-L619"
+META_ARTIFACT = ("https://github.com/facebookresearch/mcp-tool-authorization/blob/"
+                 "c64dd401b3846e364d67745334e1f3ceb011de72/README.md#L33-L35")
+
 # Published work that uses HISTOR data, newest first. Added by hand after reading each work; a line says only what the
 # work itself states it took from HISTOR. Found on 2026-12-19 through OpenAlex and the arXiv full text; the second Meta
 # paper, its artifact and RugSnare's report on 2026-12-21 (OpenAlex full text of the snapshot DOI, the papers' links).
 WORKS = (
+    {
+        "authors": "RugSnare maintainers",
+        "title": "RugSnare 1.10.0 — selective approvals, runtime checks and archive comparisons",
+        "where": "RugSnare release checks, GitHub PR #87",
+        "url": RUGSNARE_CHECKS,
+        "date": "2026-12-28",
+        "used": "The maintainers report replaying 61,912 sets of changes from HISTOR offline. In 26,283 control "
+                "comparisons of a snapshot with itself, the tool reported zero changes.",
+    },
+    {
+        "authors": "ASGP contributors",
+        "title": "ASGP v6 dataset splits for prompt injection classification",
+        "where": "ASGP data report, ai/results/v6/data.json",
+        "url": ASGP_SPLIT,
+        "date": "2026-12-27",
+        "used": "ASGP labelled 3,000 tool descriptions from HISTOR as benign. It assigned 2,427 to training, "
+                "270 to validation and 303 to the test set for known sources.",
+    },
     {
         "authors": "APIs.io (API Evangelist)",
         "title": "4,282 MCP servers changed a tool description without changing their version",
@@ -80,7 +104,7 @@ WORKS = (
         "authors": "Meta (facebookresearch)",
         "title": "mcp-tool-authorization: defensive regression tests and recorded-data analysis",
         "where": "GitHub, artifact of arXiv:2612.25397",
-        "url": "https://github.com/facebookresearch/mcp-tool-authorization#what-is-not-reproduced",
+        "url": META_ARTIFACT,
         "date": "2026-12-02",
         "used": "Names the 2026-10-20 snapshot (doi:10.5281/zenodo.23512760) as the input of the paper's original "
                 "census: its manifest had to be present and three of its files were pinned by hash. The snapshot "

@@ -1047,7 +1047,7 @@ def test_mongodb_checker_is_linked_and_crawlable(api):
     assert client.get("/assets/compare-tool-names.js").status_code == 200
 
 
-def test_integrations_guide_serves_both_examples_and_is_crawlable(api):
+def test_integrations_guide_serves_examples_and_is_crawlable(api):
     client, _ = api
     path = "/integrations"
     response = client.get(path)
@@ -1060,12 +1060,25 @@ def test_integrations_guide_serves_both_examples_and_is_crawlable(api):
     assert 'id="retest"' in response.text and 'id="formguide-retest"' in response.text
     for asset in ("retest-demo.js", "histor-retest.js"):
         assert client.get(f"/assets/{asset}").status_code == 200
-    kit_path = "/assets/mcp-upgrade-ci-google-ads-v1.zip"
-    assert f'href="{kit_path}" download' in response.text
-    kit = client.get(kit_path)
-    assert kit.status_code == client.head(kit_path).status_code == 200
-    assert kit.headers["content-type"] == "application/zip"
-    assert kit.content.startswith(b"PK\x03\x04")
+    assert response.text.index('id="toolscope-ci"') < response.text.index('id="mini-snapshot"')
+    assert response.text.index('id="google-ads-ci"') < response.text.index('id="same-version-ci"') < response.text.index('id="toolscope-ci"')
+    for filename in (
+        "mcp-upgrade-ci-google-ads-v1.zip",
+        "mcp-same-version-ci-v1.zip",
+        "toolscope-google-ads-ci-example.zip",
+        "histor-mini-snapshot-2026-12-21-v1.zip",
+    ):
+        kit_path = f"/assets/{filename}"
+        assert f'href="{kit_path}" download' in response.text
+        kit = client.get(kit_path)
+        assert kit.status_code == client.head(kit_path).status_code == 200
+        assert kit.headers["content-type"] == "application/zip"
+        assert kit.content.startswith(b"PK\x03\x04")
+    appendix_path = "/assets/owasp-supp-06-histor-example.md"
+    assert 'id="owasp-supp-06"' in response.text and f'href="{appendix_path}"' in response.text
+    appendix = client.get(appendix_path)
+    assert appendix.status_code == client.head(appendix_path).status_code == 200
+    assert "Public transparency-log example for SUPP-06" in appendix.text
     assert f"{path}</loc>" in client.get("/sitemap-site.xml").text
 
 

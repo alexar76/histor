@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.14.35 — not published
+
+- **Every package run says which SDK and schema libraries it installed.** A server's tool definitions are partly written
+  by its SDK or framework, and an install resolves that anew each time. In the dependency study of 30 December 2026
+  (`artifacts/version-lab-studies-2026-12-30` in the monorepo), 38 of 150 working packages served another tool list at
+  the same package version once their dependencies had moved: titles added, the description text rewritten, an
+  `execution` member, a renamed `_meta` key. The sandbox now reports the resolved versions of `mcp`, `mcp-types`,
+  `fastmcp`, `fastmcp-slim`, `pydantic`, `pydantic-core`, `@modelcontextprotocol/sdk`, `@modelcontextprotocol/server`,
+  `@modelcontextprotocol/core`, npm's `fastmcp`, `zod` and `zod-to-json-schema`, and each run keeps them in
+  `launch.libraries`.
+- **A change names the libraries that moved.** `libraries` on a change is the list of `{name, from, to}` the two installs
+  resolved differently; `[]` when both runs reported their libraries and none differs, `null` when a side did not report
+  them (a remote server, an older run). It is in the change API, in `/cost`, and on the server's page, which also says
+  when the package version did not change. Migration 029 adds the column; older changes stay `null`.
+- **A package with a complete record can be installed again at an unchanged version.** A version that ran well with an
+  incomplete behaviour record already comes round in the retry rotation (31,086 of 34,311 good package pages on
+  30 December 2026); one with a complete record was never run again, so HISTOR's list for it was the list of the day
+  it was first installed. With `HISTOR_PACKAGE_REPEAT_DAYS` and
+  `HISTOR_PACKAGE_REPEAT_PER_CRAWL` both above 0, a crawl installs afresh that many packages whose last good run is
+  older than that many days, oldest first, with the same start as before. A list that moved is a change between one
+  version and itself. Both settings are 0 by default: nothing changes until an operator sets them.
+- **A check for authors: does my published version still serve the list of its release day?**
+  `examples/mcp-same-version-ci/` and `/assets/mcp-same-version-ci-v1.zip`: one script, standard library only. `capture`
+  starts a server on stdio after a fresh install and saves what it lists with the SDK versions that install resolved;
+  `compare` sets a fresh capture against two from the release day and names the tools and libraries that differ. Exit
+  0, 1 or 2. `/integrations` has it under "Check a published version against its release day". Tried in a gVisor
+  sandbox on `mcp-server-time` 2026.12.25.
+- **The two study datasets of 30 December are listed.** `/datasets/` and `/llms.txt` link
+  `mcp-dependency-drift-2026-12-30` and `mcp-read-only-tools-2026-12-30`; until now they could be reached by address only.
+
+## 0.14.34 — not published
+
+- **Changes from the previous log carry their delivery links again.** Since the log switch of 20 December a server's
+  record holds the previous log's changes too, but `deliveryLinks` were added only to this log's own rows, so the
+  vet402 link next to `histor_check` and `warden_scan` was missing from every change before that day. They are now
+  added after the two lists are joined. Links are still made only for tools with a paid route on modelmarket.dev.
+
 ## 0.14.33 — 2026-12-28
 
 - **The PyPI build's ruff check passes.** `examples/mcp-upgrade-ci/` had an extra blank line after

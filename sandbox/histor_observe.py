@@ -853,6 +853,45 @@ def install(registry: str, name: str, version: str, work: Path, run_id: str, pin
     return res.returncode == 0, tail(res.stderr or res.stdout)
 
 
+# The libraries that write a server's tool definitions for it: the SDK or framework and what turns its types into a
+# schema. An install resolves them anew each time, so the same package version serves another tool list once one of
+# them moves (38 of 150 packages in the dependency study of 2026-12-30: titles, description text, `execution`,
+# `_meta`). Their resolved versions go into every observation; a change at an unchanged package version can then be
+# laid beside the library that moved. Names only from this list: the whole tree is hundreds of entries.
+LIBRARIES = {"npm": ("@modelcontextprotocol/sdk", "@modelcontextprotocol/server", "@modelcontextprotocol/core", "fastmcp",
+                     "zod", "zod-to-json-schema"),
+             "pypi": ("mcp", "mcp-types", "fastmcp", "fastmcp-slim", "pydantic", "pydantic-core")}
+
+
+def libraries(registry: str, work: Path, name: str) -> dict[str, str]:
+    """The resolved version of each listed library the install put in, or {} when none is there or it cannot be read.
+    npm: the copy the package itself resolves first (its own node_modules), else the hoisted one."""
+    found: dict[str, str] = {}
+    if registry == "npm":
+        try:
+            lock = json.loads((work / "pkg" / "node_modules" / ".package-lock.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        packages = lock.get("packages") if isinstance(lock, dict) else None
+        if not isinstance(packages, dict):
+            return {}
+        for lib in LIBRARIES["npm"]:
+            for path in (f"node_modules/{name}/node_modules/{lib}", f"node_modules/{lib}"):
+                meta = packages.get(path)
+                version = meta.get("version") if isinstance(meta, dict) else None
+                if isinstance(version, str) and VERSION_RE.match(version):
+                    found[lib] = version
+                    break
+        return dict(sorted(found.items()))
+    wanted = set(LIBRARIES["pypi"])
+    for info in (work / "pkg").glob("*.dist-info"):
+        dist, sep, version = info.name.removesuffix(".dist-info").rpartition("-")
+        lib = re.sub(r"[-_.]+", "-", dist).lower()
+        if sep and lib in wanted and VERSION_RE.match(version):
+            found[lib] = version
+    return dict(sorted(found.items()))
+
+
 AVOID_COMMAND = re.compile(r"setup|install|config|init|login|logout|auth|doctor|inspect|upgrade|update|migrate")
 
 
@@ -1551,6 +1590,7 @@ def observe(registry: str, name: str, version: str | None, env: list[str] | None
         ok, log = install(registry, name, meta["version"], work, run_id, pins, image)
         if not ok:
             return {**doc, "status": "install-failed", "detail": log}
+        doc["libraries"] = libraries(registry, work, name)
         traced = traced_available()
         pkgs = lifecycle_packages(work) if registry == "npm" else []
         scripts = (run_scripts(work, run_id, pkgs, image) if traced else {"complete": False, "incompleteReasons": ["trace-unavailable"]}) if pkgs else {"complete": True, "status": "not-applicable", "packages": []}

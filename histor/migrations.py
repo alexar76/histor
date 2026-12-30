@@ -640,6 +640,16 @@ MIGRATION_028: Statements = (
     """,
 )
 
+# Which SDK and schema libraries the install resolved differently on the two sides of a change
+# (histor.packages.moved_libraries), as a JSON list of {name, from, to}. A package's tool list is partly written by
+# those libraries, and an install resolves them anew each time: in the dependency study of 2026-12-30, 38 of 150
+# packages served another list at the same package version once their dependencies had moved. `[]` says both runs
+# reported their libraries and none differs; NULL says at least one side did not report them (a remote server, an
+# observer before this migration), and a guess is not data.
+MIGRATION_029: tuple[str, ...] = (
+    "ALTER TABLE changes ADD COLUMN libraries TEXT",
+)
+
 # (version, name, statements)
 MIGRATIONS: list[tuple[int, str, Statements]] = [
     (1, "001_initial", MIGRATION_001),
@@ -670,6 +680,7 @@ MIGRATIONS: list[tuple[int, str, Statements]] = [
     (26, "026_registry_entries", MIGRATION_026),
     (27, "027_revision_readings", MIGRATION_027),
     (28, "028_predecessor_servers", MIGRATION_028),
+    (29, "029_change_libraries", MIGRATION_029),
 ]
 
 # The column contract for the table every page reads. A revision that changes it updates

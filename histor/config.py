@@ -106,6 +106,15 @@ class Settings:
     # older than revision_reread_days. At most this many a day (HISTOR_REVISION_READS_PER_DAY; 0 = off).
     revision_reads_per_day: int = 1500
     revision_reread_days: int = 7
+    # A package that ran well with a complete behaviour record is not run again until it releases a version (one
+    # with an incomplete record comes round in the retry rotation), but an install resolves its SDK and schema
+    # libraries anew each time: in the dependency study of 2026-12-30 the same version served another tool list in
+    # 38 of 150 packages once its dependencies had moved. With both set, a crawl installs afresh up to
+    # HISTOR_PACKAGE_REPEAT_PER_CRAWL such packages whose last good run is older than HISTOR_PACKAGE_REPEAT_DAYS,
+    # oldest first, after everything else that is due and before the rotation and never-observed packages.
+    # 0 = off (the default).
+    package_repeat_days: int = 0
+    package_repeat_per_crawl: int = 0
     # Observations in flight at once; match HISTOR_SANDBOX_SLOTS on the sandbox host.
     sandbox_concurrency: int = 2
     # Current sandbox generation (histor/sandbox/histor_observe.py VERSION): 5 adds modern MCP
@@ -344,6 +353,8 @@ def load_settings() -> Settings:
         sandbox_token=os.environ.get("HISTOR_SANDBOX_TOKEN", "").strip(),
         sandbox_cert_sha256=os.environ.get("HISTOR_SANDBOX_CERT_SHA256", "").strip(),
         sandbox_max_per_crawl=_int("HISTOR_SANDBOX_MAX_PER_CRAWL", 300, minimum=0),
+        package_repeat_days=_int("HISTOR_PACKAGE_REPEAT_DAYS", 0, minimum=0),
+        package_repeat_per_crawl=_int("HISTOR_PACKAGE_REPEAT_PER_CRAWL", 0, minimum=0),
         sandbox_concurrency=min(_int("HISTOR_SANDBOX_CONCURRENCY", 2, minimum=1), SANDBOX_SLOTS_PER_HOST),
         sandbox_max_slots=min(_int("HISTOR_SANDBOX_MAX_SLOTS", 12, minimum=1), 32),
         sandbox_observer=os.environ.get("HISTOR_SANDBOX_OBSERVER", "5").strip(),

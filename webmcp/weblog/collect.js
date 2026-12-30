@@ -15,5 +15,5 @@
       inputSchema: {type: 'object', properties, ...(required.length ? {required} : {})},
       form: {autosubmit: form.hasAttribute('toolautosubmit')}});
   }
-  return out;
+  return {tools: out, waiting: window.__historWaitingForTools === true};
 }

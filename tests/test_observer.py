@@ -1299,3 +1299,36 @@ def test_install_requires_current_root_verified_docker_network(age, live, mode, 
     else:
         with pytest.raises(obs.FetchIsolationUnavailable):
             obs.install("pypi", "fixture", "1", tmp_path, "fixture")
+
+
+def test_libraries_reads_the_resolved_versions_of_the_listed_libraries_only(tmp_path):
+    """The dependency study of 2026-12-30: the same package version serves another tool list once its SDK moves, so
+    every observation says which SDK and schema libraries the install resolved."""
+    modules = tmp_path / "pkg" / "node_modules"
+    modules.mkdir(parents=True)
+    (modules / ".package-lock.json").write_text(json.dumps({"packages": {
+        "": {"name": "x"},
+        "node_modules/@acme/server": {"version": "1.0.0"},
+        "node_modules/@modelcontextprotocol/sdk": {"version": "1.32.3"},
+        "node_modules/@acme/server/node_modules/zod": {"version": "3.25.76"},   # the copy the package itself resolves
+        "node_modules/zod": {"version": "4.1.0"},
+        "node_modules/zod-to-json-schema": {"version": "not a version!"},
+        "node_modules/express": {"version": "5.1.0"},
+    }}), encoding="utf-8")
+    assert obs.libraries("npm", tmp_path, "@acme/server") == {"@modelcontextprotocol/sdk": "1.32.3", "zod": "3.25.76"}
+    assert obs.libraries("npm", tmp_path, "other") == {"@modelcontextprotocol/sdk": "1.32.3", "zod": "4.1.0"}
+
+    py = tmp_path / "py"
+    for folder in ("mcp-2.4.1.dist-info", "pydantic_core-2.41.5.dist-info", "Pydantic-2.14.4.dist-info", "fastmcp_slim-4.2.11.dist-info",
+                   "requests-2.33.0.dist-info", "acme_mcp-0.1.0.dist-info"):
+        (py / "pkg" / folder).mkdir(parents=True)
+    assert obs.libraries("pypi", py, "acme-mcp") == {"fastmcp-slim": "4.2.11", "mcp": "2.4.1", "pydantic": "2.14.4",
+                                                     "pydantic-core": "2.41.5"}
+
+
+def test_libraries_is_empty_when_the_install_cannot_be_read(tmp_path):
+    assert obs.libraries("npm", tmp_path, "x") == {}
+    (tmp_path / "pkg" / "node_modules").mkdir(parents=True)
+    (tmp_path / "pkg" / "node_modules" / ".package-lock.json").write_text("[1, 2]", encoding="utf-8")
+    assert obs.libraries("npm", tmp_path, "x") == {}
+    assert obs.libraries("pypi", tmp_path, "x") == {}

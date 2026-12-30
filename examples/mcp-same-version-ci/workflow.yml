@@ -1,0 +1,28 @@
+# Does the published version still serve the tool list of its release day?
+# Needs in the repository: ci/mcp/same_version.py, ci/mcp/release.txt (the released version, one line),
+# ci/mcp/release-1.json and ci/mcp/release-2.json (two captures made on the release day).
+name: Same version, same tools
+on:
+  schedule:
+    - cron: "17 5 * * 1"   # Mondays, 05:17 UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the published version afresh
+        run: pip install --target ./fresh "my-mcp==$(cat ci/mcp/release.txt)"
+      - name: Capture what it lists today
+        env:
+          PYTHONPATH: ./fresh
+        run: >
+          python3 ci/mcp/same_version.py capture --subject pypi:my-mcp --release "$(cat ci/mcp/release.txt)"
+          --site ./fresh --out today.json -- python3 -m my_mcp
+      - name: Compare with the release day
+        run: python3 ci/mcp/same_version.py compare ci/mcp/release-1.json ci/mcp/release-2.json today.json

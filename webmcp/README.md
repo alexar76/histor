@@ -42,5 +42,12 @@ HISTOR's host: `/usr/local/sbin/histor-web-publish`, `/etc/histor-web.env` (`HIS
 cd histor && .venv/bin/python -m pytest -q webmcp/tests
 ```
 `tests/browser_check.py` runs inside the reader image: real Chromium against pages it serves itself.
+It covers the Chrome trial's flat `modelContext` definitions, the Community Group draft's
+`toolManager` definitions with `naturalLanguageProperties`, and HTML form tools. The delayed
+fixtures register an additional tool after 6.2 seconds through each JavaScript surface. A clock
+test checks overlapping readiness signals, rejection, and the 10-second ceiling for an unsettled
+promise. [Chrome trial API updates](https://developer.chrome.com/docs/ai/webmcp/updates#chrome-160) ·
+[Community Group draft](https://webmachinelearning.github.io/webmcp/#toolmanager)
+
 `histor-web-publish --rebuild` writes the pages again from the log, for a change of the templates.
 Replay the log and all tool sets against the signed head: `python -m weblog --book <dir> check`.

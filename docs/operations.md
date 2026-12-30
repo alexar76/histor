@@ -348,6 +348,8 @@ fully account for this run" never reads as "clean". Suggested by a reader of the
 
 **Which versions.** A version with successful, complete observer-3 evidence is cached. New versions, incomplete observations and older observers are retried, ordered by oldest attempt so popular failures cannot starve unobserved packages. `HISTOR_SANDBOX_MAX_PER_CRAWL` caps work per crawl. Sandbox infrastructure errors are not clean package results. Details and acceptance evidence: [observer 3](behaviour-v3.md).
 
+**The same version again.** What a version installs can change: every install resolves its SDK and schema libraries anew, and in the dependency study of 30 December 2026 the same version served another tool list in 38 of 150 packages once they had moved. With `HISTOR_PACKAGE_REPEAT_DAYS` and `HISTOR_PACKAGE_REPEAT_PER_CRAWL` both above 0, a crawl installs afresh up to that many packages whose last good run is older than that many days, oldest first, after everything else that is due and ahead of never-observed packages. Both are 0 by default. A list that moved is recorded as a change between one version and itself, with the libraries that moved. A package that no longer starts with today's libraries turns into a failure, as it would for anyone who installs it today.
+
 **Set up the sandbox host** (Ubuntu 24.04, Docker, `nftables`):
 
 ```bash
@@ -398,6 +400,7 @@ HISTOR also refuses to start with a half-configured host (a URL without its toke
    ```
 2. **Install gVisor** from Google's repository, pinned to the same release as the other hosts (see "Set up the sandbox host" above), then `runsc install && systemctl reload docker`.
 3. **Copy the observer from the same commit as the other hosts.** Every host must run the observer version HISTOR expects (`HISTOR_SANDBOX_OBSERVER`): a host on another version would make its packages' evidence differ.
+   A check that pins the observer by its SHA-256 needs the new hash in the same step. Ours is MOMUS's daily quality run (`observerSha256` in `/etc/momus-quality/config.json` on its host): with the old pin every behaviour case ends incomplete and the run fails. `install.sh` prints both hashes when the observer changed.
    ```bash
    rsync -a histor/sandbox/ <sandbox host>:/opt/histor-sandbox/
    ```

@@ -19,10 +19,10 @@ _VET402_CHECK = "https://vet402.com/api/v1/check"
 _RECORD_URL = re.compile(r"https://vet402\.com/observatory/e/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _PAID_PATH = re.compile(r"/x402/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+")
 _MAX_JSON_BYTES = 2 * 1024 * 1024
-# vet402's records change when it buys again (days apart), so a few lookups a day are enough. Since December 2026 it
-# answers 402 (error keyless_daily_limit) after 100 key-less checks per IP and UTC day; HISTOR then waits for the next
-# UTC day instead of asking again every five minutes, which spent the day's allowance (2026-12-20). A free API key
-# (HISTOR_VET402_API_KEY, sent as a bearer token) is not under that cap.
+# vet402's records change when it buys again (days apart), so a few lookups a day are enough. It answers 402
+# (error keyless_daily_limit) past a number of key-less checks per IP and UTC day: 100 in December 2026, 1,000 since
+# 29 December. HISTOR then waits for the next UTC day instead of asking again every five minutes, which spent the
+# day's allowance (2026-12-20). A free API key (HISTOR_VET402_API_KEY, sent as a bearer token) is not under that cap.
 REFRESH_OK_S = 6 * 3600
 RETRY_S = 1800
 log = logging.getLogger("histor")
@@ -163,7 +163,7 @@ class DeliveryLinks:
         snapshot = self._links
         result = []
         for change in changes:
-            paired = snapshot.get(change["endpoint"])
+            paired = snapshot.get(change.get("endpoint"))
             if not paired:
                 result.append(change)
                 continue

@@ -460,11 +460,14 @@ def _package_observation_fields(f: dict[str, Any]) -> str:
   at that run; since 2026-10-28), and `protocolVersion` when recorded (otherwise null).
   `packageVersion` is recorded since 2026-10-26; older rows have it null. `launchJson`
   says how the run was launched: `observer` (the sandbox's version), `image`/`imageTag`/`runtime`/
-  `entry`, `network` (`no route out`: a server that fetches something at startup gets nothing), and
+  `entry`, `network` (`no route out`: a server that fetches something at startup gets nothing),
+  `libraries` (the versions of the SDK and schema libraries that install resolved, such as `mcp`,
+  `fastmcp`, `pydantic`, `@modelcontextprotocol/sdk`, `zod`; on runs since HISTOR 0.14.35) and
   `supplied` when HISTOR started it again with configuration: the env variable NAMES it set to
   placeholders (never a value), start `args`, `pins`. The same version can serve different tools under
-  other launch args or with the network, so compare lists launched alike. Null on runs before it was
-  recorded (2026-10-26). Remote servers are not in this file: their record is their changes."""
+  other launch args, with the network, or once one of those libraries has moved, so compare lists
+  launched alike. Null on runs before it was recorded (2026-10-26). Remote servers are not in this
+  file: their record is their changes."""
 
 
 def _mb(n: int) -> str:

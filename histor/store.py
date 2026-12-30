@@ -211,7 +211,7 @@ class Store:
         Asking target by target cost a round trip each — ~47 000 of them — before any package ran."""
         with self.db.read() as tx:
             rows = tx.execute("SELECT id, package_version, package_signals, last_status, last_attempt, last_detail, "
-                              "current_subject, current_toolset FROM targets "
+                              "current_subject, current_toolset, last_ok FROM targets "
                               "WHERE transport = 'stdio'")
         return {r["id"]: r for r in rows}
 
@@ -609,6 +609,12 @@ class Store:
     def _change_row(row: dict[str, Any]) -> dict[str, Any]:
         row = dict(row)
         row["summary"] = json.loads(row["summary"])
+        # The libraries that moved across the change (migration 029): a list, or None when a side did not report them.
+        if "libraries" in row:
+            try:
+                row["libraries"] = json.loads(row["libraries"]) if row["libraries"] else None
+            except ValueError:
+                row["libraries"] = None
         return row
 
     def changes(self, limit: int = 50, before_id: int | None = None, target_id: str | None = None,

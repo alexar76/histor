@@ -40,6 +40,11 @@
 .plain td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 .plain td:not(:first-child),.plain th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
 .plain th{padding:7px 24px 7px 0;text-align:left;font-weight:500;font-size:13px;color:var(--muted)}
+.compare-jump{line-height:1.9}
+.reading-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px}
+.reading-table th,.reading-table td{text-align:left;vertical-align:top;padding:9px 10px 9px 0;border-bottom:1px solid var(--line-2);overflow-wrap:anywhere}
+.reading-table thead th,.reading-table small{color:var(--muted)}
+.reading-table tbody th{font-weight:500}
 .web pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .web-foot{border-top:1px solid var(--line-2);padding:22px 0 40px}
 .web-foot p{max-width:760px;font-size:13px;color:var(--muted)}
@@ -51,6 +56,8 @@
 }
 @media (max-width:480px){
   nav .wrap.row{flex-wrap:wrap;height:auto;padding-top:8px}
-  .web-nav{width:100%;margin:0;justify-content:space-between}
+  .web-nav{width:100%;margin:0;justify-content:space-between;flex-wrap:wrap;gap:0 10px}
+  .reading-table{font-size:13px}
+  .reading-table th,.reading-table td{padding-right:7px}
 }
 .web code{overflow-wrap:anywhere}

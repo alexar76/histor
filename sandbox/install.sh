@@ -29,6 +29,7 @@ fi
 usermod -aG docker "$USER_NAME"
 install -d -o "$USER_NAME" -g "$USER_NAME" -m 0750 "$STATE" "$STATE/runs" "$STATE/.ssh"
 chmod 0700 "$STATE/.ssh"
+OBSERVER_BEFORE="$(sha256sum /usr/local/bin/histor-observe 2>/dev/null | cut -d' ' -f1 || true)"
 install -o root -g root -m 0755 "$HERE/histor_observe.py" /usr/local/bin/histor-observe
 install -o root -g root -m 0644 "$HERE/histor_sink.py" /usr/local/bin/histor_sink.py
 
@@ -200,5 +201,14 @@ echo "certificate sha256: $(openssl x509 -in "$STATE/tls/cert.pem" -noout -finge
 
 # Containers a crash left behind (labelled by the observer).
 docker ps -aq --filter label=histor-sandbox=1 --filter status=exited | xargs -r docker rm >/dev/null
+
+# A check outside this host that pins the observer by its hash has to learn the new one in the same step: on
+# 12 October, 14 November and 27 December 2026 the observer changed here, the pin did not, and the next daily
+# quality run failed with every behaviour case incomplete.
+OBSERVER_NOW="$(sha256sum /usr/local/bin/histor-observe | cut -d' ' -f1)"
+if [ -n "$OBSERVER_BEFORE" ] && [ "$OBSERVER_BEFORE" != "$OBSERVER_NOW" ]; then
+  echo "observer changed: $OBSERVER_BEFORE -> $OBSERVER_NOW" >&2
+  echo "give the new hash to every check that pins it (MOMUS: observerSha256 in /etc/momus-quality/config.json), then run that check" >&2
+fi
 
 sudo -u "$USER_NAME" /usr/local/bin/histor-observe selftest

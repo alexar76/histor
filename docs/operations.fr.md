@@ -213,6 +213,8 @@ Suggéré par un lecteur de l’étude des 12 915 serveurs ; observateur `gvisor
 
 **Quelles versions.** Une version publiée sur npm ou PyPI ne peut pas changer : chaque version est observée une fois. Chaque exploration demande aux registres la dernière version (c’est peu coûteux) et ne lance le bac à sable que pour les versions jamais vues, au plus `HISTOR_SANDBOX_MAX_PER_CRAWL` (300) : d’abord les nouvelles versions de paquets déjà observés — c’est là qu’une description d’outil modifiée atteint tous ceux qui lancent le paquet sans version fixée —, puis les paquets jamais observés. Une panne du bac à sable lui-même est enregistrée comme erreur interne d’HISTOR et n’émet aucune étiquette sur le paquet.
 
+**La même version à nouveau.** Ce qu’une version installe peut changer : chaque installation résout à nouveau ses bibliothèques de SDK et de schémas, et dans l’étude des dépendances du 30 décembre 2026 la même version servait une autre liste d’outils pour 38 paquets sur 150 une fois celles-ci modifiées. Avec `HISTOR_PACKAGE_REPEAT_DAYS` et `HISTOR_PACKAGE_REPEAT_PER_CRAWL` supérieurs à 0, une exploration réinstalle au plus ce nombre de paquets dont la dernière exécution réussie date de plus de ce nombre de jours, les plus anciens d’abord, après tout ce qui est déjà prévu et avant les paquets jamais observés. Les deux valent 0 par défaut. Une liste qui a changé est enregistrée comme un changement entre une version et elle-même, avec les bibliothèques qui ont bougé. Un paquet qui ne démarre plus avec les bibliothèques d’aujourd’hui devient un échec, comme pour quiconque l’installe aujourd’hui.
+
 **Préparer l’hôte du bac à sable** (Ubuntu 24.04, Docker) :
 
 ```bash

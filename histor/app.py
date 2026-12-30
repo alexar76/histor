@@ -209,6 +209,10 @@ CAPS = (
         ],
         "name": "Check an MCP tool set against the log",
         "description": (
+            "Put a full MCP URL in the endpoint field. Put a registry identifier such as "
+            "io.github.sample/weather in the name field. "
+            "Fill exactly one identifier field, either endpoint or name. "
+            "If given a registry name, fill only the name field and do not construct a URL for endpoint. "
             "Send an MCP endpoint (or registry name) and the tools/list you received, or its MTL/1 digest. "
             "Returns, signed: whether HISTOR observed the same set there, since when, earlier sets, the "
             "WARDEN pattern matches for it, and the stored advisory classifier verdict if HISTOR has one "
@@ -236,6 +240,10 @@ CAPS = (
         ],
         "name": "MCP server observation record",
         "description": (
+            "Put a full MCP URL in the endpoint field. Put a registry identifier such as "
+            "io.github.sample/weather in the name field. "
+            "Fill exactly one identifier field, either endpoint or name. "
+            "If given a registry name, fill only the name field and do not construct a URL for endpoint. "
             "HISTOR's observation record for one MCP endpoint (or every endpoint of a registry name): tool-set "
             "digest, tool count, first pinned, last observed, unchanged since, change count and last status, "
             "with links to the full record and its labels."
@@ -395,10 +403,21 @@ def _server_prerender(t: dict[str, Any], tools_json: str | None, lang: str, chan
         summary = change["summary"]
         counts = {key: len(summary.get(key) or []) for key in ("added", "removed", "modified")}
         count_text = copy["change_names" if summary.get("detail") == "names-only" else "change_counts"]
+        # A package's list is partly written by its SDK, and an install resolves that anew each time (migration 029):
+        # say when the package version stood still and which of those libraries the two runs resolved differently.
+        versions = (change.get("from_package_version"), change.get("to_package_version"))
+        why = ""
+        if versions[0] and versions[0] == versions[1]:
+            why += f'<p>{copy["change_same_version"].format(version=_shown(versions[0], 64))}</p>'
+        moved = [m for m in change.get("libraries") or [] if isinstance(m, dict)]
+        if moved:
+            listed = ", ".join(f'{_shown(m.get("name"), 80)} {_shown(m.get("from") or "—", 64)} → {_shown(m.get("to") or "—", 64)}'
+                               for m in moved[:12])
+            why += f'<p>{copy["change_libraries"].format(libraries=listed)}</p>'
         out.append(f'<article class="result" id="change-{event}">'
                    f'<p><strong><a href="{href}">{heading}</a></strong> · '
                    f'<time datetime="{when}">{when}</time></p>'
-                   f'<p>{count_text.format(**counts)}</p></article>')
+                   f'<p>{count_text.format(**counts)}</p>{why}</article>')
     out.append('<div class="cta">')
     out.append(f'<a class="btn btn-primary" data-journey="watch_feed_clicked" href="/feed.xml?watch={target_id}">'
                f'{copy["follow"]}</a>')
@@ -1548,7 +1567,7 @@ def create_app(services: Services) -> FastAPI:
             "classifier": classifier,
             "labels": [{**lbl, "methodShort": SHORT.get(lbl["method"], lbl["method"])} for lbl in store.labels_for(target_id)],
             "timeline": list(reversed(runs))[:100],
-            "changes": delivery_links.decorate(store.changes(limit=20, target_id=target_id)),
+            "changes": store.changes(limit=20, target_id=target_id),
             "toolExtras": extras_body,
             "extrasChanges": store.extras_changes(target_id, limit=20),
             # What the server sent as `instructions` (a client MAY put it in the system prompt); null: not read yet.
@@ -1581,6 +1600,8 @@ def create_app(services: Services) -> FastAPI:
         old = _earlier(target_id) if pointer else None
         page["timeline"] = _with_earlier(page["timeline"], (old or {}).get("timeline"), 100, pointer)
         page["changes"] = _with_earlier(page["changes"], (old or {}).get("changes"), 20, pointer)
+        # The predecessor looks nothing up (HISTOR_DELIVERY_LINKS=0): its rows get their delivery links here, once merged.
+        page["changes"] = delivery_links.decorate(page["changes"])
         if pointer and _predecessor_knew(target_id):
             pointer["included"] = old is not None
         if t["transport"] == "stdio":
@@ -1883,7 +1904,7 @@ def create_app(services: Services) -> FastAPI:
                            "toPackageVersion": row.get("to_package_version"),
                            "fromServerVersion": row.get("from_server_version"), "toServerVersion": row.get("to_server_version"),
                            "fromRegistryVersion": row.get("from_registry_version"),
-                           "toRegistryVersion": row.get("to_registry_version")},
+                           "toRegistryVersion": row.get("to_registry_version"), "libraries": row.get("libraries")},
                 **cost_diff(row)}
 
     @app.get("/api/v1/servers/{target_id}/cost")

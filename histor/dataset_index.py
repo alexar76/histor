@@ -240,6 +240,8 @@ what each server advertised, and every change, field by field. Free under CC BY 
 <p><a href="/datasets/baseline/">Signed daily baseline</a> · One 9 MB file to check a server’s tools offline before you pin them.</p>
 <p><a href="/datasets/malware/">Known-malicious packages</a> · npm and PyPI, from OpenSSF and OpenSourceMalware.com, signed and rebuilt every hour.</p>
 <p><a href="/datasets/pins-2026-12/">A month of pinned MCP tools</a> · 16,265 remote servers, 20 November to 20 December 2026: how many changed the list, and what changed first.</p>
+<p><a href="/datasets/mcp-dependency-drift-2026-12-30/">One package version, two dependency sets</a> · 300 npm and PyPI MCP packages installed with the dependencies of their release day and with today’s: 38 of 150 working ones serve another tool list.</p>
+<p><a href="/datasets/mcp-read-only-tools-2026-12-30/">What read-only tools did when called</a> · 2,001 tools that declare <code>readOnlyHint: true</code>, called in a sandbox next to 571 that declare the opposite.</p>
 <p><a href="/datasets/research/">Research &amp; Adoption</a> · Papers citing HISTOR, verified integrations and related IETF work.</p>
 <div class="stats">
 <div class="stat"><b>{c['listed']:,}</b><span>listed servers and packages</span></div>

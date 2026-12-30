@@ -40,18 +40,21 @@ def same_site(a: str, b: str) -> bool:
     return a == b or a.endswith("." + b) or b.endswith("." + a) or a.split(".")[-2:] == b.split(".")[-2:]
 
 
-async def _frames(page) -> list[dict[str, Any]]:
+async def _frames(page) -> tuple[list[dict[str, Any]], bool]:
     out: list[dict[str, Any]] = []
+    waiting = False
     for frame in page.frames[:MAX_FRAMES]:
         try:
-            tools = await asyncio.wait_for(frame.evaluate(COLLECT), 4)
+            snapshot = await asyncio.wait_for(frame.evaluate(COLLECT), 4)
         except Exception:
             continue  # a frame that left or hangs has nothing to offer an agent
+        tools = snapshot["tools"]
+        waiting = waiting or snapshot["waiting"]
         if frame != page.main_frame:
             host = urlsplit(frame.url).netloc
             tools = [{**t, "frame": host} for t in tools]
         out += tools
-    return out
+    return out, waiting
 
 
 async def open_site(browser, url: str, empty_looks: int = 7, about: str = "") -> dict[str, Any]:
@@ -75,10 +78,10 @@ async def open_site(browser, url: str, empty_looks: int = 7, about: str = "") ->
         except Exception:
             pass
         tools, last, same = [], -1, 0
-        for _ in range(12):  # until the count stands still: 3 looks with tools, more without
+        for _ in range(12):  # once registration is ready, require a stable count
             await page.wait_for_timeout(1200)
-            tools = await _frames(page)
-            same = same + 1 if len(tools) == last else 0
+            tools, waiting = await _frames(page)
+            same = same + 1 if not waiting and len(tools) == last else 0
             last = len(tools)
             if same >= (3 if last else empty_looks):
                 break

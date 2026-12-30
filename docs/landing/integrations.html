@@ -107,15 +107,31 @@ mountRetestButton(document.getElementById('formguide-retest'), {
     <p><a href="/assets/mcp-upgrade-ci-google-ads-v1.zip" download>Download the Google Ads MCP CI kit (ZIP)</a> ·
       <a href="https://modelmarket.dev/blog/same-mcp-tools-different-runtime-a-300-pair-replay/">Read the Version Lab study</a></p>
     <pre><code>python3 check_upgrade.py demo</code></pre>
+    <h3 id="same-version-ci">Check a published version against its release day</h3>
+    <p>An install resolves a server’s SDK anew each time. In our study of 30 December 2026 the same package version, installed with the dependencies of its release day and with today’s, served another tool list in 38 of 150 packages. This check captures what your server lists after a fresh install and compares it with two captures from the release day. It names the tools that differ and the SDK libraries that moved.</p>
+    <p><a href="/assets/mcp-same-version-ci-v1.zip" download>Download the same-version CI check (ZIP)</a> ·
+      <a href="/datasets/mcp-dependency-drift-2026-12-30/">Read the study’s data</a></p>
+    <pre><code>python3 same_version.py demo</code></pre>
     <h3 id="toolscope-ci">Compare the same Google Ads snapshots with ToolScope</h3>
     <p>ToolScope v0.3.1 matched all 21 tool definitions in both comparisons. HISTOR flagged the change in negotiated MCP revision from <code>2024-11-05</code> to <code>2026-07-28</code>. The example runs both checks offline in CI and saves their results in one JSON report.</p>
     <p><a href="/assets/toolscope-google-ads-ci-example.zip" download>Download the ToolScope and HISTOR CI example (ZIP)</a></p>
+    <h3 id="mini-snapshot">Load a pinned HISTOR mini snapshot</h3>
+    <p>Use four public server records, five tool sets and one recorded eSIM definition change as a small CI fixture. The Python loader runs offline and checks the file hashes and links between records.</p>
+    <p><a href="/assets/histor-mini-snapshot-2026-12-21-v1.zip" download>Download the HISTOR mini snapshot (ZIP)</a> ·
+      <a href="https://huggingface.co/datasets/alexar76/histor-mcp-tool-definitions/tree/1b7f6e4e46f1df2c138c4bc4059440ac80d79561">Pinned source snapshot</a></p>
+    <pre><code>python3 load.py</code></pre>
     <h3>Get a retest checklist through the API</h3>
     <p>Give HISTOR the public tools each workflow uses. The upgrade brief lists affected tools and what to retest against the recorded change. Use local IDs to map the answer back to your workflows.</p>
     <pre><code>curl -fsS --max-time 20 https://histor.modelmarket.dev/api/v1/changes/1049608/upgrade-brief \
   -H 'Content-Type: application/json' \
   --data '{"workflows":[{"id":"workflow-1","tools":["get_frontier"]}]}' \
   | jq '.dependencies[0].workflows'</code></pre>
+  </section>
+
+  <section class="card" id="owasp-supp-06" aria-labelledby="owasp-supp-06-heading">
+    <h2 id="owasp-supp-06-heading">Public transparency-log example for SUPP-06</h2>
+    <p>This draft for OWASP Appendix F shows how to read signed tree heads, inclusion and consistency proofs, and a witnessed checkpoint from HISTOR.</p>
+    <p><a href="/assets/owasp-supp-06-histor-example.md">Read the Appendix F draft (Markdown)</a></p>
   </section>
 
   <section class="card" id="pilot" aria-labelledby="pilot-heading">

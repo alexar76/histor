@@ -5,6 +5,10 @@ The successor runs beside the original log on `histor-new` as Compose project
 The public nginx host serves that origin's checkpoint and tiles from the
 successor's loopback port 9491.
 
+When a release includes changes to the Research & Adoption page, run the
+[static site step](../../docs/research/README.md) on histor-new from the
+same revision after the service health check.
+
 - The Compose files and operator credentials live under `/opt/histor-log-v2`.
   PostgreSQL and the issuer files live under `/srv/histor-log-v2`. The
   application refuses to sign without the `histor_log_v2` physical WAL slot and

@@ -52,6 +52,7 @@ from histor.packages import (
     PackageReader,
     SandboxPool,
     launch_record,
+    moved_libraries,
     parse_package,
     sandbox_readers,
     version_signals,
@@ -1034,10 +1035,17 @@ class Crawler:
     def _packages_due(self, targets: list[Target], stats: dict[str, Any], cap: int | None = None) -> list[Target]:
         """The packages to run in the sandbox this crawl: a version not observed yet.
 
-        A published npm or PyPI version cannot change, so an observed version is not run again
-        (unless its run timed out). New versions of packages HISTOR already knows go first — that
-        is where a changed tool description reaches everyone running the package unpinned — then
-        packages never observed, up to ``sandbox_max_per_crawl``; the rest wait for the next crawl.
+        A published npm or PyPI version cannot change, so a version that ran well with a complete behaviour
+        record is not run again. One whose run failed in a way worth another try, or ran well with an incomplete
+        behaviour record (most do: a skipped call is enough), is run again in rotation, oldest attempt first,
+        in the room left after never-observed packages. New versions of packages HISTOR already knows go first —
+        that is where a changed tool description reaches everyone running the package unpinned — up to
+        ``sandbox_max_per_crawl``; the rest wait for the next crawl.
+
+        What a version installs can change: its SDK and schema libraries are resolved anew by every install, so
+        each such rerun can find another tool list. With ``package_repeat_days`` and ``package_repeat_per_crawl``
+        set, a page with a complete record whose last good run is older than that is installed afresh as well,
+        oldest first, ahead of the rotation and of never-observed packages.
         """
         assert self.packages is not None
         reader = self.packages
@@ -1085,6 +1093,11 @@ class Crawler:
         # An ok, complete page by a reader that could not see renames and links: run once more.
         reread: list[tuple[Target, str]] = []
         legacy_ids: set[str] = set()
+        # An ok, complete page whose last good run is older than package_repeat_days: installed afresh, because the
+        # libraries an install resolves move while the package's version stands still (settings.package_repeat_days).
+        again: list[tuple[Target, str, str]] = []
+        repeat_days = self.settings.package_repeat_days if self.settings.package_repeat_per_crawl else 0
+        now = self.clock()
         # A package observed before is looked up every crawl: a new version of it goes first.
         clock = time.monotonic()
         known_versions = lookup(known)
@@ -1145,6 +1158,9 @@ class Crawler:
                     reread.append((t, version))
                     continue
                 unchanged += 1
+                last_ok = str(state.get("last_ok") or "")
+                if repeat_days and last_ok and _older_than(last_ok, now, repeat_days):
+                    again.append((t, version, last_ok))
                 continue
             exit_kind = (signals.get("exit") or {}).get("kind") if isinstance(signals.get("exit"), dict) else None
             if (seen == version and state.get("last_status") == "exited" and exit_kind in LEGACY_PINS
@@ -1211,6 +1227,21 @@ class Crawler:
         reread.sort(key=lambda tv: rank.get(tv[0].endpoint, len(rank)))
         reread = reread[: max(0, older_share - len(renewed))]
         room = left - len(renewed) - len(reread)
+        # Oldest good run first, so every page comes round; the same start as the last time (a placeholder key, a start
+        # argument), or a package that ran with one would now exit and its page turn into a failure.
+        repeatable = len(again)
+        again.sort(key=lambda tvo: (tvo[2], tvo[0].id))
+        again = again[: max(0, min(self.settings.package_repeat_per_crawl, room))]
+        for t, _, _ in again:
+            raw = states[t.id].get("package_signals") or {}
+            try:
+                kept = json.loads(raw) if isinstance(raw, str) else raw
+            except ValueError:
+                kept = {}
+            plan = _config_for(t, kept if isinstance(kept, dict) else {})
+            if plan:
+                config[t.id] = plan
+        room -= len(again)
         chosen: list[tuple[Target, str | None]] = [(t, v) for t, v in order[:room]]
         looked_up = 0
         never_seconds = round(time.monotonic() - clock)
@@ -1218,7 +1249,7 @@ class Crawler:
             plan = _config_for(t, {})
             if plan:
                 config[t.id] = plan
-        due = (updates + retrace + configured + renewed + reread + chosen)[:cap]
+        due = (updates + retrace + configured + renewed + reread + [(t, v) for t, v, _ in again] + chosen)[:cap]
         unknown = sum(unknown_by.values())
         if unknown:
             log.warning("package versions unknown this crawl: %s", dict(unknown_by))
@@ -1231,6 +1262,7 @@ class Crawler:
                              "withConfig": with_config, "withPins": with_pins, "settled": settled,
                              "renewed": len(renewed), "renewable": renewable, "retraced": len(retrace), "retraceable": retraced,
                              "reread": len(reread), "rereadable": rereadable, "undigestedAgain": undigested_again,
+                             "repeated": len(again), "repeatable": repeatable,
                              "versionUnknown": unknown, "versionUnknownBy": dict(unknown_by),
                              "versionsAsked": len(known) + looked_up,
                              "lookupSeconds": {"state": state_seconds, "known": known_seconds, "neverObserved": never_seconds}}
@@ -1744,7 +1776,7 @@ class Crawler:
                     if state.get("current_subject"):
                         changed = 1
                         self._record_change(tx, t.id, state, fallback, p.observed_at, link["id"], run_id,
-                                            p.obs.package_version, _server_version(p), _registry_version(t))
+                                            p.obs.package_version, _server_version(p), _registry_version(t), self._launch(p))
                         update["changes"] = int(state.get("changes") or 0) + 1
                     update.update(
                         chain_label=link["id"], last_continuity_at=p.observed_at, current_subject=fallback.digest,
@@ -1846,7 +1878,7 @@ class Crawler:
                         and not self._only_gains_digest(tx, state, subject)):
                     changed = 1
                     self._record_change(tx, t.id, state, subject, p.observed_at, row["id"], run_id,
-                                        p.obs.package_version, _server_version(p), _registry_version(t))
+                                        p.obs.package_version, _server_version(p), _registry_version(t), self._launch(p))
                     update["changes"] = int(state.get("changes") or 0) + 1
             elif not prior_id and obs_row is not None:
                 # The observation starts the chain and counts as its first link: the next
@@ -1925,16 +1957,26 @@ class Crawler:
 
     def _record_change(self, tx, target_id: str, state: dict[str, Any], subject: Subject, observed_at: str,
                        label_id: str, run_id: int, package_version: str | None = None,
-                       server_version: str | None = None, registry_version: str | None = None) -> None:
+                       server_version: str | None = None, registry_version: str | None = None,
+                       launch: str | None = None) -> None:
         old_toolset = state.get("current_toolset")
         # For a package, the change lies between two versions: the last one that served the old list
         # (an unchanged release keeps the list, so the newest such observation) and the one just run.
         # NULL for a remote server, and for an old list last served before migration 014.
         from_version = None
+        libraries = None
         if package_version and old_toolset:
-            row = tx.one("SELECT package_version FROM observations WHERE target_id=? AND toolset=? AND status='ok' "
+            row = tx.one("SELECT package_version, launch FROM observations WHERE target_id=? AND toolset=? AND status='ok' "
                          "ORDER BY id DESC LIMIT 1", (target_id, old_toolset))
             from_version = row["package_version"] if row else None
+            # The same two runs, by the SDK and schema libraries each install resolved (migration 029): a list that
+            # moved at an unchanged package version often moved with one of them.
+            try:
+                moved = moved_libraries(json.loads(row["launch"]) if row and row["launch"] else None,
+                                        json.loads(launch) if launch else None)
+            except ValueError:
+                moved = None
+            libraries = dumps(moved) if moved is not None else None
         # Every change also carries the version the server reported and the one the registry listed, on
         # both sides: the "before" side is the newest run before this one that served a list, which was
         # the old list (another list in between would have been a change). A list that moved while both
@@ -1957,12 +1999,12 @@ class Crawler:
         tx.execute(
             "INSERT INTO changes(target_id, observed_at, from_subject, to_subject, from_toolset, to_toolset, summary, label_id, "
             "run_id, from_package_version, to_package_version, from_server_version, to_server_version, "
-            "from_registry_version, to_registry_version) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "from_registry_version, to_registry_version, libraries) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (target_id, observed_at, state.get("current_subject"), subject.digest, old_toolset,
              subject.tool_set_digest, dumps(summary), label_id, run_id, from_version,
              clean_text(package_version or "", 64) or None,
              before["server_version"] if before else None, server_version,
-             before["registry_version"] if before else None, registry_version),
+             before["registry_version"] if before else None, registry_version, libraries),
         )
 
     @staticmethod

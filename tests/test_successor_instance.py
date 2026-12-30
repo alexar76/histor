@@ -208,6 +208,7 @@ def test_the_view_counts_a_set_that_moved_across_the_switch():
 
 # -- the predecessor's timeline and changes inside the record (HISTOR 0.14.22) -------------------------------------
 
+from histor.delivery_links import DeliveryLinks  # noqa: E402
 from histor.predecessor_reader import PredecessorReader  # noqa: E402
 
 OLD_ROW = {"from": "2026-08-10T16:20:03Z", "until": "2026-08-20T00:00:00Z", "count": 40, "status": "ok",
@@ -244,6 +245,27 @@ def test_the_record_holds_the_predecessors_rows_marked_with_their_log(successor_
         # Asked once: the predecessor is frozen.
         client.get(f"/api/v1/servers/{t['id']}")
         assert len(services.predecessor_reader.calls) == 2  # the reader caches; this fake counts every ask
+
+
+def test_the_predecessors_rows_carry_delivery_links_for_paired_tools_only(successor_env, world, tmp_path):
+    """The frozen log looks nothing up, so its rows are linked here; another seller's endpoint never is."""
+    services, t = _weather(world)
+    _imported(services, t, tmp_path)
+    ours, theirs = "https://modelmarket.dev/tools/mcp/security", "https://seller.example/mcp"
+    summary = {"added": [], "removed": [], "modified": [{"tool": "histor_check"}]}
+    old = [{**OLD_CHANGE, "endpoint": ours, "summary": summary},
+           {**OLD_CHANGE, "id": 4241, "endpoint": ours, "summary": {**summary, "modified": [{"tool": "other"}]}},
+           {**OLD_CHANGE, "id": 4240, "endpoint": theirs, "summary": summary}]
+    link = {"tool": "histor_check", "provider": "vet402", "method": "POST",
+            "url": "https://modelmarket.dev/x402/histor-check", "recordUrl": "https://vet402.com/observatory/e/x"}
+    services.predecessor_reader = _Reader({"timeline": [OLD_ROW], "changes": old})
+    services.delivery_links = DeliveryLinks()
+    services.delivery_links.worker = lambda _stop: None
+    services.delivery_links._links = {ours: {"histor_check": [link]}}
+    with TestClient(create_app(services)) as client:
+        changes = client.get(f"/api/v1/servers/{t['id']}").json()["changes"][-3:]
+    assert changes[0] == {**old[0], "log": OLD, "deliveryLinks": [link]}
+    assert changes[1:] == [{**row, "log": OLD} for row in old[1:]], "no link, and otherwise untouched"
 
 
 def test_an_unreadable_predecessor_leaves_the_record_as_before(successor_env, world, tmp_path):

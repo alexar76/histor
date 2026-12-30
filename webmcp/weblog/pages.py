@@ -20,6 +20,10 @@ HERE = Path(__file__).parent
 CONTACT = "qwezzy721@gmail.com"
 LATEST = 200
 SHOWN_CHANGES = 60
+RECENT_COMPARISONS = 14
+# Keep the dated comparison cited by the WebMCP crawl article.
+PINNED_COMPARISONS = (("2026-12-28", "2026-12-29"),)
+OPENED = {"tools", "no-tools"}
 STATUS = {
     "tools": "tools read", "no-tools": "the page opened and offered no tools", "refused": "the site refused our reader",
     "missing": "the address answered “not found”",
@@ -68,7 +72,7 @@ def shell(title: str, about: str, path: str, body: str, *, index: bool = True) -
 <div class="sky" aria-hidden="true"></div>
 <nav><div class="wrap row">
   <a class="brand" href="/"><span class="pip" aria-hidden="true"></span>HISTOR</a>
-  <div class="web-nav"><a href="/web/">Websites</a><a href="/web/changes/">Changes</a><a href="/web/statistics/">Numbers</a><a href="/web/about/">Method</a></div>
+  <div class="web-nav"><a href="/web/">Websites</a><a href="/web/changes/">Changes</a><a href="/web/compare/">Compare</a><a href="/web/statistics/">Numbers</a><a href="/web/about/">Method</a></div>
 </div></nav>
 <main class="wrap web">
 {body}
@@ -249,6 +253,110 @@ def change_rows(items: list[tuple[Site, dict[str, Any]]]) -> str:
                    for site, s in items)
 
 
+def reading_cell(row: dict[str, Any] | None) -> str:
+    if row is None:
+        return "Absent from this reading"
+    status = row["status"]
+    if status == "tools":
+        return n(len(row["tools"]), "tool definition")
+    if status == "no-tools":
+        return "Opened, 0 tools"
+    http = row.get("http")
+    code = f" · HTTP {http}" if type(http) is int and 100 <= http <= 599 else ""
+    note = row.get("note")
+    detail = f'<br><small>{e(note[:160])}</small>' if status == "error" and isinstance(note, str) else ""
+    return e(STATUS.get(status, status)) + code + detail
+
+
+def reading_comparison(before: dict[str, Any], after: dict[str, Any], recorded: set[str]) -> str:
+    older, newer = ({row["site"]: row for row in doc["sites"]} for doc in (before, after))
+    common = older.keys() & newer.keys()
+    groups: dict[str, list[str]] = {section: [] for section in ("confirmed", "unavailable", "empty", "unconfirmed", "recovered", "one-reading")}
+    unchanged = 0
+    for site in sorted(older.keys() | newer.keys()):
+        old, new = older.get(site), newer.get(site)
+        detail = "—"
+        if old is None or new is None:
+            section = "one-reading"
+        elif new["status"] not in OPENED:
+            section = "unavailable"
+        elif new["status"] == "no-tools":
+            section = "empty"
+        elif old["status"] == "tools" and old["toolSet"] == new["toolSet"]:
+            unchanged += 1
+            continue
+        else:
+            repeat = new.get("again")
+            matches = bool(repeat and repeat.get("status") == "tools" and repeat.get("toolSet") == new["toolSet"])
+            if not repeat:
+                detail = "No repeat in archive"
+            elif repeat.get("status") != "tools":
+                detail = "Repeat returned no tool set"
+            else:
+                detail = "Matched on repeat" if matches else "Repeat differed"
+            section = "confirmed" if matches else "unconfirmed"
+            if old["status"] not in OPENED:
+                section = "recovered"
+        label = f'<a href="/web/s/{e(site)}/">{e(site)}</a>' if site in recorded else e(site)
+        groups[section].append(f'<tr><th scope="row">{label}</th><td>{reading_cell(old)}</td>'
+                               f'<td>{reading_cell(new)}</td><td>{detail}</td></tr>')
+    titles = {
+        "confirmed": "Tool-set changes confirmed on repeat",
+        "unavailable": "Page could not be read",
+        "empty": "Page opened without tools",
+        "unconfirmed": "Tool-set differences without a matching repeat",
+        "recovered": "Tools observed after an unavailable reading",
+        "one-reading": "Sites present in only one reading",
+    }
+    labels = [day(doc["date"]) for doc in (before, after)]
+    heading = (f'<tr><th scope="col">Site</th><th scope="col">{labels[0]}</th>'
+               f'<th scope="col">{labels[1]}</th><th scope="col">Repeat evidence</th></tr>')
+    sections = []
+    for key, rows in groups.items():
+        table = f'<table class="reading-table"><thead>{heading}</thead><tbody>{"".join(rows)}</tbody></table>' if rows else "<p>No sites in this group.</p>"
+        sections.append(f'<section id="{key}"><h2>{titles[key]} <span class="quiet">({len(rows):,})</span></h2>{table}</section>')
+    jump_labels = ("Confirmed changes", "Could not read", "Opened without tools", "Unconfirmed differences", "Recovered readings", "Only one reading")
+    jumps = " · ".join(f'<a href="#{key}">{label} ({len(groups[key]):,})</a>' for key, label in zip(groups, jump_labels, strict=True))
+    archives = " · ".join(f'<a href="/web/readings/{e(doc["date"])}.json.gz">{label} archive</a> <code>{e(doc["reader"])}</code>'
+                          for doc, label in zip((before, after), labels, strict=True))
+    return f"""<header class="web-head"><h1>Compare WebMCP readings</h1>
+<p class="lead">{labels[0]} → {labels[1]} (UTC)</p>
+<p>{n(len(common), 'site')} appear in both archives. {n(unchanged, 'site')} showed the same tool set on both days.
+Sites listed in one archive have their own section below.</p>
+<p class="quiet">{archives}</p>
+<p class="quiet">A confirmation means a different tool-set digest from the earlier reading and a matching digest on the later repeat.
+An empty page is one observation. <a href="/web/changes/">Recorded changes</a> follow the signed history and its confirmation rules.</p>
+<p class="compare-jump">{jumps}</p></header>
+{"".join(sections)}"""
+
+
+def build_comparisons(book: Book, out: Path, days: list[dict[str, Any]], recorded: set[str]) -> None:
+    recent = days[-(RECENT_COMPARISONS + 1):]
+    recent_dates = [entry["date"] for entry in recent[1:]]
+    archive = " · ".join(f'<a href="/web/compare/{e(date)}/">{day(date)}</a>' for date in reversed(recent_dates))
+    about = "Compare daily WebMCP readings site by site, from loading outcomes to tool changes confirmed on repeat."
+
+    def save_pair(before: dict[str, Any], after: dict[str, Any]) -> str:
+        body = reading_comparison(before, after, recorded)
+        body += f'<section><h2>Recent comparisons</h2><p>{archive}</p></section>'
+        path = f'compare/{after["date"]}/'
+        save(out / path / "index.html", shell(f'WebMCP comparison for {day(after["date"])} · HISTOR', about, path, body, index=False))
+        return body
+
+    previous = book.readings(recent[0]["date"])
+    body = ('<header class="web-head"><h1>Compare WebMCP readings</h1>'
+            '<p>The next published reading will make the first comparison available.</p></header>')
+    for date in recent_dates:
+        current = book.readings(date)
+        body = save_pair(previous, current)
+        previous = current
+    available = {entry["date"] for entry in days}
+    for before, after in PINNED_COMPARISONS:
+        if after not in recent_dates and before in available and after in available:
+            save_pair(book.readings(before), book.readings(after))
+    save(out / "compare/index.html", shell("Compare WebMCP readings by site · HISTOR", about, "compare/", body))
+
+
 def feed(items: list[tuple[Site, dict[str, Any]]], updated: str) -> bytes:
     rows = "".join(f"<entry><id>{BASE}/#entry-{s['index']}</id><title>{e(site.name)}: {e(s['text'])}</title>"
                    f'<link href="{BASE}/s/{e(site.name)}/"/><updated>{s["entry"]["readAt"]}</updated></entry>' for site, s in items)
@@ -341,10 +449,12 @@ def build(book: Book, out: Path) -> dict[str, int]:
     vkey = book.vkey()
     put("index.html", home(book, sites, changes, today, start))
     put("about/index.html", about(book, today, start, vkey))
+    build_comparisons(book, out, [entry for _, entry in days], {s.name for s in sites})
     listed = change_rows(changes) or "<li><span>No change yet. The record began on " + day(start) + ".</span></li>"
     put("changes/index.html", shell("Changes in the tools websites give AI agents · HISTOR", "The latest recorded changes in WebMCP tools, newest first.", "changes/",
         f'<header class="web-head"><p class="kicker">Newest first</p><h1>Recent changes</h1><p class="lead">The last {LATEST} at most. '
-        f'Every change has its own entry in the log.</p></header><ul class="changes">{listed}</ul><p><a href="/web/feed.xml">Atom feed</a></p>'))
+        f'Every change has its own entry in the log.</p><p><a href="/web/compare/">Compare daily readings by site</a></p></header>'
+        f'<ul class="changes">{listed}</ul><p><a href="/web/feed.xml">Atom feed</a></p>'))
     ours = figures.count(book.readings(today["date"]))
     share = f"About {ours['popularSites']['percent']} % of popular websites offer" if "popularSites" in ours else "How many websites offer"
     put("statistics/index.html", shell("How many websites use WebMCP? Counted daily · HISTOR",
@@ -359,7 +469,8 @@ def build(book: Book, out: Path) -> dict[str, int]:
     put("latest.json", dumps({"day": today, "treeSize": book.size, "origin": ORIGIN, "vkey": vkey, "sitesOnRecord": len(sites),
                               "sitesWithTools": sum(bool(s.tools) for s in sites), "changes": sum(s.changes for s in sites)}).encode())
     put("sitemap.xml", ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + "".join(
-        f"<url><loc>{BASE}/{p}</loc><lastmod>{d[:10]}</lastmod></url>" for p, d in [("", today["date"]), ("about/", start), ("changes/", today["date"]), ("statistics/", today["date"])]
+        f"<url><loc>{BASE}/{p}</loc><lastmod>{d[:10]}</lastmod></url>" for p, d in [
+            ("", today["date"]), ("about/", start), ("changes/", today["date"]), ("statistics/", today["date"]), ("compare/", today["date"])]
         + [(f"s/{e(s.name)}/", s.rows[-1][1]["readAt"]) for s in sites]) + "</urlset>\n").encode())
     put("entries.jsonl", b"".join(line + b"\n" for line in book.leaves))
     for path, data in book.tiles().items():

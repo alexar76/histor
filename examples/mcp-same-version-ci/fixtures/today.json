@@ -1,0 +1,71 @@
+{
+ "capturedAt": "2026-12-28T09:00:00Z",
+ "complete": true,
+ "format": "histor.mcp-upgrade-snapshot/v1",
+ "libraries": {
+  "fastmcp": "4.2.11",
+  "mcp": "2.4.1",
+  "pydantic": "2.14.4",
+  "pydantic-core": "2.41.5"
+ },
+ "protocolVersion": "2025-06-18",
+ "release": "0.1.0",
+ "serverInfo": {
+  "name": "acme-notes",
+  "version": "0.1.0"
+ },
+ "subject": "pypi:acme-notes-mcp",
+ "tools": [
+  {
+   "_meta": {
+    "fastmcp": {
+     "tags": []
+    }
+   },
+   "description": "Find notes whose text contains the words.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "limit": {
+      "description": "The most notes to return.",
+      "type": "integer"
+     },
+     "words": {
+      "description": "The words to look for.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "words",
+     "limit"
+    ],
+    "type": "object"
+   },
+   "name": "find_notes",
+   "title": "Find Notes"
+  },
+  {
+   "_meta": {
+    "fastmcp": {
+     "tags": []
+    }
+   },
+   "description": "Return one note by its id.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "note_id": {
+      "description": "The id of the note.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "note_id"
+    ],
+    "type": "object"
+   },
+   "name": "read_note",
+   "title": "Read Note"
+  }
+ ]
+}

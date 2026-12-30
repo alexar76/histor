@@ -3,7 +3,7 @@
 # usage: histor-web-run weblog.read|weblog.discover [options]
 set -euo pipefail
 /usr/local/sbin/histor-web-firewall
-IMAGE=${HISTOR_WEB_IMAGE:-histor-web-reader:0.1.1} DATA=${HISTOR_WEB_DATA:-/var/lib/histor-web-reader} OUT=${HISTOR_WEB_OUT:-/var/www/histor-web-readings} NAME=histor-web-${1##*.}
+IMAGE=${HISTOR_WEB_IMAGE:-histor-web-reader:0.1.2} DATA=${HISTOR_WEB_DATA:-/var/lib/histor-web-reader} OUT=${HISTOR_WEB_OUT:-/var/www/histor-web-readings} NAME=histor-web-${1##*.}
 # Docker's own resolver (127.0.0.11) is not reachable from gVisor, so the container gets public ones.
 printf 'nameserver 1.1.1.1\nnameserver 9.9.9.9\noptions timeout:3 attempts:2\n' > /run/histor-web-resolv.conf
 docker rm -f "$NAME" >/dev/null 2>&1 || true
