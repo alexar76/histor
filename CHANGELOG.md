@@ -1,20 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- **A label over a set read signed in says whose view it is, inside the signature (MTL/1 revision 1.4.0).** 0.14.39's
-  labels said "this server advertised exactly these tools" for a set read with HISTOR's own account, and whose view it
-  was stood only in `/check`, the server record and the dataset. Observation, pattern-scan and continuity labels over
-  such a read now carry `mcpTrustLabel.access` (`signedIn`, `account`, `method`), and their `scope` says the set is the
-  one advertised to HISTOR's signed-in account and that another account or plan may be shown more or fewer tools. A
-  continuity label whose prior was read with other access carries `priorAccess` and says a difference may be one of
-  view. A signed-in read whose chain label names other access gets its continuity label at that read, so the forty
-  servers first labelled on 1 January 2027 are named at their next read. No digest and no verdict changes.
-- **A path closed by robots.txt is no longer recorded as read signed in.** The crawl does not ask such a path at all, but
-  the observation of an enrolled server carried `access` anyway (Linear and Sentry, 1 January 2027). It now carries none.
-- **The three capabilities on `/ai-market/v2` say what they return.** They published `{"type": "object"}`. The manifest
-  now names the members of each answer and which of them are always there, and a test reads them back from real answers.
-
 ## 0.14.39 — 2027-01-01
 
 Published the intended way: built and uploaded by this repository's `Publish PyPI` workflow from the tag `v0.14.39`,
@@ -42,6 +27,18 @@ aimarket-histor at all.
   behind; the crawl did not, and one late answer after the last package failed the whole run, to be started again from the
   registry an hour later (1 January 2027: 03:18 and 04:29 UTC, no entry lost). It now asks again every 10 seconds for up
   to 30 minutes, then fails as before. The rule itself is unchanged: no head is published before the receiver has it.
+- **A label over a set read signed in says whose view it is, inside the signature (MTL/1 revision 1.4.0).** The labels
+  of the first signed-in reads (1 January 2027, 09:12 UTC) said "this server advertised exactly these tools", and whose
+  view it was stood only in `/check`, the server record and the dataset. Observation, pattern-scan and continuity labels over
+  such a read now carry `mcpTrustLabel.access` (`signedIn`, `account`, `method`), and their `scope` says the set is the
+  one advertised to HISTOR's signed-in account and that another account or plan may be shown more or fewer tools. A
+  continuity label whose prior was read with other access carries `priorAccess` and says a difference may be one of
+  view. A signed-in read whose chain label names other access gets its continuity label at that read, so the forty
+  servers first labelled on 1 January 2027 are named at their next read. No digest and no verdict changes.
+- **A path closed by robots.txt is no longer recorded as read signed in.** The crawl does not ask such a path at all, but
+  the observation of an enrolled server carried `access` anyway (Linear and Sentry, 1 January 2027). It now carries none.
+- **The three capabilities on `/ai-market/v2` say what they return.** They published `{"type": "object"}`. The manifest
+  now names the members of each answer and which of them are always there, and a test reads them back from real answers.
 
 ## 0.14.38 — 2027-01-01
 
