@@ -77,6 +77,7 @@ SQLite and PostgreSQL. On the code before this change it fails.
 | `HISTOR_CRAWL_LIMIT` | `0` | dev: observe only the first N endpoints |
 | `HISTOR_CRAWL_BATCH` | `400` | endpoints observed, scanned and saved together; a restart loses at most one batch, and the desk shows progress as batches land |
 | `HISTOR_OPT_OUT` | empty | hosts or URL prefixes left out on request, plus `opt-out.txt` on the data volume |
+| `HISTOR_SIGNIN_DIR` | empty | HISTOR's own enrolments for servers that want a login ([signed-in reading](#signed-in-reading)); empty = every read is open |
 | `HISTOR_CHECK_RATE_PER_MIN` / `_SCAN_RATE_PER_HOUR` | `120` / `20` | per client address |
 | `HISTOR_TRUSTED_PROXIES` | `127.0.0.1,::1` | the compose file adds `172.16.0.0/12`: Docker's proxy dials from the bridge gateway |
 | `HISTOR_PQC` | `0` | `1`: hybrid Ed25519 + ML-DSA-65 federation signatures |
@@ -224,7 +225,8 @@ every committed append; the insert position would also count uncommitted writes 
 requires the connected receiver for that slot to report a flush through that position before reserving the root with the witness and signing. It commits
 the exact signed head as `meta.pending_durable_sth`, then confirms that the receiver has flushed the WAL through
 that commit before promoting it into the public `sths` table. Each WAL check waits up to three seconds. If the
-receiver goes offline, the running service can continue to serve its last published head. On retry it reuses
+receiver goes offline, the running service can continue to serve its last published head. Remote polling asks again after two
+seconds; a finished crawl asks every ten seconds for up to 30 minutes and only then fails. On retry it reuses
 the staged signature and original timestamp. The deployment records the selected slot on enrollment.
 
 During recovery, keep the signer stopped and verify that the replayed tree extends the retained public checkpoint
@@ -318,6 +320,38 @@ a URL prefix to `HISTOR_OPT_OUT` (comma-separated) or to `opt-out.txt` on the da
 comments), which is re-read at every crawl. The endpoint stays listed as not attempted with the reason
 `operator-opt-out`, rather than silently dropped; labels already in the log stay, because the log only grows.
 
+### Signed-in reading
+
+About one remote endpoint in five answers 401: it wants a login. For a few of them HISTOR holds an account of its own,
+made for this purpose and holding no data, and reads them signed in (`histor/signin.py`). The methods are the same
+(`initialize`, `tools/list`, never a tool call), robots.txt still decides, and the token goes only to the endpoint it
+was made for, at its one checked address, with no redirect followed. Each such observation records `access`
+(`{"signedIn": true, "account": "…", "method": "oauth" | "token"}`); `/check` (`observed.access`), the server record
+and page, and the dataset (`servers.signedInAs`) say whose view the tool set is. Another account or plan may be shown
+more or fewer tools.
+
+- **Where.** `HISTOR_SIGNIN_DIR`: one JSON file per endpoint, named by the SHA-256 of the endpoint, mode 0600, in a
+  directory mode 0700 that the service can write (it renews tokens in place, under a lock) and nobody else can read.
+  Unset, every read is open, as before. Keep it out of backups that leave the host, or encrypt them.
+- **Enrolling** is done by the owner of the accounts, on a machine with a browser, never by the service:
+  `python -m histor signin --dir DIR add <endpoint> --account "<public description>"` runs the MCP authorization flow
+  (RFC 9728 metadata from the 401, RFC 8414 server metadata, RFC 7591 dynamic registration as a public client,
+  authorization code with PKCE S256 and the RFC 8707 resource indicator) with a redirect to `127.0.0.1:8765`, saves the
+  tokens and reads the endpoint once to show its tool names. A server without dynamic registration (Asana, Box) takes
+  a client registered by hand in its developer console, with the redirect URI `http://127.0.0.1:8765/callback`:
+  `signin add <endpoint> --client-id <id> --account …` asks for the client secret without echo (empty for a public
+  client), skips registration and authenticates at the token endpoint the way the server's metadata allows
+  (`client_secret_post`, else `client_secret_basic`); the secret is kept in the enrolment file for renewals. A server
+  that takes a fixed token instead is enrolled with `signin token <endpoint> --account …`, which reads it without echo. `signin list` shows the enrolments without
+  secrets; `signin check <endpoint>` reads one; `signin remove <endpoint>` deletes one. Copy the directory to the host,
+  owned by the service's user, then `histor reobserve <endpoint>` for a first reading now.
+- **The account description** is public: it is shown with every reading. Name the service, the plan and that the
+  account holds no data ("HISTOR's free Notion workspace, no pages"). Never enrol a person's own account.
+- **Renewal.** An access token due within two minutes, or refused with a 401, is renewed once with the refresh token
+  (rotated tokens are saved at once). A refused renewal, or a fixed token the server refuses, is `signin-expired`: the
+  enrolment has to be made again; the server keeps its last list and its history, as for any failed read, and the read
+  is retried at most a day later.
+
 ## Package sandbox
 
 Most MCP servers people run are npm or PyPI packages that their client starts on their own machine (`npx -y …`, `uvx …`): there is no endpoint to dial. HISTOR observes them on a separate host that installs the package and starts it under [gVisor](https://gvisor.dev) — a kernel written in user space, so the package talks to gVisor rather than to the host's kernel. gVisor is open source by Google under the [Apache License 2.0](https://github.com/google/gvisor/blob/master/LICENSE); HISTOR runs it, it does not ship it.
@@ -345,6 +379,13 @@ run incomplete (`foreign-run-traffic`), never as this run's recipient, decoy or 
 add up (`dns-unrecorded` and `foreign-run-traffic` together); a run with none is clean, so "the observer could not
 fully account for this run" never reads as "clean". Suggested by a reader of the 12,915-server survey; observer
 `gvisor-trace/8`.
+
+**A placeholder in a tool definition.** A server may write the placeholder it was given into its own definitions: a
+tool named after the key, a default in a parameter description. The value carries the run's tag, so the same version
+would show another tool list at every reading (two of the thirteen changes within one version on 31 December 2026).
+In the report the definitions (`tools`, `instructions`, `serverInfo`, and the tool names in the call outcomes) show
+the word `placeholder` in place of the tag (`histor-envkey-placeholder`); on the wire and in the trap records the
+value keeps its tag.
 
 **Which versions.** A version with successful, complete observer-3 evidence is cached. New versions, incomplete observations and older observers are retried, ordered by oldest attempt so popular failures cannot starve unobserved packages. `HISTOR_SANDBOX_MAX_PER_CRAWL` caps work per crawl. Sandbox infrastructure errors are not clean package results. Details and acceptance evidence: [observer 3](behaviour-v3.md).
 

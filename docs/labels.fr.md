@@ -135,6 +135,19 @@ python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python
 Le script, et un exemple détaillé avec un outil dont `readOnlyHint` est passé de false à true alors que sa
 description dit qu’il écrit sur le disque : [amep-worked-example-2026-12-04](https://github.com/alexar76/aicom/tree/main/artifacts/amep-worked-example-2026-12-04) (monodépôt aicom).
 
+## Vu par quel compte : serveurs lus avec connexion (depuis le 1er janvier 2027)
+
+Certains serveurs ne listent leurs outils qu'après connexion, et ce qu'ils listent peut dépendre du compte, de son
+offre et de ses droits. HISTOR en lit une quarantaine avec ses propres comptes, créés pour cela et vides. Depuis la
+révision 1.4 du profil, une étiquette sur une telle lecture le dit dans la signature : `mcpTrustLabel.access`
+(`signedIn`, `account`, `method`), et `scope` ajoute que l'ensemble est celui annoncé au compte connecté de HISTOR et
+qu'un autre compte ou une autre offre peut voir plus ou moins d'outils. Une étiquette de continuité dont l'étiquette
+précédente a été lue avec un autre accès porte celui de la précédente en `priorAccess`, et son scope dit qu'une
+différence peut être une différence de point de vue. Sur une étiquette 1.4, l'absence d'`access` signifie que
+l'ensemble a été lu sans identifiants ; une étiquette antérieure à 1.4 ne dit rien à ce sujet. Les premières lectures
+avec connexion du 1er janvier 2027 ont été étiquetées en 1.3 : chacun de ces serveurs reçoit une étiquette de
+continuité nommant le compte à sa lecture suivante.
+
 ## Limites connues, énoncées dans chaque étiquette
 
 La phrase `scope` de chaque étiquette se trouve à l’intérieur de la signature, si bien qu’aucun

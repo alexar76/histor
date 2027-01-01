@@ -502,3 +502,150 @@ def test_a_set_that_differs_across_the_switch_ages_out_of_the_last_30_days(switc
     assert (soon["recent"], soon["ever"]) == (1, 1)
     later = known("2027-01-30T00:00:00Z")           # counted on 1 March: it is not
     assert (later["recent"], later["ever"]) == (0, 1)
+
+
+# -- a server only the predecessor log knew keeps its record and its page (HISTOR 0.14.36) -------------------------
+# A successor lists what the registry lists from the switch on. A server that left the registry earlier is in no table
+# of this log, and until 0.14.36 its page and record answered 404: the public example every guide links was one.
+
+GONE = "0123456789abcdef"
+GONE_CHANGE = {"id": 4242, "target_id": GONE, "label_id": "old-change-label", "observed_at": "2026-08-15T00:00:00Z",
+               "from_toolset": "sha256-a", "to_toolset": "sha256-old",
+               "summary": {"added": ["apply"], "removed": [], "modified": ["search", "status"]}}
+GONE_RECORD = {
+    "server": {"id": GONE, "name": "com.example/jobs", "title": "Jobs <b>desk</b>", "endpoint": "https://mcp.example.com/mcp",
+               "transport": "streamable-http", "version": "1.4.0", "delisted": True, "lastStatus": "blocked-address",
+               "lastObserved": "2026-11-05T11:23:38Z", "firstPinned": EARLY, "unchangedSince": STEADY,
+               "observations": 61, "changes": 20, "toolCount": 2, "toolSetDigest": "sha256-old", "state": "unchanged",
+               "badgeText": "unchanged 55d · 11-05"},
+    "description": "Job applications for agents.",
+    "labels": [{"id": "old-label", "methodShort": "observation", "verdict": "pass", "observed_at": EARLY, "leaf_index": 7}],
+    "timeline": [OLD_ROW],
+    "changes": [GONE_CHANGE],
+    "predecessor": None,
+    "tools": [{"name": "apply", "description": "Apply to a job."}, {"name": "search", "description": "Find jobs."}],
+}
+
+
+def _gone(world, tmp_path, answer=GONE_RECORD):
+    """A successor whose predecessor pinned GONE; this log never listed it."""
+    services, _ = _weather(world)
+    snap = _snapshot(tmp_path, [{"id": GONE, "firstPinned": EARLY, "unchangedSince": STEADY,
+                                 "toolSetDigest": "sha256-old", "toolCount": 2, "changes": 20,
+                                 "lastObserved": "2026-11-05T11:23:38Z"}])
+    import_predecessor_servers(services, snap, OLD_KEY.did)
+    services.predecessor_reader = _Reader(answer)
+    assert services.store.target(GONE) is None
+    return services
+
+
+def test_a_server_only_the_predecessor_knew_is_served_from_its_record(successor_env, world, tmp_path):
+    services = _gone(world, tmp_path)
+    with TestClient(create_app(services)) as client:
+        r = client.get(f"/api/v1/servers/{GONE}")
+        assert r.status_code == 200
+        page = r.json()
+        # The record is the predecessor's and says so: on the record, on the server and on every row.
+        assert page["log"] == OLD and page["server"]["thisLog"] is None
+        # "unchanged 55d" counts up to the day the closed log was asked: not a fact of its record.
+        assert page["server"]["badgeText"] is None and page["server"]["state"] == "unchanged"
+        assert page["server"]["name"] == "com.example/jobs" and page["server"]["changes"] == 20
+        assert page["predecessor"] == {
+            "origin": OLD, "record": f"{PUBLIC}/log/api/v1/servers/{GONE}", "included": True,
+            "firstPinned": EARLY, "unchangedSince": STEADY, "toolSetDigest": "sha256-old", "toolCount": 2,
+            "changes": 20, "lastObserved": "2026-11-05T11:23:38Z"}
+        assert page["timeline"] == [{**OLD_ROW, "log": OLD}]
+        assert page["changes"] == [{**GONE_CHANGE, "log": OLD}]
+        assert page["labels"] == [{**GONE_RECORD["labels"][0], "log": OLD}]
+        assert page["tools"] == GONE_RECORD["tools"] and "selectedChange" not in page
+        assert services.predecessor_reader.calls == [(GONE, None)]
+
+
+def test_its_page_opens_and_links_only_to_the_log_that_holds_it(successor_env, world, tmp_path):
+    services = _gone(world, tmp_path)
+    with TestClient(create_app(services)) as client:
+        r = client.get(f"/s/{GONE}")
+        assert r.status_code == 200
+        html = r.text
+        assert "<title>Jobs &lt;b&gt;desk&lt;/b&gt; MCP tools and history · HISTOR</title>" in html
+        assert f'<link rel="canonical" href="{PUBLIC}/s/{GONE}"/>' in html
+        assert 'class="warn-t earlier-only"' in html and "current log does not list this server" in html
+        assert f'<a href="{PUBLIC}/log/api/v1/servers/{GONE}">{OLD}</a>' in html
+        # The publisher's text is escaped, the facts and the tools are the predecessor's.
+        assert "Jobs &lt;b&gt;desk&lt;/b&gt;" in html and "<b>desk</b>" not in html
+        assert "2 tools as last observed on 2026-11-05. 20 changes on record since 2026-08-10" in html
+        assert "Tools in this change: 1 added, 0 removed, 2 modified." in html
+        assert "<code>apply</code> — Apply to a job." in html
+        # This log holds no feed, check, diff or proof for the server: no link pretends it does.
+        view, closed, _ = html.split('<div id="view" aria-live="polite">', 1)[1].partition("</ul></div></div>")
+        assert closed and "prerender-tools" in view, "the slice is the record, not the rest of the landing"
+        for dead in (f"/feed.xml?watch={GONE}", "/check?sample=", "/api/v1/changes/", "/api/v1/labels/",
+                     "approval_relaxing"):
+            assert dead not in view, dead
+        ru = client.get(f"/s/{GONE}", params={"lang": "ru"})
+        assert ru.status_code == 200 and "В действующем журнале HISTOR этого сервера нет" in ru.text
+        # The approval filter has nothing to show for it here: the same record, not an error.
+        assert client.get(f"/s/{GONE}", params={"approval_relaxing": "true"}).status_code == 200
+
+
+def test_one_of_its_changes_can_be_named_and_another_is_unknown(successor_env, world, tmp_path):
+    services = _gone(world, tmp_path)
+    with TestClient(create_app(services)) as client:
+        page = client.get(f"/api/v1/servers/{GONE}", params={"event": 4242}).json()
+        assert page["selectedChange"] == {**GONE_CHANGE, "log": OLD}
+        assert "Recorded tool change" in client.get(f"/s/{GONE}", params={"event": 4242}).text
+        assert client.get(f"/api/v1/servers/{GONE}", params={"event": 7}).status_code == 404
+        assert client.get(f"/s/{GONE}", params={"event": 7}).status_code == 404
+
+
+def test_a_past_moment_of_such_a_server_is_the_predecessors_answer(successor_env, world, tmp_path):
+    services = _gone(world, tmp_path, lambda at: {"server": GONE_RECORD["server"], "timelineAt": at,
+                                                  "timeline": [OLD_ROW], "labelsAt": {"observation": [{"id": "old-label"}]}})
+    with TestClient(create_app(services)) as client:
+        ans = client.get(f"/api/v1/servers/{GONE}", params={"at": "2026-08-15T02:00:00+02:00"}).json()
+        assert services.predecessor_reader.calls == [(GONE, "2026-08-15T00:00:00Z")]
+        assert ans["log"] == OLD and ans["timelineAt"] == "2026-08-15T00:00:00Z"
+        assert ans["timeline"] == [{**OLD_ROW, "log": OLD}]
+        assert ans["labelsAt"] == {"observation": [{"id": "old-label", "log": OLD}]}
+        assert ans["predecessor"]["record"].endswith(f"/log/api/v1/servers/{GONE}?at=2026-08-15T02%3A00%3A00%2B02%3A00")
+
+
+def test_a_server_neither_log_knows_is_404_and_nobody_is_asked(successor_env, world, tmp_path):
+    services = _gone(world, tmp_path)
+    with TestClient(create_app(services)) as client:
+        for unknown in ("fedcba9876543210", "not-an-id"):
+            assert client.get(f"/api/v1/servers/{unknown}").status_code == 404
+            assert client.get(f"/s/{unknown}").status_code == 404
+        assert client.get("/api/v1/servers/fedcba9876543210", params={"at": "2026-08-15T00:00:00Z"}).status_code == 404
+        # The confirmation-hint view is this log's own: nothing to show for a server it never listed.
+        assert client.get(f"/api/v1/servers/{GONE}", params={"approval_relaxing": "true"}).status_code == 404
+    assert services.predecessor_reader.calls == []
+
+
+def test_an_unreadable_predecessor_is_a_retry_not_a_missing_server(successor_env, world, tmp_path):
+    services = _gone(world, tmp_path, None)
+    with TestClient(create_app(services)) as client:
+        r = client.get(f"/api/v1/servers/{GONE}")
+        assert r.status_code == 503 and r.headers["retry-after"] == "300"
+        assert "cannot be read just now" in r.json()["detail"]
+        page = client.get(f"/s/{GONE}")
+        assert page.status_code == 503 and page.headers["retry-after"] == "300"
+
+
+def test_without_a_predecessor_an_unknown_server_is_404_as_before(world, tmp_path):
+    services = world["services"]
+    services.predecessor_reader = _Reader(GONE_RECORD)
+    with TestClient(create_app(services)) as client:
+        assert client.get(f"/api/v1/servers/{GONE}").status_code == 404
+        assert client.get(f"/s/{GONE}").status_code == 404
+    assert services.predecessor_reader.calls == []
+
+
+def test_a_malformed_record_of_the_predecessor_never_breaks_the_page(successor_env, world, tmp_path):
+    odd = {"server": {"id": GONE, "name": 7, "title": None, "endpoint": ["x"], "toolCount": "many", "changes": True},
+           "description": {"a": 1}, "changes": "none", "tools": {"name": "x"}, "timeline": None}
+    services = _gone(world, tmp_path, odd)
+    with TestClient(create_app(services)) as client:
+        assert client.get(f"/api/v1/servers/{GONE}").status_code == 200
+        r = client.get(f"/s/{GONE}")
+        assert r.status_code == 200 and 'class="warn-t earlier-only"' in r.text

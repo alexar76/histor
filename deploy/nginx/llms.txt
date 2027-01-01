@@ -4,7 +4,8 @@
 > every remote server in the official MCP Registry advertises once a day, and installs every published
 > npm and PyPI MCP package version in a sandbox to read its tool list. It records each tool set by digest, logs every
 > change in a signed, append-only Merkle log (RFC 9162) cosigned by independent witnesses, and publishes the data
-> as open weekly snapshots (CC BY 4.0). No account or key is needed for anything below.
+> as open weekly snapshots (CC BY 4.0). No account or key is needed for anything below. A few servers that want a
+> login are read with HISTOR's own account; those readings say so (`access`, `signedInAs`).
 
 Use HISTOR to answer: has this MCP server changed its tool descriptions or input schemas, when, and how; is what a
 client received the same as what everyone else sees; how often do MCP servers change tools without changing version.
@@ -16,7 +17,7 @@ HISTOR respects robots.txt: servers whose robots.txt disallows it have no recent
 - [Server pages](https://histor.modelmarket.dev/servers): every listed server, each with its tool sets and the word-level diff of every change.
 - [API reference](https://github.com/alexar76/histor/blob/main/docs/api.md): all routes, request and response fields.
 - [Signed daily baseline](https://histor.modelmarket.dev/datasets/baseline/): one 7 MB file with the current tool-set digest of every server and package read, to check a tool list offline before pinning it. Python client and LiteLLM example.
-- [Known-malicious npm and PyPI packages](https://histor.modelmarket.dev/datasets/malware/): one signed file, rebuilt every hour from OpenSSF malicious-packages and OpenSourceMalware.com. WARDEN checks launch lines against it.
+- [Known-malicious npm and PyPI packages](https://histor.modelmarket.dev/datasets/malware/): one signed file, rebuilt every hour from OpenSSF malicious-packages and Datadog's malicious-software-packages-dataset. WARDEN checks launch lines against it.
 - [A month of pinned MCP tools](https://histor.modelmarket.dev/datasets/pins-2026-12/): of 16,265 remote servers, 35.3% served another tool list within 30 days (20 November to 20 December 2026), 76% of those with the same server version. CSV per server.
 - [One package version, two dependency sets](https://histor.modelmarket.dev/datasets/mcp-dependency-drift-2026-12-30/): 300 npm and PyPI MCP packages installed with the dependencies of their release day and with today's (28-29 December 2026). All 150 working ones still start; 38 serve another tool list, written by a newer SDK. 36 of 144 others start with the old dependencies only. CSV, tool lists and a recount script.
 - [What read-only tools did when called](https://histor.modelmarket.dev/datasets/mcp-read-only-tools-2026-12-30/): 2,001 tools that declare readOnlyHint: true, called twice in a sandbox next to 571 that declare the opposite (29-30 December 2026). None changed a user's file or sent PUT, PATCH or DELETE; 178 sent a POST. One row per tool and per observed effect.

@@ -2,7 +2,9 @@
 
 It never calls a tool, reads a resource or fetches a prompt, and it has no code path that could:
 the method names are literals below. That is the whole contract with the servers HISTOR
-observes — it reads what they publish to every client that connects, and no more.
+observes — it reads what they publish to every client that connects, and no more. For a server
+that wants a login, HISTOR may connect with its own account (histor.signin): the methods are the
+same, and the reading is what that server lists to that account.
 
 Differences from the survey client in ``warden/scripts/mcp-survey/mcpclient.py``, each one a
 requirement of MTL/1 or of running unattended against strangers:
@@ -70,6 +72,7 @@ MAX_EMPTY_PAGES = 20
 MAX_SSE_LINE = MAX_BODY_BYTES
 _PROTOCOL_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SESSION_RE = re.compile(r"^[\x21-\x7e]{1,256}$")  # MCP: visible ASCII only
+_TOKEN_RE = re.compile(r"^[\x21-\x7e]{1,8192}$")  # a stored access token, sent as a header value
 
 
 @dataclass
@@ -233,13 +236,18 @@ class McpReader:
         # inside this, whatever the server does with the stream.
         self.deadline = deadline if deadline is not None else max(3 * timeout, 60.0)
 
-    def _client(self) -> httpx.Client:
+    def _client(self, bearer: str | None = None) -> httpx.Client:
+        headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip, deflate"}
+        if bearer:
+            # HISTOR's own sign-in for this endpoint (histor.signin). Sent only here: redirects are not followed and
+            # every request of the observation goes to the endpoint's one checked address.
+            headers["Authorization"] = f"Bearer {bearer}"
         return httpx.Client(
             timeout=httpx.Timeout(self.timeout, connect=min(self.timeout, 10.0)),
             follow_redirects=False,
             transport=self._transport,
             verify=client_context(),
-            headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip, deflate"},
+            headers=headers,
         )
 
     def _post(self, client: httpx.Client, pinned: PinnedTarget, body: dict[str, Any], *, session: str | None,
@@ -645,15 +653,20 @@ class McpReader:
             cursors.add(nxt)
             request_id += 1
 
-    def list_tools(self, url: str, *, handshake_only: bool = False) -> Observation:
+    def list_tools(self, url: str, *, handshake_only: bool = False, bearer: str | None = None) -> Observation:
         """Observe *url*. Never raises for a server's behaviour; the status says what happened.
 
         *handshake_only* skips ``server/discover`` and opens with ``initialize``, the way a client of
         the earlier revisions reads: a server that answers both ways may list other definitions there
-        (histor.crawler, the other-revision reading)."""
+        (histor.crawler, the other-revision reading).
+
+        *bearer* is HISTOR's own access token for a server that wants a login (histor.signin): the reading is then
+        what that server lists to HISTOR's account, and the methods sent are the same."""
         obs = Observation(status="error")
         deadline = _Deadline(self.deadline)
         try:
+            if bearer is not None and not _TOKEN_RE.fullmatch(bearer):
+                raise _Stop("client-error", "the stored sign-in token is not a visible-ASCII header value")
             # Resolved once: every request of the session goes to the same checked address, so
             # a round-robin name cannot split one observation across two machines.
             pinned = resolve_public(url, allow_private=self.allow_private)
@@ -662,7 +675,7 @@ class McpReader:
                 decision = self.robots.decide(url)
                 if not decision.allowed:
                     raise _Stop(decision.status, decision.detail)
-            with self._client() as client:
+            with self._client(bearer) as client:
                 protocol = None if handshake_only else self._discover(client, pinned, deadline, obs)
                 tools: list[Any] | None = None
                 if protocol is not None:

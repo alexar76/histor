@@ -50,12 +50,44 @@ def dumps(value: Any) -> str:
 
 
 class Store:
+    # How long the set of servers read signed in is kept before it is asked again (Store.signed_in_reads).
+    SIGNED_IN_TTL_S = 300.0
+
     def __init__(self, db: Backend) -> None:
         self.db = db
+        self._signed_in: tuple[float, dict[str, dict[str, Any]]] | None = None
 
     @property
     def backend_type(self) -> str:
         return self.db.backend_type
+
+    # -- signed-in reads (histor.signin) ---------------------------------------------
+
+    def signed_in_reads(self, *, fresh: bool = False) -> dict[str, dict[str, Any]]:
+        """target id → the ``access`` record of its latest successful read, for every server whose latest successful
+        read was made with HISTOR's own sign-in. A server read openly after that (its enrolment removed) drops out.
+        The candidates come from a partial index that holds only signed-in rows; the answer is kept SIGNED_IN_TTL_S,
+        so the pages and the check answer, which ask for every server they show, cost nothing."""
+        now = time.monotonic()
+        held = self._signed_in
+        if not fresh and held is not None and now - held[0] < self.SIGNED_IN_TTL_S:
+            return held[1]
+        out: dict[str, dict[str, Any]] = {}
+        with self.db.read() as tx:
+            ids = [r["target_id"] for r in tx.execute(
+                "SELECT DISTINCT target_id FROM observations WHERE access IS NOT NULL")]
+            for target_id in ids:
+                row = tx.one("SELECT access FROM observations WHERE target_id=? AND status='ok' "
+                             "ORDER BY observed_at DESC LIMIT 1", (target_id,))
+                if row and row["access"]:
+                    try:
+                        doc = json.loads(row["access"])
+                    except ValueError:
+                        continue
+                    if isinstance(doc, dict) and doc.get("signedIn"):
+                        out[target_id] = doc
+        self._signed_in = (now, out)
+        return out
 
     # -- meta ---------------------------------------------------------------------
 

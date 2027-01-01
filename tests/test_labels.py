@@ -90,7 +90,7 @@ def test_every_label_names_its_profile_revision(issuer):
                              prior_tool_digest=a.tool_set_digest, unchanged_since=None, observed_at=TS, issued_at=TS)
     for doc in (obs, cont):
         assert verify_document(doc)["valid"]
-        assert doc["credentialSubject"]["mcpTrustLabel"]["profileRevision"] == PROFILE_REVISION == "1.3.0"
+        assert doc["credentialSubject"]["mcpTrustLabel"]["profileRevision"] == PROFILE_REVISION == "1.4.0"
     assert "noDigest" not in obs["credentialSubject"]["mcpTrustLabel"]["toolSet"]
     assert "noDigest" not in cont["credentialSubject"]["mcpTrustLabel"]
 
@@ -125,7 +125,7 @@ def test_continuity_names_each_side_without_a_digest_and_the_prior_revision(issu
     # A prior label from before 1.2 names no revision; the continuity label must not invent one.
     old = {**prior, "credentialSubject": {**prior["credentialSubject"], "mcpTrustLabel": {
         k: v for k, v in prior["credentialSubject"]["mcpTrustLabel"].items() if k != "profileRevision"}}}
-    for p, revision in ((prior, "1.3.0"), (old, None)):
+    for p, revision in ((prior, "1.4.0"), (old, None)):
         doc = issuer.continuity(current=good, prior_label=p, prior_subject_ref=bad.reference(), prior_tool_digest=None,
                                 unchanged_since=None, observed_at=TS, issued_at=TS, prior_no_digest_code="MTL-NUM-001")
         body = doc["credentialSubject"]["mcpTrustLabel"]
@@ -138,3 +138,50 @@ def test_continuity_names_each_side_without_a_digest_and_the_prior_revision(issu
                              unchanged_since=None, observed_at=TS, issued_at=TS, no_digest_code="MTL-NUM-001",
                              prior_no_digest_code="MTL-NUM-001")
     assert set(both["credentialSubject"]["mcpTrustLabel"]["noDigest"]) == {"current", "prior"}
+
+
+ACCESS = {"signedIn": True, "account": "HISTOR's free test workspace, no content", "method": "oauth"}
+
+
+def test_a_label_over_a_set_read_signed_in_says_whose_view_it_is_inside_the_signature(issuer):
+    """MTL/1.4: the account and the honest sentence travel inside the proof, not only in HISTOR's API."""
+    from histor.labels import PATTERN_SCAN
+    a = subject()
+    obs = issuer.observation(a, observed_at=TS, issued_at=TS, access={**ACCESS, "extra": "dropped"})
+    body = obs["credentialSubject"]["mcpTrustLabel"]
+    assert verify_document(obs)["valid"]
+    assert body["access"] == ACCESS
+    assert "signed-in account (HISTOR's free test workspace, no content)" in body["scope"]
+    assert "more or fewer tools" in body["scope"]
+    scan = issuer.pattern_scan(a, observed_at=TS, issued_at=TS, pattern_set_id="urn:x",
+                               pattern_set_digest="sha256-" + "A" * 43 + "=",
+                               matches=[], access=ACCESS)
+    assert scan["credentialSubject"]["method"]["id"] == PATTERN_SCAN
+    assert scan["credentialSubject"]["mcpTrustLabel"]["access"] == ACCESS and verify_document(scan)["valid"]
+    opened = issuer.observation(a, observed_at=TS, issued_at=TS)
+    assert "access" not in opened["credentialSubject"]["mcpTrustLabel"]
+    assert "signed-in" not in opened["credentialSubject"]["mcpTrustLabel"]["scope"]
+
+
+def test_continuity_names_a_change_of_access_and_never_a_view_for_a_failed_read(issuer):
+    a = subject()
+    opened = issuer.observation(a, observed_at=TS, issued_at=TS)
+    signed = issuer.observation(a, observed_at=TS, issued_at=TS, access=ACCESS)
+    kw = dict(prior_subject_ref=a.reference(), prior_tool_digest=a.tool_set_digest, unchanged_since=None,
+              observed_at=TS, issued_at=TS)
+    # Open before, signed in now: the current access, no priorAccess, and the scope says views may differ.
+    moved = issuer.continuity(current=a, prior_label=opened, access=ACCESS, **kw)["credentialSubject"]["mcpTrustLabel"]
+    assert moved["access"] == ACCESS and "priorAccess" not in moved and "other access" in moved["scope"]
+    # Signed in before, open now: the prior's access is restated.
+    back = issuer.continuity(current=a, prior_label=signed, **kw)["credentialSubject"]["mcpTrustLabel"]
+    assert back["priorAccess"] == ACCESS and "access" not in back and "other access" in back["scope"]
+    # The same view on both sides: nothing about a change of access.
+    same = issuer.continuity(current=a, prior_label=signed, access=ACCESS, **kw)
+    assert verify_document(same)["valid"]
+    body = same["credentialSubject"]["mcpTrustLabel"]
+    assert body["access"] == ACCESS and "priorAccess" not in body and "other access" not in body["scope"]
+    # A failed read showed no tool set, so it names no view even when it was tried signed in.
+    failed = issuer.continuity(current=None, prior_label=signed, prior_subject_ref=a.reference(), prior_tool_digest=None,
+                               unchanged_since=None, observed_at=TS, issued_at=TS, failure={"status": "http-500"},
+                               access=ACCESS)["credentialSubject"]["mcpTrustLabel"]
+    assert "access" not in failed and "priorAccess" not in failed and "signed-in" not in failed["scope"]

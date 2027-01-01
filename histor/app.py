@@ -199,6 +199,8 @@ CAPS = (
         ),
         "price_per_call_usd": 0.0,
         "input_schema": {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}}},
+        "output_schema": {"type": "object", "required": ["changes"], "properties": {"changes": {
+            "type": "array", "items": {"type": "object", "required": ["id", "server", "observedAt", "added", "removed", "modified", "page"]}}}},
     },
     {
         "capability_id": "histor.check@v1",
@@ -230,6 +232,16 @@ CAPS = (
                 "contribute": {"type": "boolean", "description": "add (endpoint, digest, day) to a public count"},
             },
         },
+        "output_schema": {
+            "type": "object", "required": ["type", "checkedAt", "issuer", "query", "match", "note"],
+            "properties": {
+                "type": {"type": "string"}, "checkedAt": {"type": "string"}, "issuer": {"type": "string"},
+                "query": {"type": "object"}, "match": {"type": "string"}, "note": {"type": "string"},
+                "target": {"type": "object", "description": "the server's record, when the log has one"},
+                "observed": {"type": "object"}, "patternScan": {"type": "object"}, "classifier": {"type": "object"},
+                "log": {"type": "object", "description": "the tree head the answer was read at"},
+            },
+        },
     },
     {
         "capability_id": "histor.server@v1",
@@ -250,6 +262,8 @@ CAPS = (
         ),
         "price_per_call_usd": 0.0,
         "input_schema": {"type": "object", "properties": {"endpoint": {"type": "string"}, "name": {"type": "string"}}},
+        "output_schema": {"type": "object", "required": ["servers"], "properties": {"servers": {
+            "type": "array", "items": {"type": "object", "required": ["id", "name", "endpoint", "lastStatus", "toolCount", "changes"]}}}},
     },
 )
 
@@ -460,6 +474,70 @@ def _server_prerender(t: dict[str, Any], tools_json: str | None, lang: str, chan
     if "/" in str(t["name"]) and pages_mod.NAMESPACE.fullmatch(namespace):
         # The publisher's other servers: a link a crawler can follow from every server page.
         out.append(f'<p class="faint"><a href="/p/{_shown(namespace, 200)}">{_shown(namespace, 200)}</a></p>')
+    out.append("</div>")
+    return "".join(out)
+
+
+def _row_from_summary(s: dict[str, Any], description: Any = None) -> dict[str, Any]:
+    """A ``targets``-shaped row from a server summary as the API gives it (``target_summary`` read backwards): what
+    the page of a server that only the predecessor log holds reads. The summary is another log's text, so every
+    field is taken as it may come: a missing or mistyped one is empty, not an error page."""
+    def text(key: str) -> str:
+        return s[key] if isinstance(s.get(key), str) else ""
+
+    def count(key: str) -> int | None:
+        return s[key] if isinstance(s.get(key), int) and not isinstance(s.get(key), bool) else None
+
+    return {"id": text("id"), "name": text("name"), "title": text("title"), "endpoint": text("endpoint"),
+            "transport": text("transport"), "version": text("version") or None,
+            "description": description if isinstance(description, str) else None,
+            "first_pinned": text("firstPinned") or None, "unchanged_since": text("unchangedSince") or None,
+            "last_ok": text("lastObserved") or None, "ok_observations": count("observations"),
+            "changes": count("changes") or 0, "current_count": count("toolCount"),
+            "current_toolset": text("toolSetDigest") or None}
+
+
+def _earlier_only_prerender(t: dict[str, Any], record: dict[str, Any], lang: str, *, exact: bool = False) -> str:
+    """The page of a server this log never listed, from the predecessor log's record of it, as plain HTML in #view.
+
+    Nothing here links to this log's feed, check, diff or proof: this log holds nothing about the server. The one
+    link is the predecessor's own record, where its labels and proofs are. Publisher text escaped, facts only.
+    """
+    copy = CARD_TEXT[lang]
+    pointer = record.get("predecessor") if isinstance(record.get("predecessor"), dict) else {}
+    name = t["title"] or t["name"]
+    day = lambda v: str(v)[:10] if v else "—"  # noqa: E731
+    link = str(pointer.get("record") or "")
+    where = _shown(pointer.get("origin") or link, 200)
+    if link.startswith("https://"):
+        where = f'<a href="{_shown(link, 400)}">{where}</a>'
+    out = [f'<div class="detail"><div class="desk-entry"><h2 class="desk-heading">{_shown(name, 200)}</h2>',
+           f'<p class="mono muted">{_shown(t["name"], 200)} · {_shown(t["endpoint"], 300)}</p>',
+           '<p class="warn-t earlier-only">' + copy["earlier_only"].format(record=where) + "</p>"]
+    changes = [c for c in record.get("changes") or [] if isinstance(c, dict)]
+    change = record.get("selectedChange") if exact else (changes[0] if changes else None)
+    summary = change.get("summary") if isinstance(change, dict) else None
+    if isinstance(summary, dict):
+        counts = {key: len(summary.get(key) or []) for key in ("added", "removed", "modified")}
+        count_text = copy["change_names" if summary.get("detail") == "names-only" else "change_counts"]
+        when = _shown(change.get("observed_at"))
+        out.append(f'<article class="result"><p><strong>{copy["selected_change" if exact else "latest"]}</strong> · '
+                   f'<time datetime="{when}">{when}</time></p><p>{count_text.format(**counts)}</p></article>')
+    out.append("</div>")
+    if t["description"]:
+        out.append(f'<p class="muted">{_shown(t["description"])}</p>')
+    values = (day(t["first_pinned"]), day(t["unchanged_since"]), day(t["last_ok"]),
+              "—" if t["ok_observations"] is None else str(t["ok_observations"]), str(t["changes"]),
+              "—" if t["current_count"] is None else str(t["current_count"]))
+    out.append('<dl class="facts">' + "".join(f'<div class="fact"><dt class="k">{k}</dt><dd class="v">{_shown(v)}</dd></div>'
+                                             for k, v in zip(copy["facts"], values, strict=True)) + "</dl>")
+    tools = [x for x in record.get("tools") or [] if isinstance(x, dict)] if isinstance(record.get("tools"), list) else []
+    if tools:
+        out.append(f'<h3 class="block-h">{copy["definitions"].format(count=len(tools))}</h3><ul class="prerender-tools">')
+        out += [f"<li><code>{_shown(x.get('name'), 120)}</code> — {_shown(x.get('description'))}</li>" for x in tools[:PRERENDER_TOOLS]]
+        if len(tools) > PRERENDER_TOOLS:
+            out.append("<li>" + copy["more"].format(count=len(tools) - PRERENDER_TOOLS) + "</li>")
+        out.append("</ul>")
     out.append("</div>")
     return "".join(out)
 
@@ -866,20 +944,34 @@ def create_app(services: Services) -> FastAPI:
         and a link preview read. Facts only — HISTOR never calls a server safe."""
         page = spa(request)
         t = store.target(target_id) if re.fullmatch(r"[0-9a-f]{16}", target_id) else None
+        only_earlier: dict[str, Any] | None = None
         if t is None:
-            if event is not None:
-                raise HTTPException(status_code=404, detail="unknown server")
-            page.status_code = 404
-            return page
+            # Not listed by this log. A server the predecessor log pinned keeps its page: that log's record of it.
+            try:
+                only_earlier = _earlier_record(target_id, event=event)
+            except HTTPException as exc:
+                if exc.status_code == 503:
+                    page.status_code = 503
+                    page.headers["Retry-After"] = "300"
+                    return page
+                if event is not None:
+                    raise
+                page.status_code = 404
+                return page
         lang = lang if lang in CARD_TEXT else "en"
         copy = CARD_TEXT[lang]
-        # The whole history, as /api/v1/servers/<id> reads it: across a log switch the first pin, "unchanged since"
-        # and the number of changes include the predecessor log's record of the server (histor.lineage_view). The
-        # card and the link preview counted from the day of the switch: on 25 December 2026 a server with 37 recorded
-        # changes since 5 December said "8 changes on record since 2026-12-20" to every reader without scripts.
-        held = store.predecessor_servers([target_id]).get(target_id)
-        t = lineage_view.merged(t, held)
-        earlier = _predecessor(target_id) if held and held.get("first_pinned") else None
+        if only_earlier is not None:
+            t = _row_from_summary(only_earlier["server"], only_earlier.get("description"))
+            earlier = only_earlier["predecessor"]
+        else:
+            # The whole history, as /api/v1/servers/<id> reads it: across a log switch the first pin, "unchanged
+            # since" and the number of changes include the predecessor log's record of the server
+            # (histor.lineage_view). The card and the link preview counted from the day of the switch: on 25 December
+            # 2026 a server with 37 recorded changes since 5 December said "8 changes on record since 2026-12-20" to
+            # every reader without scripts.
+            held = store.predecessor_servers([target_id]).get(target_id)
+            t = lineage_view.merged(t, held)
+            earlier = _predecessor(target_id) if held and held.get("first_pinned") else None
         package = t["transport"] == "stdio"
         name = t["title"] or t["name"]
         title = copy["title_package" if package else "title_remote"].format(name=name)
@@ -910,7 +1002,9 @@ def create_app(services: Services) -> FastAPI:
                 lambda _, tag=tag: tag,
                 html, count=1,
             )
-        if approval_relaxing:
+        if only_earlier is not None:
+            record = _earlier_only_prerender(t, only_earlier, lang, exact=event is not None)
+        elif approval_relaxing:
             record = _approval_prerender(t, lang, _approval_record(target_id, event))
             html = _approval_atom_discovery(html, f"/feed.xml?watch={target_id}&{APPROVAL_FILTER}")
         else:
@@ -1382,6 +1476,10 @@ def create_app(services: Services) -> FastAPI:
             "noDigest": None if t["current_toolset"] else
                         {"reason": "not_digestible" if t["current_subject"] else "not_observed"},
         }
+        # The tool set was read with HISTOR's own sign-in (histor.signin): what that server lists to HISTOR's account.
+        access = store.signed_in_reads().get(t["id"])
+        if access:
+            out["access"] = access
         if pred:
             out["thisLog"] = lineage_view.this_log(own)
         return out
@@ -1471,6 +1569,51 @@ def create_app(services: Services) -> FastAPI:
         record asked for. Without an import nothing is asked."""
         return store.has_predecessor_servers() and bool(store.predecessor_servers([target_id]))
 
+    def _earlier_record(target_id: str, at: str | None = None, stamp: str | None = None,
+                        event: int | None = None) -> dict[str, Any]:
+        """The record of a server this log never listed, as the predecessor log holds it.
+
+        A successor lists what the registry lists from the switch on. A server that left the registry before the
+        switch is in no table of this log, so from 20 December 2026 its page and its record answered 404: on
+        30 December that was 3,478 of the 78,546 servers the original log had pinned, 1,009 of them with recorded
+        changes, and the public example linked from the profile, the README, the course and this desk's own sample
+        button was one of them. The record served here is the predecessor's, whole, under the same address. It says
+        so: ``log`` (the predecessor's origin) on the record and on every row of its timeline, changes and labels,
+        ``server.thisLog`` and ``server.badgeText`` null, and ``predecessor`` with the address of the original. Labels and proofs are that
+        log's; nothing in this log speaks about the server.
+
+        404 when neither log knows the server (or, with ``event``, when that change is not among the record's);
+        503 when the predecessor pinned it and cannot be read just now.
+        """
+        if not (re.fullmatch(r"[0-9a-f]{16}", target_id) and settings.predecessor_base
+                and store.get_meta("lineage_predecessor") and _predecessor_knew(target_id)):
+            raise HTTPException(status_code=404, detail="unknown server")
+        pointer = _predecessor(target_id, at) or {}
+        old = reader.record(target_id, stamp)
+        if not isinstance(old, dict) or not isinstance(old.get("server"), dict):
+            raise HTTPException(status_code=503, headers={"Retry-After": "300"},
+                                detail="the earlier log's record of this server cannot be read just now")
+        origin = pointer.get("origin")
+        # badgeText counts days up to the moment the predecessor was asked ("unchanged 55d"); the answer is kept for as
+        # long as this process runs, and nobody has read the server since that log closed, so it is left out.
+        out = {**old, "log": origin, "server": {**old["server"], "thisLog": None, "badgeText": None},
+               "predecessor": {**pointer, "included": True}}
+        for key in ("timeline", "changes", "labels", "extrasChanges"):
+            if isinstance(old.get(key), list):
+                out[key] = predecessor_reader.marked(old[key], origin)
+        if isinstance(old.get("labelsAt"), dict):
+            out["labelsAt"] = {key: predecessor_reader.marked(rows, origin) if isinstance(rows, list) else rows
+                               for key, rows in old["labelsAt"].items()}
+        if isinstance(out.get("changes"), list):
+            # The predecessor looks nothing up (HISTOR_DELIVERY_LINKS=0): its rows get their delivery links here.
+            out["changes"] = delivery_links.decorate(out["changes"])
+        if event is not None:
+            chosen = next((c for c in out.get("changes") or [] if c.get("id") == event), None)
+            if chosen is None:
+                raise HTTPException(status_code=404, detail="unknown tool change for this server")
+            out["selectedChange"] = chosen
+        return out
+
     def _with_earlier(rows: list[dict[str, Any]], old_rows: Any, cap: int, pointer: dict[str, Any] | None,
                       ) -> list[dict[str, Any]]:
         """This log's rows as before, newest first, then the predecessor's, each marked with its log (``log``: its
@@ -1494,10 +1637,11 @@ def create_app(services: Services) -> FastAPI:
                 raise HTTPException(status_code=422, detail="at must be an RFC 3339 time") from None
             if moment.tzinfo is None:
                 raise HTTPException(status_code=422, detail="at must carry a time zone")
+            stamp = moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             watched = store.target(target_id)
             if watched is None:
-                raise HTTPException(status_code=404, detail="unknown server")
-            stamp = moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+                # Only the predecessor log knows this server: its answer to the same question, marked as its own.
+                return JSONResponse(_earlier_record(target_id, at.strip(), stamp))
             around = _timeline_runs(store.history_around(target_id, stamp))
             # The tool-set labels that speak for that moment: the read at or before it, and the next one. A record of
             # a call (an AMEP interpretation, a WARDEN call record) is checked against the first; only a label of
@@ -1528,7 +1672,8 @@ def create_app(services: Services) -> FastAPI:
                                  "extrasChanges": _approval_record(target_id, event)})
         t = store.target_with_extras(target_id)
         if t is None:
-            raise HTTPException(status_code=404, detail="unknown server")
+            # Not listed by this log: the predecessor log's record when it pinned the server, else 404 as before.
+            return JSONResponse(_earlier_record(target_id, event=event))
         selected_change = _tool_change_record(target_id, event) if event is not None else None
         history = store.history(target_id)
         # Runs of the same outcome collapse into one row: 300 identical "ok" days are one fact. Two
@@ -2536,7 +2681,6 @@ def create_app(services: Services) -> FastAPI:
             "publisher_id": "histor",
             "provider_pubkey": services.provider.public_key_b64,
             "category": "mcp-security",
-            "output_schema": {"type": "object"},
         } for cap in CAPS]
 
     @app.get("/ai-market/v2/manifest")

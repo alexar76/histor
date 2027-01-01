@@ -105,7 +105,7 @@ def test_unsigned_or_foreign_answers_are_refused():
 
 def test_behaviour_findings_incomplete_trace_and_failed_runs():
     sarif = run(check_doc(behaviour={
-        "startup": {"complete": True, "decoyTransmitted": True},
+        "startup": {"complete": True, "decoyTransmitted": True, "decoysSent": [".aws/credentials"]},
         "calls": {"complete": False, "incompleteReasons": ["trace-gap"], "envKeyDestinations": ["evil.example"]},
     }))
     r = sarif["runs"][0]
@@ -115,6 +115,13 @@ def test_behaviour_findings_incomplete_trace_and_failed_runs():
     assert any("calls: the trace is incomplete (trace-gap)" in n for n in notes)
     failed = run(check_doc(status="install-failed"))["runs"][0]
     assert failed["invocations"][0]["executionSuccessful"] is False
+
+
+def test_a_planted_secret_without_a_name_is_a_note_and_not_a_finding():
+    # Before 2026-12-31 the trap set the mark for HISTOR's own tool argument as well.
+    r = run(check_doc(behaviour={"calls": {"complete": True, "decoyTransmitted": True}}))["runs"][0]
+    assert r["results"] == []
+    assert any("is not evidence" in n["message"]["text"] for n in r["invocations"][0]["toolExecutionNotifications"])
 
 
 def test_version_pin_and_cli(tmp_path, monkeypatch):

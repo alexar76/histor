@@ -113,6 +113,8 @@ def _server_row(t: dict[str, Any]) -> dict[str, Any]:
         "recordMatches": t["record_matches"], "classifierModel": t.get("classifier_model"),
         "classifierFlags": t.get("classifier_flags"), "packageVersion": t.get("package_version"),
         "toolExtrasDigest": t.get("current_extras"),
+        # The account HISTOR read this server with (histor.signin); null for an open read.
+        "signedInAs": t.get("signed_in_as"),
         "chainLabel": t["chain_label"], "page": f"{SITE}/s/{t['id']}",
     }
 
@@ -179,11 +181,12 @@ def _write(store: Store, key: Any, d: Path, *, opt_out: tuple[str, ...], now: st
              "packages": 0, "remote": 0}
 
     servers = _Writer(d / "servers.jsonl.gz")
+    signed_in = store.signed_in_reads(fresh=True) if _has_migration(store, 30) else {}
     for t in _pages(store, "SELECT * FROM targets WHERE id > ? ORDER BY id LIMIT ?", "id", "", PAGE):
         if t["skip_reason"] == OPT_OUT or opted_out(t["endpoint"], opt_out):
             excluded.add(t["id"])
             continue
-        servers.write(_server_row(t))
+        servers.write(_server_row({**t, "signed_in_as": (signed_in.get(t["id"]) or {}).get("account")}))
         if t["delisted"]:
             tally["delisted"] += 1
             continue
@@ -560,7 +563,9 @@ table. Digests are SRI strings (`sha256-…`) over the RFC 8785 form of the valu
   `firstListed`/`lastListed`, `delisted`, `skipReason` (why it was not dialled), `lastStatus` and
   `lastDetail` (the last attempt's outcome), `lastObserved`, `toolCount`, `toolSetDigest` (join to
   toolsets), `firstPinned`, `unchangedSince`, `attempts`, `observations`, `changes`,
-  `blockMatches`/`adviseMatches`/`recordMatches`, `classifierFlags`, `chainLabel` (latest label id), `page`.
+  `blockMatches`/`adviseMatches`/`recordMatches`, `classifierFlags`, `signedInAs` (the account HISTOR read the
+  server with, for the few servers that want a login and that HISTOR reads with its own account; null for an open
+  read), `chainLabel` (latest label id), `page`.
 - **toolsets** — `digest`, `toolsJson`: per tool the four members the digest covers, as served
   (`name`, `description`, `inputSchema`, and `outputSchema` when sent).{_extras_fields(f, m.get('extrasDigest', 'legacy'))}
 - **changes** — `serverId`, `observedAt`, `fromToolSetDigest` → `toToolSetDigest`, `summaryJson`
@@ -584,9 +589,12 @@ table. Digests are SRI strings (`sha256-…`) over the RFC 8785 form of the valu
   recorded, including one that goes back to a list the server showed before.
 - **Failed reads.** A timeout, an HTTP error, a server that asks for credentials or one HISTOR does not
   dial is never a change: the server keeps its last list, and `lastStatus` says how the last attempt
-  went. A server that never answered without credentials has no tool set.
-- **One client.** HISTOR reads without credentials, from one host. Lists that differ by user, account or
-  region are not seen; a list that differs per session shows up as changes alternating between two digests.
+  went. A server that never answered without credentials has no tool set, unless HISTOR reads it with its own
+  account (`signedInAs`).
+- **One client.** HISTOR reads without credentials, from one host, except for the few servers it reads with its
+  own account (`signedInAs`): their lists are what that server shows HISTOR's account, and another account or plan
+  may see more or fewer tools. Lists that differ by user, account or region are not seen; a list that differs per
+  session shows up as changes alternating between two digests.
 - **What moved.** In `summaryJson`, a modified tool names the members that moved: `description` as a
   word diff, `inputSchema`/`outputSchema` as JSON paths (a parameter description is a path ending in
   `"description"`). A renamed tool is a removal plus an addition. `detail` is `names-only` when one side

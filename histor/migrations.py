@@ -650,6 +650,15 @@ MIGRATION_029: tuple[str, ...] = (
     "ALTER TABLE changes ADD COLUMN libraries TEXT",
 )
 
+# A read made with HISTOR's own sign-in (histor.signin): {"signedIn": true, "account": …, "method": …}; NULL for an
+# open read and for every row before this. A nullable column: instant on Postgres, no rewrite of the table.
+MIGRATION_030: tuple[str, ...] = (
+    "ALTER TABLE observations ADD COLUMN access TEXT",
+    # Which servers were ever read signed in, without a scan of every observation: a partial index holds only those
+    # rows (a handful of servers), so building it reads the table once and keeping it costs nothing for open reads.
+    "CREATE INDEX observations_access ON observations(target_id, observed_at) WHERE access IS NOT NULL",
+)
+
 # (version, name, statements)
 MIGRATIONS: list[tuple[int, str, Statements]] = [
     (1, "001_initial", MIGRATION_001),
@@ -681,6 +690,7 @@ MIGRATIONS: list[tuple[int, str, Statements]] = [
     (27, "027_revision_readings", MIGRATION_027),
     (28, "028_predecessor_servers", MIGRATION_028),
     (29, "029_change_libraries", MIGRATION_029),
+    (30, "030_observation_access", MIGRATION_030),
 ]
 
 # The column contract for the table every page reads. A revision that changes it updates

@@ -124,8 +124,29 @@ def closed_reason(settings) -> str:
     return ""
 
 
-def plan(settings) -> dict[str, Any]:
+#: What a visitor is told when card payment is closed for any reason of configuration. The page and
+#: the public API said "(HISTOR_STRIPE_SECRET_KEY)": the name of a setting, to someone who can change none.
+PUBLIC_CLOSED = "card payment is not open on this instance yet"
+
+
+def public_closed_reason(settings) -> str:
+    """`closed_reason` for a stranger: whether card payment is open, without the operator's detail."""
     reason = closed_reason(settings)
+    if not reason or reason == DEMO_CLOSED:
+        return reason
+    return PUBLIC_CLOSED
+
+
+def _refuse_if_closed(settings) -> None:
+    reason = closed_reason(settings)
+    if reason:
+        # The operator's detail goes to the log; it names settings, never their values.
+        log.info("watch: card payment is closed: %s", reason)
+        raise Unavailable(public_closed_reason(settings))
+
+
+def plan(settings) -> dict[str, Any]:
+    reason = public_closed_reason(settings)
     return {
         "name": "HISTOR Watch for teams",
         "priceUsd": settings.watch_price_cents / 100,
@@ -345,9 +366,7 @@ def open_subscription(store, settings, *, watch: Any, url: Any, stripe: StripeCa
                       resolver=None) -> dict[str, Any]:
     """A pending subscription and its first checkout. The manage token is returned here and
     nowhere else: HISTOR keeps only its hash."""
-    reason = closed_reason(settings)
-    if reason:
-        raise Unavailable(reason)
+    _refuse_if_closed(settings)
     servers = validate_servers(store, watch)
     url = validate_url(url, settings, resolver=resolver)
     sub_id, token, secret = "w" + secrets.token_hex(8), secrets.token_urlsafe(32), secrets.token_hex(24)
@@ -365,9 +384,7 @@ def open_subscription(store, settings, *, watch: Any, url: Any, stripe: StripeCa
 def renew(store, settings, sub_id: str, token: str, *, stripe: StripeCall | None = None) -> dict[str, Any]:
     """A checkout for one more period. An open one is handed back instead of a second."""
     row = _authorized(store, sub_id, token)
-    reason = closed_reason(settings)
-    if reason:
-        raise Unavailable(reason)
+    _refuse_if_closed(settings)
     if row["status"] == "ended":
         raise WatchError("this subscription was ended by a dispute; start a new one")
     with store.db.read() as tx:

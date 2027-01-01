@@ -13,7 +13,10 @@ The parts that are easy to get wrong, restated where the code makes them:
   ``not_digestible`` (a set was read and this revision declined it), with the code (section 6.3);
 * since 1.3 an observation and a continuity label also carry the extras digest of the set read
   (``toolSet.extras``): annotations such as readOnlyHint, titles, ``_meta`` and vendor members, which
-  the MTL/1 digest leaves out, so a hint that moves alone is in the witnessed log (section 6.3).
+  the MTL/1 digest leaves out, so a hint that moves alone is in the witnessed log (section 6.3);
+* since 1.4 a label over a set read with the issuer's own account says so inside the signature
+  (``access``: signedIn, account, method), and its ``scope`` says the set is the one that account was
+  shown; a continuity label whose prior was read with other access carries ``priorAccess`` (section 6.3).
 """
 
 from __future__ import annotations
@@ -29,10 +32,10 @@ LABEL_TYPE = "MCPTrustLabel"
 # The revision of PROFILE.md this issuer follows. The descriptor's `mtl` member stays "1" across
 # revisions (no digest changes), so only the label can say which rules decided it: a set 1.0 found
 # not digestible may have a digest under 1.1 (agent-control-standard#38, 2026-11-06).
-PROFILE_REVISION = "1.3.0"
+PROFILE_REVISION = "1.4.0"
 # The revision whose digest rules last changed which sets have a digest. A package run records it, and a
 # set an older digest revision declined is run once more (crawler._plan_packages). 1.3 added a label
-# member and changed no digest rule, so it must not send every declined package back to the sandbox.
+# member and changed no digest rule, so it must not send every declined package back to the sandbox; nor did 1.4.
 DIGEST_RULES_REVISION = "1.2.0"
 # The extras digest a 1.3 label carries: mcp-tool-set-digest/1 section 8 in its bounded form, 8.1
 # (histor.extras, scheme rfc8785). A log still on the legacy scheme puts no extras in its labels.
@@ -100,11 +103,27 @@ SCOPE_NO_EXTRAS = (
 SCOPE_EXTRAS_MOVED = " The extras differ from the ones priorLabel carried: annotations or other members changed."
 SCOPE_EXTRAS_SAME = " The extras equal the ones priorLabel carried."
 
+SCOPE_ACCESS = (
+    " The tool set is the one this server advertised to the issuer's own signed-in account ({account}); "
+    "another account or plan may be shown more or fewer tools."
+)
+SCOPE_ACCESS_MOVED = (
+    " The prior label was read with other access (priorAccess; none when absent), so a difference may be one "
+    "of view rather than of the server."
+)
+
 SCOPE_NAME_THREAT = (
     "The server's registry name and endpoint were matched against the record set named by recordSet. "
     "Tool definitions were not examined by this method. A match is a naming-similarity signal, not "
     "evidence about code. The record set is not stated to have been current at observedAt."
 )
+
+
+def label_access(access: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The ``access`` member a 1.4 label carries for a read with the issuer's own account, None for an open read."""
+    if not access:
+        return None
+    return {k: access[k] for k in ("signedIn", "account", "method") if k in access}
 
 
 class LabelIssuer:
@@ -162,6 +181,14 @@ class LabelIssuer:
         return SCOPE_EXTRAS.format(profile=EXTRAS_PROFILE) if extras else SCOPE_NO_EXTRAS
 
     @staticmethod
+    def _access(detail: dict[str, Any], access: dict[str, Any] | None) -> None:
+        """``access`` (1.4): the set was read with the issuer's own account; the scope says whose view it is."""
+        member = label_access(access)
+        if member:
+            detail["access"] = member
+            detail["scope"] += SCOPE_ACCESS.format(account=member.get("account") or "undescribed")
+
+    @staticmethod
     def _no_digest(reason: str, code: str | None = None, revision: str | None = None) -> dict[str, str]:
         out = {"reason": reason}
         if code:
@@ -180,9 +207,11 @@ class LabelIssuer:
         return evidence
 
     def observation(self, subject: Subject, *, observed_at: str, issued_at: str,
-                    warden_pin: str | None = None, extras: str | None = None) -> dict[str, Any]:
+                    warden_pin: str | None = None, extras: str | None = None,
+                    access: dict[str, Any] | None = None) -> dict[str, Any]:
         """*extras*: the set's extras digest (1.3), ``""`` when no tool carried an extra member, None when
-        the issuer did not compute it under EXTRAS_PROFILE (the label then says nothing about extras)."""
+        the issuer did not compute it under EXTRAS_PROFILE (the label then says nothing about extras).
+        *access*: the public access record of a read with the issuer's own account (1.4), None for an open read."""
         if subject.hazard is None:
             verdict, scope, reasons = "pass", SCOPE_OBSERVATION.format(count=subject.count) + self._extras_scope(extras), []
         else:
@@ -199,6 +228,7 @@ class LabelIssuer:
         }
         if reasons:
             detail["reasons"] = reasons
+        self._access(detail, access)
         evidence = self._base_evidence(subject, extras)
         if warden_pin:
             # Section 5.5 allows WARDEN's own hash as a cross-reference, never as the digest.
@@ -207,39 +237,45 @@ class LabelIssuer:
                            detail=detail, evidence=evidence, issued_at=issued_at)
 
     def undigestible(self, *, subject_ref: dict[str, str], server: dict[str, str], count: int, code: str,
-                     message: str, observed_at: str, issued_at: str) -> dict[str, Any]:
+                     message: str, observed_at: str, issued_at: str,
+                     access: dict[str, Any] | None = None) -> dict[str, Any]:
         """Observation over a tool set that failed SUBJ-001/002/003 — no digestible descriptor exists."""
+        detail: dict[str, Any] = {
+            "observedAt": observed_at,
+            "server": server,
+            "toolSet": {"count": count, "noDigest": self._no_digest(NOT_DIGESTIBLE, code)},
+            "scope": SCOPE_OBSERVATION_INCONCLUSIVE,
+            "reasons": [{"code": code, "detail": message}],
+        }
+        self._access(detail, access)
         return self._issue(
             subject_ref=subject_ref, verdict="inconclusive", method=OBSERVATION,
-            detail={
-                "observedAt": observed_at,
-                "server": server,
-                "toolSet": {"count": count, "noDigest": self._no_digest(NOT_DIGESTIBLE, code)},
-                "scope": SCOPE_OBSERVATION_INCONCLUSIVE,
-                "reasons": [{"code": code, "detail": message}],
-            },
+            detail=detail,
             evidence=[{"kind": "mtl-subject-descriptor", "digestSRI": subject_ref["digestSRI"]}],
             issued_at=issued_at,
         )
 
     def pattern_scan(self, subject: Subject, *, observed_at: str, issued_at: str, pattern_set_id: str,
-                     pattern_set_digest: str, matches: list[dict[str, Any]]) -> dict[str, Any]:
+                     pattern_set_digest: str, matches: list[dict[str, Any]],
+                     access: dict[str, Any] | None = None) -> dict[str, Any]:
         entries = [
             {k: m[k] for k in ("code", "severity", "tier", "tool", "where")}
             for m in matches
         ]
+        detail: dict[str, Any] = {
+            "observedAt": observed_at,
+            "server": self._server(subject),
+            "toolSet": self._tool_set(subject),
+            "patternSet": {"id": pattern_set_id, "digestSRI": pattern_set_digest},
+            "patternMatches": entries,
+            "scope": SCOPE_SCAN,
+        }
+        self._access(detail, access)
         return self._issue(
             subject_ref=subject.reference(),
             verdict="pass" if not entries else "inconclusive",
             method=PATTERN_SCAN,
-            detail={
-                "observedAt": observed_at,
-                "server": self._server(subject),
-                "toolSet": self._tool_set(subject),
-                "patternSet": {"id": pattern_set_id, "digestSRI": pattern_set_digest},
-                "patternMatches": entries,
-                "scope": SCOPE_SCAN,
-            },
+            detail=detail,
             evidence=self._base_evidence(subject) + [{"kind": "mtl-pattern-set", "digestSRI": pattern_set_digest}],
             issued_at=issued_at,
         )
@@ -267,7 +303,8 @@ class LabelIssuer:
     def continuity(self, *, current: Subject | None, prior_label: dict[str, Any], prior_subject_ref: dict[str, str],
                    prior_tool_digest: str | None, unchanged_since: str | None, observed_at: str, issued_at: str,
                    failure: dict[str, str] | None = None, no_digest_code: str | None = None,
-                   prior_no_digest_code: str | None = None, extras: str | None = None) -> dict[str, Any]:
+                   prior_no_digest_code: str | None = None, extras: str | None = None,
+                   access: dict[str, Any] | None = None) -> dict[str, Any]:
         """Continuity against the latest label in this target's chain.
 
         *current* is None when this observation failed; the label then references the prior
@@ -279,6 +316,9 @@ class LabelIssuer:
         *extras* is the current set's extras digest as for observation (1.3). The verdict stays about
         the subject digests; ``toolSet.extras`` and, when the prior label carried one, ``priorExtras``
         let a reader see an annotation that moved while the definitions held.
+        *access* is the current read's access record (1.4). When the prior label names other access, or none
+        while this read had some, ``priorAccess`` restates the prior's (omitted when it had none) and the scope
+        says a difference may be one of view.
         """
         prior_digest = canonical_sri(prior_label)
         prior_ref = {
@@ -339,6 +379,13 @@ class LabelIssuer:
                 detail["scope"] += SCOPE_EXTRAS_SAME if detail["priorExtras"] == detail["toolSet"]["extras"] else SCOPE_EXTRAS_MOVED
         if no_digest:
             detail["noDigest"] = no_digest
+        if current is not None:  # a failed read showed no tool set, so there is no view to name
+            self._access(detail, access)
+        prior_access = prior_mtl.get("access")
+        if current is not None and (prior_access or None) != (detail.get("access") or None):
+            if prior_access:
+                detail["priorAccess"] = prior_access
+            detail["scope"] += SCOPE_ACCESS_MOVED
         evidence = [
             {"kind": "mtl-subject-descriptor", "digestSRI": subject_ref["digestSRI"]},
             {"kind": "mtl-prior-label", "id": prior_label["id"], "digestSRI": prior_digest},

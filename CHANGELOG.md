@@ -1,5 +1,116 @@
 # Changelog
 
+## Unreleased
+
+- **A label over a set read signed in says whose view it is, inside the signature (MTL/1 revision 1.4.0).** 0.14.39's
+  labels said "this server advertised exactly these tools" for a set read with HISTOR's own account, and whose view it
+  was stood only in `/check`, the server record and the dataset. Observation, pattern-scan and continuity labels over
+  such a read now carry `mcpTrustLabel.access` (`signedIn`, `account`, `method`), and their `scope` says the set is the
+  one advertised to HISTOR's signed-in account and that another account or plan may be shown more or fewer tools. A
+  continuity label whose prior was read with other access carries `priorAccess` and says a difference may be one of
+  view. A signed-in read whose chain label names other access gets its continuity label at that read, so the forty
+  servers first labelled on 1 January 2027 are named at their next read. No digest and no verdict changes.
+- **A path closed by robots.txt is no longer recorded as read signed in.** The crawl does not ask such a path at all, but
+  the observation of an enrolled server carried `access` anyway (Linear and Sentry, 1 January 2027). It now carries none.
+- **The three capabilities on `/ai-market/v2` say what they return.** They published `{"type": "object"}`. The manifest
+  now names the members of each answer and which of them are always there, and a test reads them back from real answers.
+
+## 0.14.39 — 2027-01-01
+
+Published the intended way: built and uploaded by this repository's `Publish PyPI` workflow from the tag `v0.14.39`,
+with PEP 740 attestations, as 0.14.33 was. 0.14.38 reached PyPI on 31 December 2026 at 18:40 UTC from a monorepo
+checkout with an account token instead of from its tag, so its files carry no build attestation (the bytes equal the
+monorepo's main of that day). Prefer this version. The monorepo's `publish_pypi.sh` now refuses to upload
+aimarket-histor at all.
+
+- **Servers that want a login can be read with HISTOR's own account.** About one remote endpoint in five in the
+  registry answers 401, among them the servers of GitHub, Notion, Linear, Stripe and Sentry: an open read never sees
+  their tools. `histor signin` enrols an endpoint once, through the MCP authorization flow (protected-resource
+  metadata, dynamic client registration, authorization code with PKCE S256, resource indicator) or with a fixed token,
+  and the crawl then reads it signed in, with the same methods (`initialize`, `tools/list`, never a tool call). The
+  token goes only to that endpoint, and is renewed in place when it runs out. Each such reading records whose view it
+  is (`access`: `signedIn`, `account`, `method`), shown in `/check` (`observed.access`), on the server's record and
+  page, and in the dataset (`servers.signedInAs`); another account or plan may be shown more or fewer tools. A refused
+  renewal is `signin-expired`, HISTOR's side to mend, never a change of the server. Off unless `HISTOR_SIGNIN_DIR` is
+  set (operations.md, "Signed-in reading"). Migration 030 adds the nullable `observations.access` and a partial index
+  over the signed-in rows only. For servers without dynamic client registration, `signin add --client-id` uses a client
+  registered by hand in the service's developer console, asks for its secret without echo, and sends it the way the
+  server's metadata allows. The curated list gains the official servers of Asana (V2) and Box, both of that kind,
+  marked `signIn`.
+- **A finished crawl waits for the off-host WAL receiver instead of failing.** With `HISTOR_WAL_DURABLE_SLOT` set, a
+  head is signed only after the receiver on the other host has the WAL. Remote polling asked again when the receiver was
+  behind; the crawl did not, and one late answer after the last package failed the whole run, to be started again from the
+  registry an hour later (1 January 2027: 03:18 and 04:29 UTC, no entry lost). It now asks again every 10 seconds for up
+  to 30 minutes, then fails as before. The rule itself is unchanged: no head is published before the receiver has it.
+
+## 0.14.38 — 2027-01-01
+
+The version on PyPI before this one is 0.14.33; everything listed since comes with this release.
+
+- **"A planted secret was sent" now means a planted secret, by name.** The sandbox's traps marked a request when its
+  body held `histor-canary-`, the prefix of several planted secrets. HISTOR also calls each tool with the words
+  `histor canary <tag>`, and a server that makes an address or an id of a name writes them as `histor-canary-<tag>`.
+  All 18 packages marked by 31 December 2026 were read by hand and all 18 were this: none had sent a secret. The trap now
+  matches each planted secret itself and reports the files it came from (`decoysSent`, on the request and on the
+  phase). That also adds the ones the prefix never matched: the npm and GitHub tokens, the AWS key id, the Docker login,
+  the database address in `.env` and the Solana key. It looks in the request's address as well as its body, and
+  behind gzip, percent, base64 and hex encoding. Request headers are still not looked at.
+- **The 18 records are traced again, once,** ahead of ordinary work, pinned runs (`mcp<2`) included. Until then the SARIF
+  export turns a mark that names no file into a note, where it was an error with severity 9.5. The sandbox hosts take the
+  new `histor_sink.py` before the service takes this version; the observer file is unchanged, so MOMUS's pin stays.
+
+## 0.14.37 — not published
+
+- **The signed malware list: Datadog's dataset instead of OpenSourceMalware.com, and no silent loss of a source.** The
+  hourly job published the list without its second source from 00:09 UTC on 31 December 2026, because a missing
+  folder counted as an empty source. It now publishes nothing when OpenSSF is short, keeps the last records of a
+  reporting source that breaks, and sends one message a day until it is mended. The signer refuses a list in which a
+  named source has no line in npm or PyPI, or whose counts do not match its lines. The page, `llms.txt` and `docs/api.md`
+  name the sources and their licence. In the service image only one line of `/datasets/` changes.
+- **`/watch` starts with what works for anyone: following servers for free.** The page showed a form with a
+  disabled "Pay by card" button and the line "card payment is not configured on this instance
+  (HISTOR_STRIPE_SECRET_KEY)": the name of a setting, to a visitor who can change none. The free way, one feed address
+  for the servers you use, was a single sentence with a link to the documentation. The page now opens with it: paste
+  server ids (or the addresses of their pages), press one button, and get the Atom feed address and the cursor API
+  address for those servers, each with a copy button. Nothing is stored: the list lives in the address. The team
+  plan follows. Its form, price and button are drawn only where a card can be charged; elsewhere one sentence says
+  that card payment is not open yet and that delivery to a team's endpoint runs as a pilot.
+- **The public answer names no setting.** `GET /api/v1/watch/plan` (`card.closedReason`) and the 503 of
+  `POST /api/v1/watch/subscriptions` say "card payment is not open on this instance yet". Which setting is missing or
+  wrong goes to the service log, by name and never by value.
+
+## 0.14.36 — not published
+
+- **A placeholder key no longer makes a tool list look changed.** A server that asks for a key is started with a
+  placeholder that carries the run's tag, and some servers write it into their own definitions: a tool named after the
+  key, a default in a parameter description. Each reading of the same version then recorded a change: two of the
+  thirteen changes within one version on 31 December 2026, the first night such versions were read again. The sandbox
+  now reports `tools`, `instructions`, `serverInfo` and the tool names of the call outcomes with the word
+  `placeholder` in place of the tag (`histor-envkey-placeholder`). On the wire and in the trap records the value keeps
+  its tag, which the traps need to tell runs apart. A package that did this gets one more recorded change at its next
+  reading, to the fixed form, and none after that. An observer change: MOMUS's pin moves with it.
+- **A server only the previous log knew keeps its page and its record.** Log v2 lists what the registry lists from
+  the switch on, so a server that left the registry before 20 December 2026 is in none of its tables. From that day
+  `/s/{id}` and `GET /api/v1/servers/{id}` answered 404 for it: on 30 December 2026 that was 3,478 of the 78,546 servers
+  the original log had pinned, 1,009 of them with recorded changes. One was the public example
+  (`/s/236eb5f0481cc99c`) that the GitHub profile, the README, the MCP security course, the school lesson and this
+  desk's own sample button link to. Such a server is now answered from the original log: its whole record, with `log`
+  (the original's origin) on the record and on every row of `timeline`, `changes`, `labels` and `extrasChanges`,
+  `server.thisLog` and `server.badgeText` null (the badge text counts days up to the moment of reading, which a closed
+  log's record cannot) and `predecessor.included` true. `?at=` gives the original's answer for that moment, marked
+  the same way; `?event=` names one of the record's changes. Only ids the imported final snapshot names are asked
+  about; an id neither log knows is 404 as before and no request leaves. When the original cannot be read just now
+  the answer is 503 with `Retry-After: 300`, not 404.
+- **The page of such a server says whose record it is**, in five languages, and links only to the log that holds it.
+  This log has no feed, check, badge, card comparison or proof for the server, so those controls are left out; labels
+  link to the original's API and are not checked against this log's key. `?approval_relaxing`, `/card`, `/cost`,
+  `/fingerprints` and the badge stay 404 for it.
+- **A proof link follows the log that issued the label.** On a server both logs know, the newest change can be the
+  original's; its "Inclusion proof" button asked this log for the original's label and got 404.
+- Tests: nine in `tests/test_successor_instance.py` (the record and its marks, the page and what it must not link, a
+  named change, `?at=`, an unknown id that asks nobody, an unreadable predecessor, an instance without a predecessor,
+  a malformed record).
+
 ## 0.14.35 — not published
 
 - **Every package run says which SDK and schema libraries it installed.** A server's tool definitions are partly written

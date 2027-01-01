@@ -164,7 +164,27 @@ def test_029_adds_the_moved_libraries_and_leaves_older_changes_unknown(backend, 
     with backend.transaction() as tx:
         tx.execute("INSERT INTO changes(target_id, observed_at, summary) VALUES(?, ?, ?)", ("pkg", "2026-12-29T10:00:00Z", "{}"))
     monkeypatch.undo()
-    assert apply_migrations(backend) == m.MIGRATIONS[-1][0] == 29
+    assert apply_migrations(backend) == m.MIGRATIONS[-1][0] >= 29
     with backend.read() as tx:
         row = tx.one("SELECT libraries FROM changes WHERE target_id='pkg'")
     assert row["libraries"] is None
+
+
+def test_030_marks_signed_in_reads_and_leaves_earlier_reads_open(backend, monkeypatch):
+    import histor.migrations as m
+
+    monkeypatch.setattr(m, "MIGRATIONS", m.MIGRATIONS[:29])
+    apply_migrations(backend)
+    with backend.transaction() as tx:
+        tx.execute("INSERT INTO observations(target_id, run_id, observed_at, status) VALUES(?, ?, ?, ?)",
+                   ("t", 1, "2026-12-31T10:00:00Z", "ok"))
+    monkeypatch.undo()
+    assert apply_migrations(backend) == m.MIGRATIONS[-1][0] == 30
+    with backend.transaction() as tx:
+        tx.execute("INSERT INTO observations(target_id, run_id, observed_at, status, access) VALUES(?, ?, ?, ?, ?)",
+                   ("t", 2, "2027-01-02T10:00:00Z", "ok", '{"signedIn": true}'))
+    with backend.read() as tx:
+        rows = tx.execute("SELECT run_id, access FROM observations WHERE target_id='t' ORDER BY run_id")
+        assert [(r["run_id"], r["access"]) for r in rows] == [(1, None), (2, '{"signedIn": true}')]
+        assert [r["target_id"] for r in tx.execute(
+            "SELECT DISTINCT target_id FROM observations WHERE access IS NOT NULL")] == ["t"]

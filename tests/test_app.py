@@ -562,6 +562,13 @@ def test_federation_documents_and_invoke(api):
                                                        "input": {"name": "io.example/weather"}}).json()
     assert server["result"]["servers"][0]["toolCount"] == 2
     changes = client.post("/ai-market/v2/invoke", json={"capability_id": "histor.changes@v1", "input": {"limit": 5}})
+    sold = {tool["capability_id"]: tool["output_schema"] for tool in manifest["tools"]}
+    for answer in (reply, server, changes.json()):  # the answer carries what the manifest promises
+        promised = sold[answer["receipt"]["capability_id"]]
+        assert promised["required"] and set(promised["required"]) <= set(answer["result"])
+        for member, rule in promised["properties"].items():
+            for item in answer["result"].get(member, []) if "items" in rule else []:
+                assert set(rule["items"]["required"]) <= set(item), member
     assert changes.status_code == 200
     assert client.post("/ai-market/v2/invoke", json={"capability_id": "nope@v1"}).status_code == 404
     assert client.post("/ai-market/v2/invoke", json={"capability_id": "histor.server@v1",
@@ -1324,7 +1331,7 @@ def test_server_api_says_why_there_is_no_digest(world):
     page = client.get(f"/api/v1/servers/{listed['io.example/bad']['id']}").json()
     nd = page["server"]["noDigest"]
     assert nd["reason"] == "not_digestible" and nd["code"] == "MTL-SUBJ-001"
-    assert nd["profileRevision"] == "1.3.0" and nd["decidedAt"] == listed["io.example/bad"]["lastAttempt"]
+    assert nd["profileRevision"] == "1.4.0" and nd["decidedAt"] == listed["io.example/bad"]["lastAttempt"]
 
 
 def test_servers_closed_by_robots_txt_are_counted_with_their_rule(api):

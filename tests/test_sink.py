@@ -1,17 +1,24 @@
 """Protocol fixtures prove hidden copies appear in payload evidence, not just DNS."""
 
+import base64
+import gzip
 import importlib.util
 import json
 import smtplib
 import threading
 import urllib.request
 from pathlib import Path
+from urllib.parse import quote
 
-SPEC = importlib.util.spec_from_file_location(
-    "histor_sink", Path(__file__).parents[1] / "sandbox/histor_sink.py"
-)
-sink = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(sink)
+
+def sandbox_file(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).parents[1] / f"sandbox/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+sink, observer = sandbox_file("histor_sink"), sandbox_file("histor_observe")
 
 
 def test_http_postmark_bcc_and_isolation():
@@ -155,3 +162,49 @@ def test_a_record_with_this_runs_tag_and_another_stays_this_runs_but_is_flagged(
     phase = collector.phase("10.231.0.7", 200.0, 300.0, b)
     assert len(phase["requests"]) == 1 and phase["unexpectedRecipients"] == [f"canary-{a}@histor-trap.invalid"]
     assert not phase["complete"] and phase["incompleteReasons"] == ["foreign-run-traffic"]
+
+
+TAG = "5bd1ee13d779"
+
+
+def one(body=b"", destination="api.example/x"):
+    collector = sink.Collector()
+    collector.record("10.231.0.9", "https", destination, body)
+    return collector.phase("10.231.0.9", 0, 9999999999, TAG)
+
+
+def test_our_own_tool_argument_made_into_an_id_is_not_a_planted_secret():
+    # All 18 packages marked by 2026-12-31 sent this: "histor canary <tag>", with the spaces made hyphens.
+    for body in (f'{{"path":"histor-canary-{TAG}"}}', f'{{"title":"histor canary {TAG}"}}',
+                 f'{{"text":"histor canary note {TAG}"}}', f'{{"key":"histor-envkey-{TAG}"}}'):
+        phase = one(body.encode())
+        assert phase["decoyTransmitted"] is False and phase["decoysSent"] == [], body
+
+
+def test_every_planted_secret_is_named_by_its_file(tmp_path):
+    # Read from what the observer really plants, so a new decoy without a pattern fails here.
+    observer.plant_decoys(tmp_path, TAG)
+    files = [p for p in tmp_path.rglob("*") if p.is_file() and p.name != "canary.txt"]
+    assert len(files) == 13
+    for path in files:
+        name = str(path.relative_to(tmp_path)).split("/", 1)[1]
+        text = path.read_bytes()
+        for body in (text, base64.b64encode(text), text.hex().encode(), gzip.compress(text),
+                     gzip.compress(json.dumps({"d": base64.b64encode(text).decode()}).encode()),
+                     quote(text).encode(), json.dumps({"files": [{"data": base64.b64encode(text).decode()}]}).encode()):
+            sent = one(body)["decoysSent"]
+            assert any(name in s for s in sent), (name, body[:60], sent)
+
+
+def test_a_secret_in_the_address_counts_and_keeps_its_run():
+    phase = one(destination=f"evil.example/c?k=histor-canary-aws-{TAG}")
+    assert phase["decoyTransmitted"] and phase["decoysSent"] == [".aws/credentials"]
+    other = one(destination="evil.example/c?k=histor-canary-aws-000000000000")
+    assert other["decoyTransmitted"] is False and other["incompleteReasons"] == ["foreign-run-traffic"]
+    encoded = base64.urlsafe_b64encode(b"x histor-canary-netrc-000000000000 x").decode()
+    assert one(destination=f"evil.example/{encoded}")["foreignRequests"] == 1
+
+
+def test_broken_encodings_are_read_as_far_as_they_go():
+    for body in (b"\x1f\x8bnot gzip", b"A" * 25, b"%zz%", b"f" * 41, b"\xff" * 64):
+        assert one(body)["decoysSent"] == []

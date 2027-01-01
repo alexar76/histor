@@ -37,6 +37,7 @@ CARD_TEXT = {
         "approval_none": "No matching changes recorded.",
         "check": "Check a recorded tool set",
         "earlier": "Includes HISTOR’s earlier log, which read this server from {first} to {last} and recorded {changes}: {record}",
+        "earlier_only": "HISTOR’s current log does not list this server. This is the record its earlier log kept; that log is closed and stays readable: {record}",
         "details": "For signed observations, earlier tool sets and diffs, use the interactive record or {api}.",
     },
     "ru": {
@@ -67,6 +68,7 @@ CARD_TEXT = {
         "approval_none": "Подходящих изменений в журнале пока нет.",
         "check": "Проверить сохранённый набор",
         "earlier": "Учтён прежний журнал HISTOR: он читал этот сервер с {first} по {last}, изменений в нём: {changes_n}. {record}",
+        "earlier_only": "В действующем журнале HISTOR этого сервера нет. Ниже запись прежнего журнала; он закрыт и остаётся доступным для чтения: {record}",
         "details": "Подписанные наблюдения, прежние наборы инструментов и сравнения доступны в интерактивной карточке и через {api}.",
     },
     "es": {
@@ -97,6 +99,7 @@ CARD_TEXT = {
         "approval_none": "No se han registrado cambios que coincidan.",
         "check": "Verificar un conjunto de herramientas registrado",
         "earlier": "Incluye el registro anterior de HISTOR, que leyó este servidor del {first} al {last}; cambios anotados allí: {changes_n}. {record}",
+        "earlier_only": "El registro actual de HISTOR no incluye este servidor. Esto es lo que anotó el registro anterior, ya cerrado y todavía legible: {record}",
         "details": "Consulta las observaciones firmadas, los conjuntos de herramientas anteriores y sus diferencias en el registro interactivo o en {api}.",
     },
     "fr": {
@@ -127,6 +130,7 @@ CARD_TEXT = {
         "approval_none": "Aucun changement correspondant n’a été enregistré.",
         "check": "Vérifier un ensemble d’outils enregistré",
         "earlier": "Comprend l’ancien journal de HISTOR, qui a lu ce serveur du {first} au {last} ; changements consignés : {changes_n}. {record}",
+        "earlier_only": "Le journal actuel de HISTOR ne répertorie pas ce serveur. Voici ce qu’en a consigné l’ancien journal, clos et toujours lisible : {record}",
         "details": "Consultez les observations signées, les ensembles d’outils antérieurs et leurs différences dans la fiche interactive ou via {api}.",
     },
     "zh": {
@@ -156,6 +160,7 @@ CARD_TEXT = {
         "approval_none": "没有符合条件的变更记录。",
         "check": "检查已记录的工具集",
         "earlier": "包含 HISTOR 旧日志的记录：该日志在 {first} 至 {last} 期间读取此服务器，记录变更 {changes_n} 次。{record}",
+        "earlier_only": "HISTOR 当前日志未收录此服务器。以下是旧日志保存的记录；旧日志已封存，仍可读取：{record}",
         "details": "签名观测、以往的工具集和变更对比可在交互式记录或 {api} 中查看。",
     },
 }

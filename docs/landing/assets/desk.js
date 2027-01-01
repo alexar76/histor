@@ -566,6 +566,11 @@ async function serverView(id, done) {
   try { [data, issuer] = await Promise.all([api(`/api/v1/servers/${encodeURIComponent(id)}${query}`), api("/api/v1/issuer")]); }
   catch (err) { return unreachable(done, err); }
   const s = data.server;
+  // A server this log never listed keeps its page: the record is then the previous log's, whole, and says so
+  // (data.log names that log; HISTOR 0.14.36). This log has no feed, check, badge or proof for such a server, so
+  // those controls are left out, and labels and proofs link to the log that holds them.
+  const earlierOnly = Boolean(data.log);
+  const earlierApi = data.predecessor?.record ? data.predecessor.record.split("/api/v1/servers/")[0] : "";
   const matchesFor = (name) => (data.patternMatches || []).filter((m) => m.tool === name);
   const badgeUrl = `${DESK || location.origin}/badge/${s.id}.svg`;
   const pageUrl = `${DESK || location.origin}/s/${s.id}`;
@@ -576,6 +581,10 @@ async function serverView(id, done) {
   const entry = el("div", { class: "desk-entry" },
     el("h2", { class: "desk-heading" }, ...visible(s.title || s.name).nodes),
     el("p", { class: "mono muted" }, ...visible(s.name).nodes, " · ", ...visible(s.endpoint).nodes));
+  if (earlierOnly) {
+    entry.append(el("p", { class: "warn-t earlier-only" }, t("js_earlier_only"), " ",
+      safeHref(data.predecessor?.record) ? el("a", { href: safeHref(data.predecessor.record), text: String(data.log) }) : String(data.log)));
+  }
   if (highlighted) {
     const text = t(data.selectedChange ? "js_server_diff" : "js_latest_change");
     const heading = highlighted.log ? el("strong", { text })
@@ -583,32 +592,38 @@ async function serverView(id, done) {
     entry.append(el("p", {}, heading, " · ", el("time", { datetime: highlighted.observed_at,
       text: `${fmt(highlighted.observed_at)} UTC` }), versions(highlighted)));
   }
-  const actions = el("div", { class: "cta" },
+  const actions = el("div", { class: "cta" });
+  if (!earlierOnly) actions.append(
     el("a", { class: "btn btn-primary", href: `${API}/feed.xml?watch=${encodeURIComponent(s.id)}`,
       "data-journey": "watch_feed_clicked", text: t("js_server_atom") }),
     el("a", { class: "btn btn-ghost", href: serverRecordHref(s.id, true), text: t("js_approval_filter") }));
-  if (s.toolSetDigest) actions.append(el("a", { class: "btn btn-ghost",
+  if (!earlierOnly && s.toolSetDigest) actions.append(el("a", { class: "btn btn-ghost",
     href: `${DESK}/check?sample=${encodeURIComponent(s.id)}&lang=${lang}`, text: t("js_server_check") }));
+  // The proof is asked of the log that issued the label: a change recorded by the previous log has its label there.
+  const proofApi = (earlierOnly || highlighted?.log) && earlierApi ? earlierApi : API;
   if (labelId) actions.append(el("a", { class: "btn btn-ghost",
-    href: `${API}/api/v1/labels/${encodeURIComponent(labelId)}/proof`, text: t("js_server_proof") }));
+    href: `${proofApi}/api/v1/labels/${encodeURIComponent(labelId)}/proof`, text: t("js_server_proof") }));
   entry.append(actions);
   if (highlighted) entry.append(el("details", { class: "result", id: `change-${highlighted.id}`,
     open: Boolean(data.selectedChange) || location.hash === `#change-${highlighted.id}` },
     el("summary", { text: t("js_server_diff") }), renderDiff(highlighted)));
   const root = el("div", { class: "detail" },
     entry,
-    el("p", {}, stateChip(s), safeHref(s.repository) ? el("a", { class: "pill", href: safeHref(s.repository), rel: "noopener noreferrer", text: "repository" }) : "",
+    // A closed log's record is not counted up to today: no state chip and no "unchanged for N days" line for it.
+    el("p", {}, earlierOnly ? "" : stateChip(s), safeHref(s.repository) ? el("a", { class: "pill", href: safeHref(s.repository), rel: "noopener noreferrer", text: "repository" }) : "",
       s.delisted ? el("span", { class: "pill", text: t("js_delisted") }) : ""),
     data.description ? el("p", { class: "muted", text: data.description }) : "",
+    // Read with HISTOR's own sign-in (histor.signin): whose view of the server this is.
+    s.access?.signedIn ? el("p", { class: "muted", text: t("js_signed_in", { account: s.access.account || "—" }) }) : "",
     el("div", { class: "facts" },
       ...[["js_f_first", fmt(s.firstPinned)], ["js_f_unchanged", fmt(s.unchangedSince)], ["js_f_last", fmt(s.lastObserved)],
         ["js_f_obs", num(s.observations)], ["js_f_changes", num(s.changes)], ["js_f_tools", s.toolCount ?? "—"],
         ["js_f_status", s.lastStatus || "—"], ["js_f_digest", short(s.toolSetDigest, 18)]]
         .map(([k, v]) => el("div", { class: "fact" }, el("div", { class: "k", text: t(k) }), el("div", { class: "v", text: String(v) })))),
-    el("div", { class: "snippet" }, el("img", { src: badgeUrl, alt: "badge" }), el("code", { text: md }),
+    earlierOnly ? "" : el("div", { class: "snippet" }, el("img", { src: badgeUrl, alt: "badge" }), el("code", { text: md }),
       el("button", { class: "chip", type: "button", text: t("js_copy"), onclick: (e) => { navigator.clipboard?.writeText(md); e.target.textContent = t("js_copied"); } })),
   );
-  root.insertBefore(summaryLine(s), root.querySelector(".facts"));
+  if (!earlierOnly) root.insertBefore(summaryLine(s), root.querySelector(".facts"));
   const sig = s.packageSignals || null;
   if (s.transport === "stdio" && (s.packageVersion || sig || data.packageLookalike)) {
     root.append(el("h3", { class: "block-h", text: t("js_h_package") }));
@@ -789,7 +804,7 @@ async function serverView(id, done) {
         el("p", { class: "mono" }, `${t("js_card")}: `, ...visible(card.url || "").nodes, " · ", what, ` · ${fmt(card.checkedAt)}`));
       const served = Array.isArray(data.tools) ? data.tools.map((x) => x && x.name).filter((x) => typeof x === "string") : null;
       const said = Array.isArray(card.toolNames) ? card.toolNames.filter((x) => typeof x === "string") : null;
-      if (card.status === "declared" && s.toolSetDigest && card.toolSetDigest) {
+      if (card.status === "declared" && s.toolSetDigest && card.toolSetDigest && !earlierOnly) {
         // Card vs server, tool by tool (GET /api/v1/servers/{id}/card): a section a publisher can be linked to (#card).
         root.append(await cardComparison(s, card, served, said));
       } else if (card.status === "declared" && !s.toolSetDigest && said) {
@@ -847,8 +862,9 @@ async function serverView(id, done) {
   for (const lbl of data.labels) {
     table.append(el("tr", {}, el("td", { class: "mono", text: lbl.methodShort }),
       el("td", { class: `verdict-${lbl.verdict}`, text: lbl.verdict }), el("td", { text: fmt(lbl.observed_at) }),
-      el("td", { class: "mono" }, el("a", { href: `${API}/api/v1/labels/${encodeURIComponent(lbl.id)}`, text: `#${lbl.leaf_index}` })),
-      el("td", {}, await verifyLabelButton(lbl, issuer.did))));
+      el("td", { class: "mono" }, el("a", { href: `${lbl.log && earlierApi ? earlierApi : API}/api/v1/labels/${encodeURIComponent(lbl.id)}`, text: `#${lbl.leaf_index}` })),
+      // A label of the previous log is signed by that log's key and proves under its tree: not checked against this one.
+      el("td", {}, lbl.log ? "" : await verifyLabelButton(lbl, issuer.did))));
   }
   root.append(table, el("p", { class: "faint", text: t("js_label_note") }));
   done(root);
@@ -1084,29 +1100,66 @@ async function watchView(done) {
   const sample = "/s/236eb5f0481cc99c";
   const price = el("p", { hidden: true });
   const status = el("p", { class: "muted", text: t("js_loading") });
-  const root = el("div", {}, el("div", { class: "desk-entry" },
+  // Free first: it works for anyone today. The team plan follows; its form is drawn only where a
+  // card can be charged, so nobody meets a button that does nothing.
+  const root = el("div", {}, watchFree(), el("div", { class: "desk-entry" },
     el("h2", { class: "desk-heading", text: t("js_w_title") }),
     el("p", {}, t("js_w_lead")),
     price,
     el("div", { class: "cta" },
-      el("a", { class: "btn btn-primary", href: "mailto:qwezzy721@gmail.com?subject=HISTOR%20Watch%20team%20pilot",
+      el("a", { class: "btn btn-ghost", href: "mailto:qwezzy721@gmail.com?subject=HISTOR%20Watch%20team%20pilot",
         "data-journey": "pilot_contact_clicked", text: t("js_w_pilot") }),
-      el("a", { class: "btn btn-ghost", href: href(sample), "data-route": sample, text: t("js_w_sample") })),
-    el("p", { class: "muted" }, t("js_w_free"), " ",
-      el("a", { href: "https://github.com/alexar76/histor/blob/main/docs/watch.md", text: "docs/watch.md" }))), status);
+      el("a", { class: "btn btn-ghost", href: href(sample), "data-route": sample, text: t("js_w_sample") }))), status);
   done(root);
   let plan;
   try { plan = await api("/api/v1/watch/plan"); }
   catch { status.textContent = t("js_unreachable"); return; }
   status.remove();
-  price.append(el("b", { text: t("js_w_price", { price: plan.priceUsd, days: plan.days, n: plan.maxServers }) }));
-  price.hidden = false;
-  if (plan.demo) root.append(el("div", { class: "result" }, el("p", { class: "warn-t", text: t("js_w_demo") })));
   const mine = watchFromUrl();
   const manage = mine ? el("div", { class: "muted", text: t("js_loading") }) : null;
   if (manage) root.append(manage);
-  root.append(watchBuy(plan));
+  if (plan.card.enabled) {
+    price.append(el("b", { text: t("js_w_price", { price: plan.priceUsd, days: plan.days, n: plan.maxServers }) }));
+    price.hidden = false;
+    root.append(watchBuy(plan));
+  } else {
+    root.append(el("div", { class: "result" }, el("p", { class: "muted", text: t(plan.demo ? "js_w_demo" : "js_w_closed") })));
+  }
   if (manage) manage.replaceWith(await watchManage(mine, plan));
+}
+
+// The free way to follow servers: one feed address made from their ids. Nothing is sent anywhere
+// until the reader opens the address; the list lives in the address itself.
+function watchFree() {
+  const ids = el("textarea", { placeholder: "236eb5f0481cc99c", spellcheck: "false", "aria-label": t("js_w_servers") });
+  const out = el("div", {});
+  const copy = (text) => el("button", { class: "chip", type: "button", text: t("js_copy"),
+    onclick: (e) => { navigator.clipboard?.writeText(text); e.target.textContent = t("js_copied"); } });
+  const make = el("button", { class: "btn btn-primary", type: "button", "data-journey": "watch_feed_made", text: t("js_w_free_make"), onclick: () => {
+    // Exactly 16 hex characters, so a page address works and a longer hash is not cut into ids.
+    const found = [...new Set(ids.value.toLowerCase().match(/(?<![0-9a-f])[0-9a-f]{16}(?![0-9a-f])/g) || [])];
+    if (!found.length || found.length > 100) {
+      out.replaceChildren(el("p", { class: "bad-t", text: t(found.length ? "js_w_free_many" : "js_w_free_none") }));
+      return;
+    }
+    const list = found.join(",");
+    const feed = `${location.origin}/feed.xml?watch=${list}`;
+    const cursor = `${location.origin}/api/v1/changes?watch=${list}&after=0&limit=200`;
+    out.replaceChildren(
+      el("p", {}, el("b", { text: t("js_w_free_feed", { n: found.length }) })),
+      el("p", { class: "toolbar" }, el("a", { href: feed, text: feed }), copy(feed)),
+      el("p", { class: "muted", text: t("js_w_free_api") }),
+      el("p", { class: "toolbar" }, el("a", { href: cursor, text: cursor }), copy(cursor)));
+  } });
+  return el("div", { class: "desk-entry" },
+    el("h2", { class: "desk-heading", text: t("js_w_free_title") }),
+    el("p", {}, t("js_w_free_lead")),
+    el("div", { class: "result" },
+      el("label", { class: "faint", text: t("js_w_servers") }), ids,
+      el("p", {}, make), out),
+    el("p", { class: "muted" }, t("js_w_free_find"), " ",
+      el("a", { href: href("/servers"), "data-route": "/servers", text: t("nav_servers") }), " · ", t("js_w_free"), " ",
+      el("a", { href: "https://github.com/alexar76/histor/blob/main/docs/watch.md", text: "docs/watch.md" })));
 }
 
 function watchBuy(plan) {
@@ -1128,7 +1181,6 @@ function watchBuy(plan) {
     el("label", { class: "faint", text: t("js_w_servers") }), ids,
     el("label", { class: "faint", text: t("js_w_url") }), el("div", { class: "toolbar" }, url),
     el("p", {}, buy), out);
-  if (!open && !plan.demo) box.append(el("p", { class: "warn-t", text: t("js_w_closed", { reason: plan.card.closedReason }) }));
   if (plan.card.testMode) box.append(el("p", { class: "warn-t", text: t("js_w_testmode") }));
   return box;
 }

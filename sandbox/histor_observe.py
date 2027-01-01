@@ -40,7 +40,8 @@ The package is a stranger's code and some packages are hostile, so:
 * Configuration (only when HISTOR asks, and only names): a server that refuses to start without
   ``SOME_API_KEY`` is started again with that variable set to a placeholder this script makes —
   ``histor-envkey-<run>`` for a key, an address on ``histor-trap.invalid`` for a URL, the working
-  directory for a path — and, when its registry entry or its usage text names one, a start
+  directory for a path (a server that writes the placeholder into its tool definitions is reported with
+  ``placeholder`` in place of the run's tag, so two runs of one version agree) — and, when its registry entry or its usage text names one, a start
   argument such as ``serve``; for PyPI, a dependency pin from a fixed list (``mcp<2``: how a
   server written for MCP SDK 1.x ran before 2.0); for npm, a runtime from a fixed list
   (``node24``: the current LTS image, for a package that requires it). HISTOR never sends a value. The traps record where a placeholder
@@ -284,6 +285,52 @@ def env_value(name: str, tag: str) -> str:
     if last in ("EMAIL", "USER", "USERNAME", "LOGIN", "ACCOUNT"):
         return f"canary-{tag}@histor-trap.invalid"
     return f"histor-envkey-{tag}"
+
+
+# A server may write the placeholder it was given into its own definitions: a tool named after the key, a default in
+# a parameter description. The value carries the run's tag, so the same version showed another tool list at every
+# reading: two of the thirteen changes within one version on 2026-12-31 (`airweave-mcp-search`,
+# `@ax-ado-mcp/mcp-server-azure-devops-enhanced`). The definitions are reported with the tag replaced by this word.
+# On the wire the value keeps the tag: the traps tell runs apart by it (histor_sink.RUN_TAG), and the trap records in
+# the behaviour evidence keep it too.
+STABLE_TAG = "placeholder"
+
+
+def stable_placeholders(value: Any, run_id: str) -> Any:
+    """``value`` with this run's placeholders (env_value) in their fixed form, in strings and in keys alike."""
+    if not run_id:
+        return value
+    # Without the scheme: a server may repeat the placeholder address as a bare host.
+    swaps = [(env_value(name, run_id).removeprefix("https://"), env_value(name, STABLE_TAG).removeprefix("https://"))
+             for name in ("X_API_KEY", "X_URL", "X_EMAIL")]
+
+    def fix(v: Any) -> Any:
+        if isinstance(v, str):
+            if run_id in v:
+                for old, new in swaps:
+                    v = v.replace(old, new)
+            return v
+        if isinstance(v, list):
+            return [fix(x) for x in v]
+        if isinstance(v, dict):
+            return {fix(k): fix(x) for k, x in v.items()}
+        return v
+    return fix(value)
+
+
+def stable_definitions(report: dict[str, Any], run_id: str) -> dict[str, Any]:
+    """The report with the definitions a server serves (and the tool names its call outcomes repeat) free of this
+    run's tag, so two runs of one version agree. Everything else is left as it was captured."""
+    for part in ("tools", "instructions", "serverInfo"):
+        if report.get(part) is not None:
+            report[part] = stable_placeholders(report[part], run_id)
+    calls = (report.get("behaviour") or {}).get("calls")
+    outcomes = calls.get("outcomes") if isinstance(calls, dict) else None
+    if isinstance(outcomes, list):
+        for outcome in outcomes:
+            if isinstance(outcome, dict) and isinstance(outcome.get("tool"), str):
+                outcome["tool"] = stable_placeholders(outcome["tool"], run_id)
+    return report
 
 
 def image_for(registry: str, runtime: str | None = None) -> str:
@@ -1605,7 +1652,7 @@ def observe(registry: str, name: str, version: str | None, env: list[str] | None
         behaviour["version"] = meta["version"]
         behaviour["integrity"] = meta.get("integrity")
         behaviour["complete"] = result.get("status") == "ok" and all(behaviour.get(p, {}).get("complete") is True for p in ("installScripts", "startup", "calls"))
-        return {**doc, **result}
+        return stable_definitions({**doc, **result}, run_id)
     finally:
         shutil.rmtree(work, ignore_errors=True)
         lock.close()

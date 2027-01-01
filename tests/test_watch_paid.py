@@ -102,7 +102,12 @@ def test_plan_names_the_price_and_says_why_card_is_closed(world):
     s = world["services"]
     plan = watch_paid.plan(s.settings)
     assert plan["priceUsd"] == 29 and plan["days"] == 30 and plan["maxServers"] == 100
-    assert plan["card"]["enabled"] is False and "HISTOR_STRIPE_SECRET_KEY" in plan["card"]["closedReason"]
+    # A stranger is told that card payment is closed, not which setting the operator left empty.
+    assert plan["card"] == {"enabled": False, "testMode": False,
+                            "closedReason": "card payment is not open on this instance yet"}
+    assert "HISTOR_STRIPE_SECRET_KEY" in watch_paid.closed_reason(s.settings), "the operator's own detail keeps it"
+    wrong = replace(s.settings, stripe_secret_key="sk_live_x", stripe_webhook_secret=WHSEC)
+    assert watch_paid.plan(wrong)["card"]["closedReason"] == watch_paid.PUBLIC_CLOSED
     test_key = replace(s.settings, stripe_secret_key="sk_test_x", stripe_webhook_secret=WHSEC)
     assert watch_paid.plan(test_key)["card"] == {"enabled": True, "testMode": True, "closedReason": ""}
     assert "live key" in watch_paid.closed_reason(replace(test_key, stripe_secret_key="sk_live_x"))
@@ -113,7 +118,8 @@ def test_plan_names_the_price_and_says_why_card_is_closed(world):
 def test_closed_instance_opens_no_checkout(world):
     with TestClient(create_app(world["services"])) as client:
         res = client.post("/api/v1/watch/subscriptions", json={"watch": ["0" * 16], "url": HOOK})
-        assert res.status_code == 503 and "not configured" in res.json()["detail"]
+        assert res.status_code == 503 and res.json()["detail"] == "card payment is not open on this instance yet"
+        assert "HISTOR_" not in res.text and "HISTOR_" not in client.get("/api/v1/watch/plan").text
         assert client.get("/api/v1/watch/plan").json()["card"]["enabled"] is False
         assert client.post("/api/v1/watch/stripe", content=b"{}").status_code == 404
 

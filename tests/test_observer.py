@@ -469,6 +469,68 @@ def test_placeholders_are_made_here_and_recognisable():
     assert "histor-canary-" not in obs.env_value("X_TOKEN", "r1"), "a placeholder key is not a decoy"
 
 
+def _report_echoing_placeholders(run: str) -> dict:
+    """What a run reports for a server that writes the key, the address and the mailbox it was given into its
+    own definitions, as `airweave-mcp-search` and an Azure DevOps server did on 2026-12-31."""
+    key, url, mail = (obs.env_value(name, run) for name in ("ACME_API_KEY", "ACME_BASE_URL", "ACME_EMAIL"))
+    host = url.removeprefix("https://")
+    return {
+        "status": "ok", "detail": key,
+        "tools": [{"name": f"search-{key}", "description": f"The project (Default: {key}). API at {url}.",
+                   "inputSchema": {"type": "object", "properties": {key: {"type": "string", "description": f"mail {mail}"}}}}],
+        "instructions": f"Talks to {host}.", "serverInfo": {"name": "acme", "title": key},
+        "behaviour": {"calls": {"outcomes": [{"tool": f"search-{key}", "status": "success"}],
+                                "requests": [{"destination": f"{host}/v1", "recipients": [mail], "envKeySent": True}]}},
+    }
+
+
+def test_a_placeholder_written_into_definitions_is_reported_in_a_fixed_form():
+    run = "dbc62187e980"
+    out = obs.stable_definitions(_report_echoing_placeholders(run), run)
+    assert run not in json.dumps({k: out[k] for k in ("tools", "instructions", "serverInfo")})
+    tool = out["tools"][0]
+    assert tool["name"] == "search-histor-envkey-placeholder"
+    assert tool["description"] == ("The project (Default: histor-envkey-placeholder). "
+                                   "API at https://env-placeholder.histor-trap.invalid.")
+    assert tool["inputSchema"]["properties"] == {
+        "histor-envkey-placeholder": {"type": "string", "description": "mail canary-placeholder@histor-trap.invalid"}}
+    assert out["instructions"] == "Talks to env-placeholder.histor-trap.invalid."
+    assert out["serverInfo"] == {"name": "acme", "title": "histor-envkey-placeholder"}
+    calls = out["behaviour"]["calls"]
+    assert calls["outcomes"][0]["tool"] == tool["name"], "an outcome names the tool as the list does"
+    # What the traps captured keeps the run's tag: it is how a record is given to its run.
+    assert run in calls["requests"][0]["destination"] and run in calls["requests"][0]["recipients"][0]
+    assert out["detail"] == obs.env_value("ACME_API_KEY", run), "only the definitions change"
+
+
+def test_two_runs_of_one_version_report_the_same_definitions():
+    first, second = "100be38a8cb4", "dbc62187e980"
+    a = obs.stable_definitions(_report_echoing_placeholders(first), first)
+    b = obs.stable_definitions(_report_echoing_placeholders(second), second)
+    assert _report_echoing_placeholders(first)["tools"] != _report_echoing_placeholders(second)["tools"]
+    assert (a["tools"], a["instructions"], a["serverInfo"]) == (b["tools"], b["instructions"], b["serverInfo"])
+
+
+def test_only_this_runs_placeholders_are_touched():
+    other = obs.env_value("K_API_KEY", "ffffffffffff")
+    tools = [{"name": "search", "description": f"seen {other}; a placeholder for text; 100be38a8cb4 alone"}]
+    assert obs.stable_placeholders(tools, "100be38a8cb4") == tools, "another run's value and a bare tag stay"
+    assert obs.stable_placeholders(tools, "") == tools
+    report = {"status": "exited", "detail": "no key"}
+    assert obs.stable_definitions(dict(report), "100be38a8cb4") == report, "a run without definitions is left as it is"
+    assert obs.stable_definitions({"tools": None, "behaviour": {"calls": {"complete": False}}}, "100be38a8cb4") == {
+        "tools": None, "behaviour": {"calls": {"complete": False}}}
+
+
+def test_the_fixed_form_is_no_run_tag_for_the_traps():
+    spec = importlib.util.spec_from_file_location("histor_sink_for_placeholders", Path(obs.__file__).with_name("histor_sink.py"))
+    sink = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sink)
+    fixed = " ".join(obs.env_value(name, obs.STABLE_TAG) for name in ("K_API_KEY", "K_URL", "K_EMAIL")).encode()
+    assert sink.run_tags(fixed, []) == []
+    assert sink.run_tags(obs.env_value("K_API_KEY", "100be38a8cb4").encode(), []) == ["100be38a8cb4"]
+
+
 def test_the_published_test_conditions_are_the_observers_own_numbers():
     import re as _re
     page = (Path(__file__).parents[1] / "docs/landing/index.html").read_text(encoding="utf-8")

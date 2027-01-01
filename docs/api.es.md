@@ -37,6 +37,8 @@ flowchart LR
 
 En la ficha, desde 0.14.22 las filas de `timeline` y `changes` del registro original siguen a las de v2 y llevan `log`, el origen del registro del que proceden; las filas de v2 no cambian (una fila sin `log` es de v2) (como mucho 100 filas de cronología y 20 cambios), así que la ficha contiene toda la historia del servidor; con `?at=` anterior a la primera lectura de v2, la cronología del original en torno a ese momento se incluye igual. `predecessor.included` dice si esas filas están incluidas (`false`: el original no se pudo leer en ese momento).
 
+**Un servidor que solo conoció el registro original (0.14.36).** v2 lleva los servidores que el registro oficial enumera desde el cambio, así que un servidor que salió de él antes del 20 de diciembre de 2026 no está en ninguna de sus tablas. Su ficha y su página (`/s/{id}`) se responden desde el registro original en lugar de 404: la ficha entera tal como la guarda el original, con `log` (el origen del original) en la propia ficha y en cada fila de `timeline`, `changes`, `labels` y `extrasChanges`, `server.thisLog` y `server.badgeText` nulos y `predecessor.included` verdadero. Las etiquetas y las pruebas son del original: se leen bajo la base de `predecessor.record` (`/log/api/v1/labels/{id}`). `?at=` da la respuesta del original para ese momento, marcada igual; `?event=` nombra uno de los cambios de la ficha. El feed, `/check?sample=`, la insignia, `/card`, `/cost`, `/fingerprints` y `?approval_relaxing` siguen respondiendo 404 para un servidor así. La respuesta es 503 con `Retry-After` cuando el original no puede leerse en ese momento, y 404 cuando ninguno de los dos registros conoce el id.
+
 En el detalle del servidor, `server.toolExtrasDigestScheme` vale `legacy` (JSON con claves ordenadas) o `rfc8785` según cómo se codificó `toolExtras` para calcular `server.toolExtrasDigest`. Ambos esquemas usan el cuerpo `toolExtras` sujeto a los límites de almacenamiento. El campo es `null` si no hay digest o si el cuerpo guardado no permite verificar el esquema. Si ambos lo reproducen, la API indica el esquema que usa actualmente el registro. `oversized` y `omitted` enumeran las herramientas descartadas por los límites de tamaño. Por eso, dos digests `extras` iguales pueden ocultar un cambio de anotación y no bastan para verificar una aprobación previa. Las etiquetas MTL/1 y `/check` cubren el digest del contrato.
 
 `extrasChanges` lista los últimos 20 cambios de ese cuerpo, del más reciente al más antiguo. `summary.tools` da cada anotación que cambió como `[antes, después]` (`null` = ausente). `summary.escalations` nombra las herramientas que dejaron de declarar `readOnlyHint: true` o empezaron a declarar `destructiveHint: true`: un cliente que pregunta según esas indicaciones ahora pregunta más. `summary.relaxations` nombra las herramientas ya listadas que empezaron a declarar `readOnlyHint: true` o `destructiveHint: false` (ausente equivale a «no es de solo lectura» y «destructiva»): un cliente que omite la confirmación según esas indicaciones deja de preguntar, así que son los cambios que deben alertar. Una herramienta nueva no está en ninguna de las dos listas. Las indicaciones son la palabra del servidor, no prueba de lo que hace una llamada. `relaxations` existe desde HISTOR 0.12.0 (23 de noviembre de 2026); los cambios anteriores recibieron la suya el mismo día a partir de los cuerpos guardados. El filtro `approval_relaxing=true` (docs/watch.md) es más estrecho: solo muestra cambios explícitos, `readOnlyHint` de `false` a `true` y `destructiveHint` de `true` a `false`; una indicación que aparece en una herramienta ya listada está en `relaxations`, pero no en el filtro.
@@ -222,7 +224,7 @@ Una declaración es la palabra del editor: el registro garantiza que viene de qu
 %%{init: {"flowchart": {"wrappingWidth": 340}}}%%
 flowchart TD
   A["OpenSSF malicious-packages<br/>registros de npm y PyPI"] --> J["cada hora: quedan nombres,<br/>versiones e identificadores"]
-  B["OpenSourceMalware.com<br/>avisos, a través de Vulnesis"] --> J
+  B["conjunto de Datadog<br/>lo que OpenSSF no tiene"] --> J
   J --> G["un archivo gzip, firmado con la clave del registro"]
   G --> W["WARDEN 0.45.0 y posteriores,<br/>como mucho cada 6 horas"]
   G --> Y["tu propio script"]
@@ -236,8 +238,8 @@ gunzip -c warden-malware-list.gz | awk -F'\t' '$1 == "pypi" && $2 == "zotero-mcp
 ```
 
 - La primera línea es una cabecera JSON: la fecha, el número de paquetes, el commit y la fecha de cada fuente, y el tamaño y el SHA-256 de todo lo que sigue a esa línea. La firma Ed25519 cubre la cabecera en forma RFC 8785; la clave está en `/api/v1/issuer`. `warden-malware-list.json`, junto al archivo, es solo la cabecera.
-- Las demás líneas van separadas por tabuladores: ecosistema, paquete, fuente (`ossf` u `osm`), versiones, rangos de versiones, identificadores. `*` significa todas las versiones y `-` un campo vacío.
-- HISTOR no añade ningún juicio propio. La firma dice qué contenían las dos fuentes en los commits de la cabecera. WARDEN bloquea una coincidencia de `ossf` y solo informa de una de `osm`.
+- Las demás líneas van separadas por tabuladores: ecosistema, paquete, fuente (`ossf` o `datadog`), versiones, rangos de versiones, identificadores. `*` significa todas las versiones y `-` un campo vacío.
+- HISTOR no añade ningún juicio propio. La firma dice qué contenían las dos fuentes en los commits de la cabecera. WARDEN bloquea una coincidencia de `ossf` y solo informa de una de `datadog` (WARDEN 0.45 omite esas líneas).
 - Que un paquete no esté en la lista no significa que sea seguro.
 
 Página, formato y límites: <https://histor.modelmarket.dev/datasets/malware/>.

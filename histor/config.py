@@ -145,6 +145,10 @@ class Settings:
     subregistry_full_s: int = 604800
     subregistry_upstream: str = ""
     subregistry_allow_path: Path | None = None
+    # Signed-in reading (histor.signin): a directory of HISTOR's own enrolments, one file per endpoint that wants a
+    # login. Unset (HISTOR_SIGNIN_DIR empty): every read is open, as before. The crawler renews tokens in place, so the
+    # directory must be writable by the service and readable by nobody else.
+    signin_dir: Path | None = None
     # histor-tlog/2 (histor.checkpoint): the log's checkpoint origin — a schema-less URL that
     # never changes once published (HISTOR_LOG_ORIGIN; default: the public host + "/log") — and
     # this instance's witness name (HISTOR_WITNESS_NAME; default: the public host + "/witness").
@@ -367,6 +371,7 @@ def load_settings() -> Settings:
         subregistry_full_s=_int("HISTOR_SUBREGISTRY_FULL_S", 604800, minimum=0),
         subregistry_upstream=os.environ.get("HISTOR_SUBREGISTRY_UPSTREAM", "").strip().rstrip("/"),
         subregistry_allow_path=Path(os.environ["HISTOR_SUBREGISTRY_ALLOW"].strip()) if os.environ.get("HISTOR_SUBREGISTRY_ALLOW", "").strip() else None,
+        signin_dir=Path(os.environ["HISTOR_SIGNIN_DIR"].strip()) if os.environ.get("HISTOR_SIGNIN_DIR", "").strip() else None,
         log_origin=os.environ.get("HISTOR_LOG_ORIGIN", "").strip(),
         witness_name=os.environ.get("HISTOR_WITNESS_NAME", "").strip(),
         witness_logs=os.environ.get("HISTOR_WITNESS_LOGS", "").strip(),

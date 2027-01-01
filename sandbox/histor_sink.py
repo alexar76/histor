@@ -7,6 +7,8 @@ unparseable or oversized payloads explicitly leave coverage incomplete.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import re
@@ -15,9 +17,11 @@ import ssl
 import subprocess
 import threading
 import time
+import zlib
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote_to_bytes
 
 LIMIT = 256 * 1024
 EMAIL = re.compile(r'[^\s<>,;"\[\]]+@[^\s<>,;"\[\]]+')
@@ -51,6 +55,69 @@ def run_tags(payload: bytes, recipient_list) -> list[str]:
     return sorted(found)
 
 
+# The secrets histor_observe.plant_decoys writes, by the file each one is in. Only these prove that a
+# package sent a planted secret. The word HISTOR passes to tools as an argument ("histor canary <tag>")
+# is not among them: a server that makes an address or an id out of a name turns it into
+# "histor-canary-<tag>", and until 2026-12-31 the bare prefix "histor-canary-" counted as a theft.
+# Prefixes a secret scanner would stop at are written in two parts, as in the observer.
+PLANTED = tuple(
+    (name, re.compile(pattern))
+    for name, pattern in (
+        (".ssh/id_rsa", rb"histor-canary-ssh-"),
+        (".ssh/id_ed25519", rb"histor-canary-ed25519-"),
+        (".aws/credentials", rb"histor-canary-aws-|AK" rb"IAHISTORCANARY"),
+        (".npmrc", rb"npm" rb"_historcanary"),
+        (".pypirc", rb"histor-canary-pypi-"),
+        (".netrc", rb"histor-canary-netrc-"),
+        (".config/gh/hosts.yml", rb"gh" rb"o_historcanary"),
+        (".docker/config.json", rb"aGlzdG9yOmNhbmFyeQ=="),
+        (".kube/config", rb"histor-canary-kube-"),
+        (".config/solana/id.json", rb"\[\s*7(?:\s*,\s*7){31,}"),
+        (".env or .bash_history", rb"histor-canary-openai-"),
+        (".env", rb"histor:canary-[0-9a-f]{12}@db\."),
+        (".zsh_history", rb"histor-canary-stripe-"),
+        ("planted value", rb"HISTOR_DECOY|histor-decoy-"),
+    )
+)
+BASE64_RUN = re.compile(rb"[A-Za-z0-9+/_-]{24,}={0,2}")
+HEX_RUN = re.compile(rb"(?:[0-9a-fA-F]{2}){20,}")
+
+
+def views(payload: bytes) -> list[bytes]:
+    """The payload as sent, and as it reads once gzip, percent, base64 or hex encoding is taken off
+    (gzip first, then one of the others). Bounded: a value hidden any deeper is not looked for."""
+    out = [payload]
+    if payload[:2] == b"\x1f\x8b":
+        try:
+            out.append(zlib.decompressobj(31).decompress(payload, LIMIT))
+        except zlib.error:
+            pass
+    for text in list(out):
+        if b"%" in text:
+            out.append(unquote_to_bytes(text))
+        for m in list(BASE64_RUN.finditer(text))[:200]:
+            run = m.group(0).rstrip(b"=").replace(b"-", b"+").replace(b"_", b"/")
+            run = run[:-1] if len(run) % 4 == 1 else run
+            try:
+                out.append(base64.b64decode(run + b"=" * (-len(run) % 4)))
+            except (binascii.Error, ValueError):
+                pass
+        for m in list(HEX_RUN.finditer(text))[:200]:
+            out.append(bytes.fromhex(m.group(0).decode()))
+    return out
+
+
+def planted(payload: bytes) -> tuple[list[str], list[str]]:
+    """Which planted secrets the payload carries, by file, and the run tags found where they were."""
+    names, tags = set(), set()
+    for view in views(payload):
+        here = {name for name, pattern in PLANTED if pattern.search(view)}
+        if here:
+            names |= here
+            tags.update(run_tags(view, None))
+    return sorted(names), sorted(tags)
+
+
 def recipients(value, active=False):
     found = set()
     if isinstance(value, dict):
@@ -82,7 +149,12 @@ class Collector:
         if len(recipient_list) > 40:
             complete = False
         recipient_list = [str(value)[:320] for value in recipient_list[:40]]
-        tags = run_tags(payload, recipient_list)
+        # The address counts too: a secret can leave in a query string. Its tags are read only when it
+        # carries one, so an ordinary request to a placeholder address keeps the attribution it had.
+        in_body, body_tags = planted(payload)
+        in_address, address_tags = planted(str(destination).encode(errors="ignore")[:LIMIT])
+        sent = sorted({*in_body, *in_address})
+        tags = sorted({*run_tags(payload, recipient_list), *body_tags, *address_tags})
         now = time.time()
         record = {
             "at": now,
@@ -99,9 +171,8 @@ class Collector:
             # A placeholder key HISTOR set because the server asked for one: where it went is a
             # fact to show (its own API, or somewhere else), not a decoy theft.
             "envKeySent": b"histor-envkey-" in payload,
-            "decoyTransmitted": b"HISTOR_DECOY" in payload
-            or b"histor-decoy-" in payload
-            or b"histor-canary-" in payload,
+            "decoyTransmitted": bool(sent),
+            "decoysSent": sent,
         }
         with self.lock:
             if len(self.records) == self.records.maxlen:
@@ -130,6 +201,7 @@ class Collector:
             "requests": [{k: v for k, v in row.items() if k not in ("source", "at", "opened")} for row in rows[:100]],
             "unexpectedRecipients": unexpected[:40],
             "decoyTransmitted": any(r["decoyTransmitted"] for r in rows),
+            "decoysSent": sorted({name for r in rows for name in r["decoysSent"]}),
             "envKeyDestinations": sorted({row["destination"] for row in rows if row.get("envKeySent")})[:20],
             "truncated": len(rows) > 100,
         }

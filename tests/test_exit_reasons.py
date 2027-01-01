@@ -479,6 +479,52 @@ def test_evidence_that_cannot_be_the_runs_own_is_traced_again():
     assert not _unplaced_sends(real), "a real extra recipient is a finding, not contamination"
 
 
+def test_a_planted_secret_without_a_name_is_traced_again_once(world):
+    from histor.crawler import _unnamed_decoy
+
+    assert not _unnamed_decoy({"calls": {"decoyTransmitted": True, "decoysSent": [".aws/credentials"]}})
+    assert not _unnamed_decoy({"calls": {"decoyTransmitted": False}}) and not _unnamed_decoy(None)
+    s = world["services"]
+    fake = FakePackages()
+    s.crawler.packages = fake
+    t = package_target("io.g/lab", "npm:lab")
+    world["targets"].append(t)
+    fake.latest[t.endpoint] = "1.0.0"
+    fake.tools[(t.endpoint, "1.0.0")] = [tool("t", "A tool.")]
+    s.crawler.run()
+    signals = json.loads(s.store.target(t.id)["package_signals"])
+    signals["behaviour"]["calls"] = {"complete": True, "decoyTransmitted": True}
+    with s.store.db.transaction() as tx:
+        tx.execute("UPDATE targets SET package_signals=? WHERE id=?", (json.dumps(signals), t.id))
+    fake.runs.clear()
+    for ran in (1, 1):
+        world["clock"].advance(days=1)
+        s.crawler.run()
+        assert len(fake.runs) == ran, "traced again, and only once"
+
+
+def test_a_pinned_run_with_an_unnamed_planted_secret_is_run_again_once(world):
+    s = world["services"]
+    fake = SdkPackages()
+    s.crawler.packages = fake
+    t = package_target("io.p/shop", "pypi:shop")
+    world["targets"].append(t)
+    fake.latest[t.endpoint] = "1.0.0"
+    fake.tools[(t.endpoint, "1.0.0")] = [tool("t", "A tool.")]
+    s.crawler.run()
+    world["clock"].advance(days=1)
+    s.crawler.run()
+    signals = json.loads(s.store.target(t.id)["package_signals"])
+    signals["legacy"]["behaviour"] = {"calls": {"decoyTransmitted": True}}
+    with s.store.db.transaction() as tx:
+        tx.execute("UPDATE targets SET package_signals=? WHERE id=?", (json.dumps(signals), t.id))
+    fake.runs.clear()
+    for ran in (1, 1):
+        world["clock"].advance(days=1)
+        s.crawler.run()
+        assert len(fake.runs) == ran
+
+
 def test_a_run_that_could_not_place_its_start_is_traced_again():
     from histor.crawler import _unplaced_sends
 

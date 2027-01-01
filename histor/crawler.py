@@ -43,7 +43,7 @@ from histor.config import Settings
 from histor.declared import DeclarationError, DeclarationFetcher
 from histor.exit_reasons import NODE_RUNTIMES, classify, excerpt
 from histor.extras import extras_diff, tool_extras
-from histor.labels import DIGEST_RULES_REVISION, LabelIssuer
+from histor.labels import DIGEST_RULES_REVISION, LabelIssuer, label_access
 from histor.launch_profiles import package_launch_defaults
 from histor.logbook import Logbook, WalDurabilityError, utcnow
 from histor.mcpclient import USER_AGENT, McpReader, Observation
@@ -72,6 +72,7 @@ from histor.remote_schedule import RemoteSchedule
 from histor.robots import Fetcher as RobotsFetcher
 from histor.robots import Policy
 from histor.scanner import RuleSets, Scanner, ScannerError
+from histor.signin import SignInStore
 from histor.store import Store, dumps, sum_counts
 from histor.subject import (
     MTL_SUBJ_001,
@@ -118,6 +119,9 @@ class Prepared:
     other_revision: OtherRevision | None = None
     # Set when the remote schedule was updated in the observation's own transaction (Crawler._settle).
     scheduled: bool = False
+    # A read with HISTOR's own sign-in (histor.signin): what the observation row records, so the reading always says
+    # whose view it is. None for an open read.
+    access: dict[str, Any] | None = None
 
 
 PACKAGE_SANDBOX = "package-sandbox"
@@ -262,6 +266,16 @@ def _missed_renames_and_links(behaviour: Any) -> bool:
     return prefix == "gvisor-trace" and number.isdigit() and int(number) < RENAMES_AND_LINKS_FROM
 
 
+def _unnamed_decoy(behaviour: Any) -> bool:
+    """A phase marked as having sent a planted secret by a trap that did not say which one. That mark
+    also matched the word HISTOR passes to tools once a server had made an id of it ("histor canary x"
+    as "histor-canary-x"): all 18 such records of 2026-12-31 were this. Traced again; the current trap
+    names the file (``decoysSent``) whenever it sets the mark, so it is not picked twice."""
+    return isinstance(behaviour, dict) and any(
+        isinstance(ph, dict) and ph.get("decoyTransmitted") is True and not ph.get("decoysSent")
+        for ph in (behaviour.get(p) for p in ("installScripts", "startup", "calls")))
+
+
 # A PyPI server written for MCP SDK 1.x crashes on import once pip resolves mcp 2.x. Its status
 # stays what a fresh install gets; a second run with this pin shows what it was before 2.0, kept
 # beside the record (``legacy``) and never in the label chain.
@@ -318,6 +332,10 @@ class _Tally:
 # Rows of the registry listing written per transaction (Crawler._sync_targets): a few seconds of row locks
 # at most, where one transaction for the whole harvest held them for minutes.
 SYNC_TARGETS_BATCH = 500
+# A finished crawl waits this long for the off-host WAL receiver before it gives up on its head. Each attempt holds the
+# log's append lock for up to 3 s (histor.logbook.require_durable_wal), so the pause leaves room for the remote lane.
+CRAWL_HEAD_RETRY_S = 10.0
+CRAWL_HEAD_GIVE_UP_S = 1800.0
 REGISTRY_UPDATES_META = "declarations.registry_updates_checkpoint"
 REGISTRY_UPDATES_FIRST_S = 2 * 86400     # the first look goes this far back
 REGISTRY_UPDATES_OVERLAP_S = 2 * 3600    # each look reads this much again: the mirror stores an entry after its update time
@@ -351,6 +369,9 @@ class Crawler:
                                robots=robots)
         self.reader = reader
         self.robots: Policy | None = getattr(reader, "robots", None)
+        # Servers that want a login, read with HISTOR's own enrolment where there is one (histor.signin).
+        self.signins = (SignInStore(settings.signin_dir, allow_private=settings.allow_private_targets)
+                        if settings.signin_dir else None)
         if packages is None and settings.sandbox_enabled:
             readers = sandbox_readers(settings)
             packages = SandboxPool(readers, max_slots=settings.sandbox_max_slots) if len(readers) > 1 else readers[0][0]
@@ -526,7 +547,7 @@ class Crawler:
                 # What the whole cycle did, not only this run's tail: read back from what was committed.
                 stats["cycle"] = {**self.store.cycle_totals(cycle), "runs": len(resume["runs"]) + 1,
                                   "labels_issued": sum_counts([resume["labels_issued"], stats["labels_issued"]])}
-            sth = self.logbook.publish_sth()
+            sth = self._publish_crawl_head()
             cutoff = (datetime.now(UTC) - timedelta(days=90)).strftime("%Y-%m-%d")
             stats["client_reports_pruned"] = self.store.prune_client_reports(cutoff)
             stats["tree_size"] = sth["treeSize"] if sth else 0
@@ -543,6 +564,30 @@ class Crawler:
                 tx.execute("UPDATE runs SET finished_at=?, stats=? WHERE id=?", (stats["finished_at"], dumps(stats), run_id))
             self.store.db.maintenance()
         return stats
+
+    def _publish_crawl_head(self) -> dict[str, Any] | None:
+        """Sign the head over a finished crawl, asking again while the off-host WAL receiver is behind.
+
+        The crawl's entries are committed by now; only the head has to wait, and it is never published before the
+        receiver has the WAL. Until 0.14.39 one slow answer here failed a crawl that had read everything, and the next
+        one began an hour later with the registry (2027-01-01: two in a row, 03:18 and 04:29 UTC). A receiver that
+        stays away for ``CRAWL_HEAD_GIVE_UP_S`` still fails the crawl, so that it shows."""
+        started, waits = time.monotonic(), 0
+        while True:
+            try:
+                sth = self.logbook.publish_sth()
+            except WalDurabilityError as exc:
+                if time.monotonic() - started >= CRAWL_HEAD_GIVE_UP_S:
+                    raise
+                if not waits:
+                    log.warning("crawl: %s; the head is published when it has", exc)
+                waits += 1
+                time.sleep(CRAWL_HEAD_RETRY_S)
+                continue
+            if waits:
+                log.warning("crawl: the head is published after %d more attempts, %.0f s", waits,
+                            time.monotonic() - started)
+            return sth
 
     def _remote_batch(self, targets: Iterable[Target], run_id: int, rulesets: RuleSets, sets: str,
                       tally: _Tally, settled: set[str] | None = None) -> int:
@@ -1137,7 +1182,7 @@ class Crawler:
                 undigested_again += 1
                 renewed.append((t, version))
                 continue
-            if seen == version and _unplaced_sends(signals.get("behaviour")):
+            if seen == version and (_unplaced_sends(signals.get("behaviour")) or _unnamed_decoy(signals.get("behaviour"))):
                 # Traced again with what started it the last time (a placeholder key, a start
                 # argument): without it a server that needs a key exits, and a page that was right
                 # about its tools turns into a failure. Whatever the run's status: a package that
@@ -1167,7 +1212,8 @@ class Crawler:
                     and observer in still_valid and t.endpoint.startswith("pypi:")):
                 legacy = signals.get("legacy") if isinstance(signals.get("legacy"), dict) else {}
                 lplan = {"pins": LEGACY_PINS[exit_kind], **_config_for(t, legacy if legacy.get("version") == version else {})}
-                if legacy.get("version") == version and lplan == (legacy.get("supplied") or {}):
+                if (legacy.get("version") == version and lplan == (legacy.get("supplied") or {})
+                        and not _unnamed_decoy(legacy.get("behaviour"))):
                     settled += 1  # the pinned run happened with everything it asked for
                     continue
                 config[t.id] = lplan
@@ -1332,19 +1378,30 @@ class Crawler:
                 del prepared
                 refill()
 
+    def _read_remote(self, endpoint: str, *, handshake_only: bool = False) -> tuple[Observation, dict[str, Any] | None]:
+        """One remote read: signed in with HISTOR's own enrolment when the endpoint has one, else open."""
+        if self.signins is not None:
+            return self.signins.read(self.reader, endpoint, handshake_only=handshake_only)
+        # An open read is called exactly as before signed-in reading existed: readers swapped in by tests and tools
+        # take the endpoint alone, and handshake_only only for the other-revision reading.
+        if handshake_only:
+            return self.reader.list_tools(endpoint, handshake_only=True), None
+        return self.reader.list_tools(endpoint), None
+
     def _observe_one(self, t: Target, per_host: Any, guard: threading.Lock) -> Prepared:
         with guard:
             sem = per_host[_host_of(t.endpoint)]
         package = parse_package(t.endpoint)
+        access: dict[str, Any] | None = None
         try:
             with sem:
                 if package and self.packages is not None:
                     obs = self.packages.observe(*package, self._due_versions.get(t.id), **self._due_config.get(t.id, {}))
                 else:
-                    obs = self.reader.list_tools(t.endpoint)
+                    obs, access = self._read_remote(t.endpoint)
         except Exception as exc:  # noqa: BLE001 - the reader promises not to raise; belt and braces
             obs = Observation(status=SANDBOX_ERROR if package else "client-error", detail=type(exc).__name__)
-        item = Prepared(target=t, obs=obs, observed_at=self.clock())
+        item = Prepared(target=t, obs=obs, observed_at=self.clock(), access=access)
         if package and self.packages is not None and obs.status != SANDBOX_ERROR and obs.package_version:
             item.signals = self._signals(package, obs.package_version, self._seen_versions.get(t.id))
         if obs.status == "ok":
@@ -1386,7 +1443,7 @@ class Crawler:
             self._revision_done += 1
             self._revision_index[t.id] = (beside, now)   # claimed, so no second worker reads it again
         with sem:
-            second = self.reader.list_tools(t.endpoint, handshake_only=True)
+            second, _ = self._read_remote(t.endpoint, handshake_only=True)
         out = OtherRevision(beside_toolset=beside, protocol=second.protocol_version, toolset=None, tool_count=None,
                             status=second.status, read_at=self.clock())
         if second.status == "ok":
@@ -1579,9 +1636,10 @@ class Crawler:
                 Store.record_attempt(tx, p.target.id, run_id, p.observed_at)
                 tx.execute(
                     "INSERT INTO observations(target_id, run_id, observed_at, status, detail, pages, package_version, launch, "
-                    "registry_version) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "registry_version, access) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (p.target.id, run_id, p.observed_at, "internal-error", clean_text(why, 300), p.obs.pages,
-                     clean_text(p.obs.package_version or "", 64) or None, self._launch(p), _registry_version(p.target)),
+                     clean_text(p.obs.package_version or "", 64) or None, self._launch(p), _registry_version(p.target),
+                     dumps(p.access) if p.access else None),
                 )
                 tx.execute("UPDATE targets SET last_attempt=? WHERE id=?", (p.observed_at, p.target.id))
         except Exception:  # noqa: BLE001 - even the record of a failure must not end the crawl
@@ -1681,8 +1739,8 @@ class Crawler:
             tx.execute(
                 "INSERT INTO observations(target_id, run_id, observed_at, status, detail, subject, toolset, "
                 "tool_count, pages, protocol, server_name, server_version, extras, package_version, launch, registry_version, "
-                "instructions) "
-                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "instructions, access) "
+                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (t.id, run_id, p.observed_at, p.obs.status if not p.subject_error else "undigestible",
                  clean_text(excerpt(p.obs.detail, 1000) if not p.subject_error else p.subject_error.code, 1000),
                  subject.digest if subject else None, subject.tool_set_digest if subject else None,
@@ -1691,7 +1749,7 @@ class Crawler:
                  clean_text(p.obs.server_info.get("name") or "", 200) or None,
                  clean_text(p.obs.server_info.get("version") or "", 100) or None, extras_digest,
                  clean_text(p.obs.package_version or "", 64) or None, self._launch(p), _registry_version(t),
-                 instructions_digest),
+                 instructions_digest, dumps(p.access) if p.access else None),
             )
             update: dict[str, Any] = {
                 "last_attempt": p.observed_at,
@@ -1759,7 +1817,7 @@ class Crawler:
                         subject_ref=fallback.reference(),
                         server={"name": t.name, "registry": t.registry},
                         count=len(p.obs.tools or []), code=code, message=p.subject_error.detail,
-                        observed_at=p.observed_at, issued_at=issued_at,
+                        observed_at=p.observed_at, issued_at=issued_at, access=p.access,
                     ))
                     prior_id = state.get("chain_label")
                     if prior_id:
@@ -1769,6 +1827,7 @@ class Crawler:
                             prior_subject_ref=prior["credentialSubject"]["verifiedWork"],
                             prior_tool_digest=prior["credentialSubject"]["mcpTrustLabel"].get("toolSet", {}).get("digestSRI"),
                             unchanged_since=None, observed_at=p.observed_at, issued_at=issued_at, no_digest_code=code,
+                            access=p.access,
                             prior_no_digest_code=(self._no_digest_reason(tx, prior, prior["credentialSubject"]["verifiedWork"])
                                                   if not prior["credentialSubject"]["mcpTrustLabel"].get("toolSet", {}).get("digestSRI")
                                                   else None),
@@ -1807,7 +1866,7 @@ class Crawler:
                 if subject.entries is not None and subject.tool_set_digest:
                     Store.put_blob(tx, subject.tool_set_digest, "toolset", subject.entries)
                 obs_row = append(self.issuer.observation(subject, observed_at=p.observed_at, issued_at=issued_at,
-                                                         extras=label_extras))
+                                                         extras=label_extras, access=p.access))
             if scan is not None and (new_subject or state.get("scan_sets") != sets):
                 matches = scan["patternMatches"]
                 tx.execute(
@@ -1818,7 +1877,7 @@ class Crawler:
                 append(self.issuer.pattern_scan(
                     subject, observed_at=p.observed_at, issued_at=issued_at,
                     pattern_set_id=rulesets.pattern_set_id, pattern_set_digest=rulesets.pattern_set_digest,
-                    matches=matches,
+                    matches=matches, access=p.access,
                 ))
                 append(self.issuer.name_threat(
                     subject, observed_at=p.observed_at, issued_at=issued_at,
@@ -1852,9 +1911,16 @@ class Crawler:
                     update.update(classifier_model=model, classifier_flags=cls.get("flags", 0))
 
             prior_id = state.get("chain_label")
-            if prior_id and (new_subject or annotations_moved
+            # MTL/1.4: a signed-in read whose chain label names other access (the first signed-in reads of
+            # 1 January 2027 were labelled before labels said whose view they were) gets its continuity
+            # label now, so the log says whose view the set is at this read, not at the next interval.
+            # Open reads skip the lookup: an enrolment that was removed is named at the next interval.
+            prior = self._label_doc(tx, prior_id) if prior_id and p.access else None
+            access_moved = prior is not None and (
+                prior["credentialSubject"]["mcpTrustLabel"].get("access") or None) != label_access(p.access)
+            if prior_id and (new_subject or annotations_moved or access_moved
                              or self._continuity_due(state.get("last_continuity_at"), p.observed_at)):
-                prior = self._label_doc(tx, prior_id)
+                prior = prior or self._label_doc(tx, prior_id)
                 prior_detail = prior["credentialSubject"]["mcpTrustLabel"]
                 prior_tool_digest = prior_detail.get("toolSet", {}).get("digestSRI")
                 prior_ref = prior["credentialSubject"]["verifiedWork"]
@@ -1864,7 +1930,7 @@ class Crawler:
                     unchanged_since=None if new_subject else state.get("unchanged_since"),
                     observed_at=p.observed_at, issued_at=issued_at,
                     prior_no_digest_code=(self._no_digest_reason(tx, prior, prior_ref) if not prior_tool_digest else None),
-                    extras=label_extras,
+                    extras=label_extras, access=p.access,
                 )
                 row = append(cont)
                 update.update(chain_label=row["id"], last_continuity_at=p.observed_at)

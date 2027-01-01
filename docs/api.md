@@ -38,6 +38,8 @@ flowchart LR
 
 In the record, since 0.14.22 the original's rows of `timeline` and `changes` follow v2's, each carrying `log`, the origin of the log it comes from; v2's own rows stay as they were (a row without `log` is v2's) (at most 100 timeline rows and 20 changes), so the record holds the server's whole history; with `?at=` before v2's first read, the original's timeline around that moment is included the same way. `predecessor.included` says whether those rows are in (`false`: the original could not be read just then).
 
+**A server only the original log knew (0.14.36).** v2 lists what the registry lists since the switch, so a server that left the registry before 20 December 2026 is in none of its tables. Its record and its page (`/s/{id}`) are answered from the original log instead of 404: the whole record as the original holds it, with `log` (the original's origin) on the record itself and on every row of `timeline`, `changes`, `labels` and `extrasChanges`, `server.thisLog` and `server.badgeText` null and `predecessor.included` true. Labels and proofs are the original's: read them under the base of `predecessor.record` (`/log/api/v1/labels/{id}`). `?at=` gives the original's answer for that moment, marked the same way; `?event=` names one of the record's changes. The feed, `/check?sample=`, the badge, `/card`, `/cost`, `/fingerprints` and `?approval_relaxing` stay 404 for such a server. The answer is 503 with `Retry-After` when the original cannot be read just now, and 404 when neither log knows the id.
+
 In the server detail, `server.toolExtrasDigestScheme` is `legacy` (sorted-key JSON) or `rfc8785` according to how the bounded `toolExtras` body was encoded for `server.toolExtrasDigest`. It is `null` when there is no digest or the scheme cannot be verified from the stored body. If both schemes reproduce the digest, the API reports the one the log currently uses. The body records tools skipped by storage caps in `oversized` and `omitted`. Equal extras digests can therefore hide an annotation change and are insufficient to verify prior approval. MTL/1 labels and `/check` cover the contract digest.
 
 `extrasChanges` lists the last 20 moves of that body, newest first. `summary.tools` gives every annotation that moved as `[before, after]` (`null` = absent). `summary.escalations` names the tools that stopped saying `readOnlyHint: true` or started saying `destructiveHint: true`: a client that asks on those hints now asks more. `summary.relaxations` names the tools the server already listed that started saying `readOnlyHint: true` or `destructiveHint: false` (absent means not read-only and destructive): a client that skips the prompt on those hints stops asking about them, so these are the changes to alarm on. A tool that is new is in neither list. Hints are the server's word, not proof of what a call does. `relaxations` exists since HISTOR 0.12.0 (2026-11-23); older changes were given theirs from the stored bodies the same day. The `approval_relaxing=true` filter (docs/watch.md) is narrower: it shows only explicit flips, `readOnlyHint` from `false` to `true` and `destructiveHint` from `true` to `false`, so a hint that appears on a listed tool is in `relaxations` but not in the filter.
@@ -248,6 +250,12 @@ Content-Type: application/json
 }
 ```
 
+`observed.access` (`signedIn`, `account`, `method`) is present when the observed set was read with HISTOR's own
+account: the server wants a login, and HISTOR holds an enrolment of its own for it (`histor signin`, see
+[operations](operations.md#signed-in-reading)). `same` then means the set that server lists to that account; another
+account or plan may be shown more or fewer tools. The server record (`/api/v1/servers/<id>`) carries the same `access`,
+and the dataset's `servers.signedInAs` names the account.
+
 `match` is one of `same`, `different`, `previously-observed` (with `seenBefore`),
 `same-other-revision`, `not-observed`, `not-listed`, `no-digest`, `undigestible`.
 `same-other-revision`: the server answers MCP 2026-07-28 and the `initialize` handshake and lists
@@ -406,7 +414,7 @@ What it is and is not. It is what an unauthenticated read from HISTOR's address 
 %%{init: {"flowchart": {"wrappingWidth": 340}}}%%
 flowchart TD
   A["OpenSSF malicious-packages<br/>npm and PyPI records"] --> J["every hour: reduced to names,<br/>versions and identifiers"]
-  B["OpenSourceMalware.com<br/>reports, through Vulnesis"] --> J
+  B["Datadog's dataset<br/>what OpenSSF does not have"] --> J
   J --> G["one gzip file, signed with the log's key"]
   G --> W["WARDEN 0.45.0 and later,<br/>at most every 6 hours"]
   G --> Y["your own script"]
@@ -420,8 +428,8 @@ gunzip -c warden-malware-list.gz | awk -F'\t' '$1 == "pypi" && $2 == "zotero-mcp
 ```
 
 - The first line is a JSON header: the date, the number of packages, the commit and date of each source, and the size and SHA-256 of everything after that line. The Ed25519 signature covers the header in RFC 8785 form; the key is at `/api/v1/issuer`. `warden-malware-list.json` beside the file is the header alone.
-- Every other line is tab-separated: ecosystem, package, source (`ossf` or `osm`), versions, version ranges, identifiers. `*` means every version, `-` an empty field.
-- HISTOR adds no judgement of its own. The signature says what the two sources held at the commits in the header. WARDEN blocks an `ossf` match and only reports an `osm` one.
+- Every other line is tab-separated: ecosystem, package, source (`ossf` or `datadog`), versions, version ranges, identifiers. `*` means every version, `-` an empty field.
+- HISTOR adds no judgement of its own. The signature says what the two sources held at the commits in the header. WARDEN blocks an `ossf` match and only reports a `datadog` one (WARDEN 0.45 skips those lines).
 - A package that is not listed is not thereby safe.
 
 Page, format and limits: <https://histor.modelmarket.dev/datasets/malware/>.

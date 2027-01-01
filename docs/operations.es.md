@@ -208,6 +208,14 @@ de incompletitud se suman (`dns-unrecorded` y `foreign-run-traffic` a la vez); u
 así que «el observador no pudo dar cuenta de toda la ejecución» nunca se lee como «limpia». Lo sugirió un lector del
 estudio de 12 915 servidores; observador `gvisor-trace/8`.
 
+**Un valor de relleno en una definición de herramienta.** Un servidor puede escribir el valor de relleno que recibió
+en sus propias definiciones: una herramienta con el nombre de la clave, un valor por defecto en la descripción de un
+parámetro. El valor lleva la etiqueta de la ejecución, así que la misma versión mostraría otra lista de herramientas
+en cada lectura (dos de los trece cambios dentro de una misma versión del 31 de diciembre de 2026). En el informe,
+las definiciones (`tools`, `instructions`, `serverInfo` y los nombres de herramienta en los resultados de las
+llamadas) muestran la palabra `placeholder` en lugar de la etiqueta (`histor-envkey-placeholder`); en la red y en los
+registros de la trampa el valor conserva su etiqueta.
+
 **Qué versiones.** Una versión publicada en npm o PyPI no puede cambiar, así que cada versión se observa una vez. Cada rastreo pregunta a los registros por la última versión (es barato) y ejecuta el sandbox solo para las versiones que no ha visto, como mucho `HISTOR_SANDBOX_MAX_PER_CRAWL` (300): primero las versiones nuevas de paquetes ya observados —ahí es donde una descripción de herramienta cambiada llega a todos los que ejecutan el paquete sin fijar versión—, después los paquetes nunca observados. Un fallo del propio sandbox se registra como error interno de HISTOR y no emite ninguna etiqueta sobre el paquete.
 
 **La misma versión otra vez.** Lo que instala una versión puede cambiar: cada instalación resuelve de nuevo sus bibliotecas del SDK y de esquemas, y en el estudio de dependencias del 30 de diciembre de 2026 la misma versión sirvió otra lista de herramientas en 38 de 150 paquetes cuando estas se movieron. Con `HISTOR_PACKAGE_REPEAT_DAYS` y `HISTOR_PACKAGE_REPEAT_PER_CRAWL` mayores que 0, un rastreo instala de nuevo como mucho ese número de paquetes cuya última ejecución correcta tiene más de esos días, empezando por los más antiguos, después de todo lo demás pendiente y antes de los paquetes nunca observados. Ambos valen 0 por defecto. Una lista que cambió se registra como un cambio entre una versión y ella misma, con las bibliotecas que se movieron. Un paquete que ya no arranca con las bibliotecas de hoy pasa a ser un fallo, igual que para quien lo instale hoy.

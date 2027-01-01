@@ -362,7 +362,7 @@ def week_feed(base: str, weeks: list[tuple[str, dict[str, Any]]]) -> str:
 # ── MCP server statistics ────────────────────────────────────────────────────────────────────────
 
 LARGE_HOST = 1000            # a host with more endpoints than this serves one shared catalogue, not that many servers
-WANTS_CREDENTIALS = ("http-401", "http-402", "http-403", "payment-required")
+WANTS_CREDENTIALS = ("http-401", "http-402", "http-403", "payment-required", "signin-expired")
 CLOSED_TO_CRAWLERS = ("robots-disallowed", "robots-unreachable")
 OUTCOMES = ("answered", "wantsCredentials", "closedToCrawlers", "failed", "notTried")
 

@@ -22,7 +22,7 @@ SCHEMAS = {
         "lastListed delisted skipReason lastAttempt lastStatus lastDetail lastObserved toolCount "
         "toolSetDigest subjectDigest firstPinned unchangedSince attempts observations changes "
         "blockMatches adviseMatches recordMatches classifierModel classifierFlags packageVersion "
-        "toolExtrasDigest chainLabel page",
+        "toolExtrasDigest signedInAs chainLabel page",
         integers="toolCount attempts observations changes blockMatches adviseMatches recordMatches classifierFlags",
         booleans="delisted",
     ),

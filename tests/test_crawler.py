@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import json
 
+import pytest
 from awr import canonicalize, verify_document
 
 from histor import merkle
@@ -325,6 +326,60 @@ def test_a_delisted_server_is_marked_after_a_successful_harvest(world):
     clock.advance(days=1)
     s.crawler.run()
     assert s.store.all_targets()[0]["delisted"] == 1
+
+
+def _late_receiver(monkeypatch, s, answers_after):
+    """The off-host WAL receiver is behind for the first *answers_after* questions. Returns the questions and waits."""
+    from histor import crawler
+    from histor.logbook import WalDurabilityError
+
+    asked, slept = [], []
+
+    def durable(tx, slot):
+        asked.append((slot, s.store.latest_sth()))
+        if len(asked) <= answers_after:
+            raise WalDurabilityError(f"off-host WAL receiver {slot} has not flushed through 0/1")
+
+    monkeypatch.setattr("histor.logbook.require_durable_wal", durable)
+    monkeypatch.setattr(crawler.time, "sleep", slept.append)
+    s.logbook.wal_durable_slot = "slot"
+    return asked, slept
+
+
+def test_a_finished_crawl_waits_for_a_late_wal_receiver(world, monkeypatch):
+    from histor import crawler
+
+    s, mcp = world["services"], world["mcp"]
+    mcp.tools["/a"] = [tool("t", "a tool")]
+    world["targets"].append(make_target("io.example/a", "/a"))
+    asked, slept = _late_receiver(monkeypatch, s, 3)
+    stats = s.crawler.run()
+    assert "error" not in stats and stats["attempted"] == 1
+    assert slept.count(crawler.CRAWL_HEAD_RETRY_S) == 3
+    head = s.store.latest_sth()
+    assert head["treeSize"] == stats["tree_size"] > 0 and verify_signed(head, s.key.did, STH_TYPE)
+    # Nothing was public while the receiver was behind, nor at the question that it answered.
+    assert all(seen is None for _slot, seen in asked[:4])
+
+
+def test_a_receiver_that_stays_away_still_fails_the_crawl_and_publishes_nothing(world, monkeypatch):
+    from histor import crawler
+    from histor.logbook import WalDurabilityError
+
+    s, mcp = world["services"], world["mcp"]
+    mcp.tools["/a"] = [tool("t", "a tool")]
+    world["targets"].append(make_target("io.example/a", "/a"))
+    asked, _slept = _late_receiver(monkeypatch, s, 10**9)
+    monkeypatch.setattr(crawler, "CRAWL_HEAD_GIVE_UP_S", 0.0)
+    with pytest.raises(WalDurabilityError):
+        s.crawler.run()
+    assert asked and s.store.latest_sth() is None
+    with s.store.db.transaction() as tx:
+        row = tx.one("SELECT finished_at, stats FROM runs WHERE kind='crawl' ORDER BY id DESC LIMIT 1")
+    assert row["finished_at"] and "WalDurabilityError" in row["stats"]
+    # The entries were kept: the next run with the receiver back signs them without reading anything again.
+    monkeypatch.setattr("histor.logbook.require_durable_wal", lambda tx, slot: None)
+    assert s.logbook.publish_sth()["treeSize"] > 0
 
 
 def test_signed_heads_inclusion_and_consistency_all_verify(world):

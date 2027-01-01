@@ -41,6 +41,12 @@ def main(argv: list[str] | None = None) -> int:
 
         return tool_cost(args[1:])
 
+    if command == "signin":
+        # Run by the owner of HISTOR's accounts, on a machine with a browser: no settings, no database, no keys.
+        from histor.signin import main as signin
+
+        return signin(args[1:])
+
     if command == "declare":
         # Runs where a publisher runs mcp-publisher: no settings, no database, no keys.
         from histor.declare_cli import main as declare

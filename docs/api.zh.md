@@ -37,6 +37,8 @@ flowchart LR
 
 在详情中，自 0.14.22 起，原日志的 `timeline` 和 `changes` 行排在 v2 的行之后，并带有 `log`（其所属日志的 origin）；v2 自身的行保持不变（没有 `log` 的行属于 v2）（时间线最多 100 行，变更最多 20 条），因此详情包含服务器的完整历史；使用早于 v2 首次读取的 `?at=` 时，也会以同样方式包含原日志在该时刻前后的时间线。`predecessor.included` 表示这些行是否已包含（`false`：当时无法读取原日志）。
 
+**只有原日志记录过的服务器（0.14.36）。** v2 只收录切换之后注册表列出的服务器，因此在 2026 年 12 月 20 日之前已从注册表移除的服务器不在它的任何表中。此类服务器的详情和页面（`/s/{id}`）改由原日志提供，而不再返回 404：返回原日志保存的完整详情，详情本身以及 `timeline`、`changes`、`labels` 和 `extrasChanges` 的每一行都带有 `log`（原日志的 origin），`server.thisLog` 和 `server.badgeText` 为 null，`predecessor.included` 为 true。标签和证明属于原日志：请在 `predecessor.record` 的基础地址下读取（`/log/api/v1/labels/{id}`）。`?at=` 返回原日志对该时刻的回答，标记方式相同；`?event=` 指定详情中的某一条变更。对此类服务器，订阅源、`/check?sample=`、徽章、`/card`、`/cost`、`/fingerprints` 和 `?approval_relaxing` 仍返回 404。原日志暂时无法读取时返回 503 并带 `Retry-After`；两个日志都不认识该 id 时返回 404。
+
 服务器详情中的 `server.toolExtrasDigestScheme` 取值为 `legacy`（按键排序的 JSON）或 `rfc8785`，表示计算 `server.toolExtrasDigest` 时采用的编码方式。两种方案都使用受存储限制的 `toolExtras`。没有摘要，或无法根据已保存的数据验证编码方式时，该字段为 `null`。如果两种方案都能重现该摘要，API 会返回日志当前使用的方案。`oversized` 和 `omitted` 列出因大小限制而跳过的工具。因此，相同的 `extras` 摘要可能掩盖注解变更，无法据此验证先前的批准。MTL/1 标签和 `/check` 覆盖的是合约摘要。
 
 `extrasChanges` 列出该主体最近 20 次变化，最新的在前。`summary.tools` 以 `[之前, 之后]` 给出每个变化的注解（`null` 表示不存在）。`summary.escalations` 列出不再声明 `readOnlyHint: true` 或开始声明 `destructiveHint: true` 的工具：按这些提示询问的客户端现在会询问得更多。`summary.relaxations` 列出服务器此前已列出、现在开始声明 `readOnlyHint: true` 或 `destructiveHint: false` 的工具（缺省即视为非只读且具破坏性）：按这些提示跳过确认的客户端将不再询问，因此这些才是需要告警的变化。新工具不会出现在任何一个列表中。提示只是服务器的说法，不能证明调用实际做什么。`relaxations` 自 HISTOR 0.12.0（2026-11-23）起提供；更早的变化已于同日根据保存的主体补上。`approval_relaxing=true` 过滤器（docs/watch.md）范围更窄：只显示显式翻转，即 `readOnlyHint` 从 `false` 变为 `true`、`destructiveHint` 从 `true` 变为 `false`；已列出工具上新出现的提示会出现在 `relaxations` 中，但不在过滤器中。
@@ -211,7 +213,7 @@ npx -y @aimarket/warden declare --when "runner 1.4, macOS" --out mcp-tool-sets.j
 %%{init: {"flowchart": {"wrappingWidth": 340}}}%%
 flowchart TD
   A["OpenSSF malicious-packages<br/>npm 和 PyPI 记录"] --> J["每小时：只保留名称、<br/>版本和编号"]
-  B["OpenSourceMalware.com<br/>报告，经由 Vulnesis"] --> J
+  B["Datadog 数据集<br/>OpenSSF 没有的部分"] --> J
   J --> G["一个 gzip 文件，用日志密钥签名"]
   G --> W["WARDEN 0.45.0 及以后版本，<br/>最多每 6 小时一次"]
   G --> Y["你自己的脚本"]
@@ -225,8 +227,8 @@ gunzip -c warden-malware-list.gz | awk -F'\t' '$1 == "pypi" && $2 == "zotero-mcp
 ```
 
 - 第一行是 JSON 文件头：日期、包的数量、每个来源的提交和日期，以及该行之后全部内容的大小和 SHA-256。Ed25519 签名覆盖 RFC 8785 形式的文件头；密钥在 `/api/v1/issuer`。同目录的 `warden-malware-list.json` 只包含文件头。
-- 其余各行以制表符分隔：生态系统、包名、来源（`ossf` 或 `osm`）、版本、版本范围、编号。`*` 表示所有版本，`-` 表示空字段。
-- HISTOR 不添加自己的判断。签名只说明两个来源在文件头所列提交时的内容。WARDEN 拦截 `ossf` 匹配，对 `osm` 匹配只作提示。
+- 其余各行以制表符分隔：生态系统、包名、来源（`ossf` 或 `datadog`）、版本、版本范围、编号。`*` 表示所有版本，`-` 表示空字段。
+- HISTOR 不添加自己的判断。签名只说明两个来源在文件头所列提交时的内容。WARDEN 拦截 `ossf` 匹配，对 `datadog` 匹配只作提示（WARDEN 0.45 会跳过这些行）。
 - 不在列表中的包并不因此就是安全的。
 
 页面、格式与局限：<https://histor.modelmarket.dev/datasets/malware/>。

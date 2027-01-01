@@ -46,7 +46,7 @@ def test_an_observation_carries_the_extras_digest_and_still_verifies(issuer):
     doc = issuer.observation(subject(tools), observed_at=TS, issued_at=TS, extras=extras_of(tools))
     assert verify_document(doc)["valid"]
     body = doc["credentialSubject"]["mcpTrustLabel"]
-    assert body["profileRevision"] == PROFILE_REVISION == "1.3.0"
+    assert body["profileRevision"] == PROFILE_REVISION == "1.4.0"
     assert body["toolSet"]["extras"] == {"profile": EXTRAS_PROFILE, "digestSRI": extras_of(tools)}
     assert {"kind": "mcp-tool-extras", "profile": EXTRAS_PROFILE, "digestSRI": extras_of(tools)} in doc[
         "credentialSubject"]["evidence"]

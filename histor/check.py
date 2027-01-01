@@ -334,6 +334,11 @@ class Checker:
                         ("log", "predecessor" if from_predecessor else None),
                     ) if v is not None
                 }
+                # Read with HISTOR's own sign-in (histor.signin): "same" then means the set that server lists to
+                # HISTOR's account. Another account may be shown more or fewer tools.
+                access = self.store.signed_in_reads().get(target["id"]) if not from_predecessor and not pinned else None
+                if access:
+                    result["observed"]["access"] = access
             # What the endpoint listed after ``initialize``, when that is another set than the log's.
             handshake_reading = self.store.revision_reading(target["id"])
             other_revision = handshake_reading if other_revision_public(handshake_reading) else None

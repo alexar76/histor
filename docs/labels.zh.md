@@ -116,6 +116,14 @@ python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python
 脚本，以及一个完整示例：某工具的描述写明会写入磁盘，但其 `readOnlyHint` 从 false 变成了 true：
 [amep-worked-example-2026-12-04](https://github.com/alexar76/aicom/tree/main/artifacts/amep-worked-example-2026-12-04)（aicom 单体仓库）。
 
+## 以谁的视角：登录后读取的服务器（自 2027 年 1 月 1 日起）
+
+有些服务器只在登录后才列出工具，列出的内容可能取决于账户、套餐和权限。HISTOR 用为此专门创建、不含任何数据的自有账户读取其中约四十个。
+自配置文件修订版 1.4 起，对这类读取所签发的标签会在签名之内说明这一点：`mcpTrustLabel.access`（`signedIn`、`account`、`method`），
+`scope` 另外写明该工具集是向 HISTOR 已登录账户公布的那一组，其他账户或套餐看到的工具可能更多或更少。若连续性标签的前一标签是以不同的访问方式读取的，
+它会把前者的访问信息记为 `priorAccess`，其 scope 会说明差异可能只是视角不同。在 1.4 标签上，没有 `access` 表示读取时未使用凭据；
+1.4 之前的标签对此不作任何说明。2027 年 1 月 1 日首批登录读取按 1.3 签发，因此这些服务器会在下一次读取时各得到一个注明账户的连续性标签。
+
 ## 已知局限，写在每个标签之内
 
 每个标签的 `scope` 语句都在签名范围之内，因此任何页面模板都无法将其弱化：

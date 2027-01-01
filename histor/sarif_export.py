@@ -154,8 +154,14 @@ def to_sarif(doc: dict[str, Any], registry: str, name: str, artifact: dict[str, 
                 "text": f"{phase}: the trace is incomplete ({', '.join(part.get('incompleteReasons') or []) or 'no reason given'}); "
                         f"an absence of findings in this phase is not evidence of absence"}})
         found = []
-        if part.get("decoyTransmitted"):
-            found.append(("HISTOR_DECOY_TRANSMITTED", "a planted decoy credential was transmitted"))
+        if part.get("decoysSent"):
+            found.append(("HISTOR_DECOY_TRANSMITTED", f"the planted secret from {', '.join(map(str, part['decoysSent']))} was transmitted"))
+        elif part.get("decoyTransmitted"):
+            # Recorded before 2026-12-31: the trap took the sandbox's own tool argument, turned into an
+            # address or an id by the server, for a planted secret. It names no secret, so it proves none.
+            notifications.append({"level": "note", "message": {
+                "text": f"{phase}: an earlier trap marked a request as carrying a planted secret without naming one; "
+                        f"that mark also matched HISTOR's own tool argument and is not evidence"}})
         if part.get("envKeySent") or part.get("envKeyDestinations"):
             found.append(("HISTOR_ENV_KEY_SENT", f"destinations {part.get('envKeyDestinations') or []}"))
         if part.get("unexpectedRecipients"):

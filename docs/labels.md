@@ -128,6 +128,18 @@ python3 pair_in_label.py --digest-lib mcp-tool-set-digest/implementations/python
 The script, and a worked example with a tool whose `readOnlyHint` went false → true while its description says it
 writes: [amep-worked-example-2026-12-04](https://github.com/alexar76/aicom/tree/main/artifacts/amep-worked-example-2026-12-04) (aicom monorepo).
 
+## Whose view: servers read signed in (since 1 January 2027)
+
+Some servers list their tools only after a login, and what they list can depend on the account, its plan and its
+permissions. HISTOR reads about forty of them with accounts of its own, made for this and holding no data. Since
+profile revision 1.4 a label over such a read says so inside the signature: `mcpTrustLabel.access`
+(`signedIn`, `account`, `method`), and `scope` adds that the set is the one advertised to HISTOR's signed-in account and
+that another account or plan may be shown more or fewer tools. A continuity label whose prior label was read with
+other access carries the prior's as `priorAccess`, and its scope says a difference may be one of view. On a 1.4 label
+the absence of `access` means the set was read without credentials; a label from before 1.4 says nothing either way.
+The first signed-in reads of 1 January 2027 were labelled under 1.3, so each of those servers gets a continuity label
+naming the account at its next read.
+
 ## Known limits, stated inside every label
 
 Each label's `scope` sentence is inside the signature, so no page template can soften it:
