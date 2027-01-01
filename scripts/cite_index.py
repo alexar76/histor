@@ -130,13 +130,18 @@ def get_json(url: str):
 def zenodo_snapshots(datasets: Path) -> dict[str, str]:
     path = datasets / "zenodo.json"
     listed = json.loads(path.read_text()) if path.exists() else {}
+    bib = datasets / "cite" / "CITATIONS.bib"
+    published = bib.read_text() if bib.exists() else ""
     out = {}
     for date, doi in sorted(listed.items()):
         record = doi.rsplit(".", 1)[-1]
         try:
             meta = get_json(f"https://zenodo.org/api/records/{record}")
-        except Exception as exc:  # noqa: BLE001 - an unreachable record is left out, not guessed
-            print(f"zenodo {date} {doi}: not verified ({exc})", file=sys.stderr)
+        except Exception as exc:  # noqa: BLE001 - an unreachable record is not guessed
+            # A DOI does not go away: one that an earlier run checked and published stays while Zenodo is down.
+            if f"doi = {{{doi}}}" in published:
+                out[date] = doi
+            print(f"zenodo {date} {doi}: not reachable ({exc}), {'kept' if date in out else 'left out'}", file=sys.stderr)
             continue
         md = meta.get("metadata") or {}
         # The first record (2026-10-20) carries no version field: its title and publication date name the snapshot.
@@ -193,6 +198,7 @@ def page(rows: list[tuple[str, str, str, str]], n_zenodo: int, n_hf: int) -> str
 <p><a class="download" href="CITATIONS.bib" download>Download BibTeX</a></p>
 <table><thead><tr><th>Snapshot</th><th>BibTeX key</th><th>Permanent source</th></tr></thead><tbody>{body}</tbody></table>
 <p>{n_zenodo} snapshot{"" if n_zenodo == 1 else "s"} {"is" if n_zenodo == 1 else "are"} archived on Zenodo with a DOI; {n_hf} more link to fixed Hugging Face revisions. To reference the series as a whole, use the <a href="https://doi.org/{SERIES_DOI}">dataset DOI</a>.</p>
+<p>To cite a count and not the data, use <a href="/datasets/monthly/">HISTOR Monthly</a>: how many MCP servers changed their tool list in a month.</p>
 {works_html()}
 <footer><a href="https://huggingface.co/datasets/{HF_REPO}">The dataset on Hugging Face</a> · <a href="https://github.com/alexar76/histor">HISTOR source code</a></footer></main></body></html>
 """

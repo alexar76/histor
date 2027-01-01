@@ -70,7 +70,9 @@ Source, issues and releases: [github.com/alexar76/histor](https://github.com/ale
 **Capabilities:** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` · `histor.changes_by_date@v1` ·
 **Port:** `9490`
 
-[Compare recorded tools between dates without a saved digest.](docs/changes-by-date.md) `histor_changes_by_date` · `POST /api/v1/changes-by-date`
+[Compare recorded tools between dates or find changed schema paths for one tool.](docs/changes-by-date.md) `histor_changes_by_date` · `POST /api/v1/changes-by-date`
+
+0.14.42 · [Find a specific argument change by operation and direction of a type change.](docs/changes-by-date.md#find-a-change-to-an-input-argument) `argument` · `operation` · `fromType` · `toType`
 
 **[Research & Adoption](https://histor.modelmarket.dev/datasets/research/)**
 
@@ -177,7 +179,7 @@ Python 3.11 or newer. `histor audit` is the first command to run: it checks the 
 stranger should, without trusting HISTOR ([docs/log.md](docs/log.md)).
 
 In an MCP client (Claude Code, Cursor, …): `{ "mcpServers": { "histor": { "command": "uvx", "args": ["aimarket-histor"] } } }` —
-the client queries the public log without crawling or local storage. The date tool requires both the client and log to support 0.14.40. `aimarket-histor --local`
+the client queries the public log without crawling or local storage. Date ranges require 0.14.40 or later. Exact `tool` and `field` filters require 0.14.41 on the client and log. The [remote MCP Security profile](https://modelmarket.dev/tools/mcp#security) needs no local install. `aimarket-histor --local`
 (or `histor mcp`) serves your own log from `HISTOR_DATA_DIR` instead. Listed in the official MCP registry as
 `io.github.alexar76/histor`.
 

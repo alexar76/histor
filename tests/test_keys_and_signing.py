@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 
 import pytest
@@ -15,6 +16,34 @@ def test_the_issuer_key_is_created_once_and_reloaded(tmp_path):
     first = issuer_key(path).did
     assert oct(path.stat().st_mode & 0o777) == "0o600"
     assert issuer_key(path).did == first
+
+
+@pytest.mark.parametrize("role", ["issuer", "provider", "pq"])
+def test_mode_correction_only_when_needed(tmp_path, monkeypatch, role):
+    if role == "pq" and not _PQ_LIB:
+        pytest.skip("optional PQ signature library")
+
+    def read():
+        if role == "issuer":
+            return issuer_key(tmp_path / "issuer").did
+        signer = ProviderSigner(tmp_path / "provider", pqc=role == "pq")
+        return signer.public_key_b64, signer.pq_public_key_b64
+
+    def read_only(fd, mode):
+        raise OSError(errno.EROFS, "read-only mount")
+
+    identity = read()
+    path = tmp_path / ("provider_mldsa" if role == "pq" else role)
+    assert path.stat().st_mode & 0o7777 == 0o600
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fchmod", read_only)
+        assert read() == identity
+        path.chmod(0o640)
+        with pytest.raises(OSError) as exc:
+            read()
+        assert exc.value.errno == errno.EROFS
+    assert read() == identity
+    assert path.stat().st_mode & 0o7777 == 0o600
 
 
 def test_a_corrupted_or_linked_issuer_key_is_refused(tmp_path):

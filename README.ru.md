@@ -67,6 +67,8 @@ curl -sS "https://histor.modelmarket.dev/api/v1/check?endpoint=https://mcp.deepw
 
 [Сравните инструменты за период без заранее сохранённого хеша.](docs/changes-by-date.md) `histor_changes_by_date` · `POST /api/v1/changes-by-date`
 
+0.14.42 · [Поиск по входному аргументу, операции и направлению изменения типа.](docs/changes-by-date.md#find-a-change-to-an-input-argument) `argument` · `operation` · `fromType` · `toType`
+
 **[Исследования и интеграции](https://histor.modelmarket.dev/datasets/research/ru.html)**
 
 - В препринте [ToolVisor](https://arxiv.org/abs/2612.17637) исследователи из **Microsoft** цитируют данные HISTOR

@@ -257,6 +257,7 @@ capacités gratuites :
 | `histor.check@v1` | le corps de `/check` | la réponse `/check` signée |
 | `histor.server@v1` | `{"endpoint": …}` ou `{"name": …}` | jusqu’à 10 points de terminaison correspondants |
 | `histor.changes_by_date@v1` | `{"endpoint":"https://dietitians.fyi/mcp","since":"2026-12-01","until":"2026-12-22"}` | [Changements, retours en arrière et lacunes](changes-by-date.md) · `POST /api/v1/changes-by-date` |
+| `histor.changes_by_date@v1` · 0.14.42 | `{"endpoint":"https://api.xdata.kr/mcp","since":"2026-12-05","until":"2026-12-09","tool":"naver_searchad__adgroups__update","argument":"fields","operation":"type-changed","fromType":"string","toType":"array"}` | [Rechercher un argument par modification et par changement de type.](changes-by-date.md#find-a-change-to-an-input-argument) |
 | `histor.changes@v1` | `{"limit": 1–100}` | les changements les plus récents |
 
 Chaque réponse porte un reçu d’interopérabilité qu’un Hub vérifie avec la clé publiée dans

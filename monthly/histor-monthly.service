@@ -1,0 +1,14 @@
+[Unit]
+Description=Count the month's issue of HISTOR Monthly (publishes nothing)
+After=docker.service
+Wants=network-online.target
+StartLimitIntervalSec=21600
+StartLimitBurst=4
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/histor-monthly
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1800
+Restart=on-failure
+RestartSec=30min

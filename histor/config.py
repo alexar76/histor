@@ -167,6 +167,7 @@ class Settings:
     # HISTOR_PREDECESSOR_BASE: where the predecessor log's records stay readable (e.g. https://histor.modelmarket.dev/log).
     # With it and the predecessor leaf in the log, a server's record points to its earlier history there.
     predecessor_base: str = ""
+    archive_database_url: str = field(default="", repr=False)
     head_witness_url: str = ""
     head_witness_vkey: str = ""
     wal_durable_slot: str = ""
@@ -379,6 +380,7 @@ def load_settings() -> Settings:
         delivery_links=_truthy("HISTOR_DELIVERY_LINKS", "1"),
         vet402_api_key=os.environ.get("HISTOR_VET402_API_KEY", "").strip(),
         predecessor_base=os.environ.get("HISTOR_PREDECESSOR_BASE", "").strip().rstrip("/"),
+        archive_database_url=os.environ.get("HISTOR_ARCHIVE_DATABASE_URL", "").strip(),
         head_witness_url=os.environ.get("HISTOR_HEAD_WITNESS_URL", "").strip(),
         head_witness_vkey=os.environ.get("HISTOR_HEAD_WITNESS_VKEY", "").strip(),
         wal_durable_slot=os.environ.get("HISTOR_WAL_DURABLE_SLOT", "").strip(),

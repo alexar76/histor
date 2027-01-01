@@ -67,6 +67,8 @@ Code, tickets et versions : [github.com/alexar76/histor](https://github.com/alex
 
 [Comparez les outils entre deux dates sans empreinte préalable.](docs/changes-by-date.md) `histor_changes_by_date` · `POST /api/v1/changes-by-date`
 
+0.14.42 · [Rechercher un argument par modification et par changement de type.](docs/changes-by-date.md#find-a-change-to-an-input-argument) `argument` · `operation` · `fromType` · `toType`
+
 **[Recherche et intégrations](https://histor.modelmarket.dev/datasets/research/fr.html)**
 
 - Dans [ToolVisor](https://arxiv.org/abs/2612.17637), des chercheurs de **Microsoft** citent les mesures de HISTOR

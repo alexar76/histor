@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.14.42 — unreleased
+
+[Find a specific argument change](docs/changes-by-date.md#find-a-change-to-an-input-argument)
+by name, operation and direction of a type change. HISTOR checks full tool sets against the
+recorded digests. Missing data stays visible. History queries can page through older evidence
+and read a frozen predecessor with an optional read-only PostgreSQL connection. Related
+addresses and computed differences across logs are separate from recorded changes.
+Malformed protocol responses now have bounded diagnostics without automatic downgrade.
+
+## 0.14.41 — unreleased
+
+[Find edits to a single tool](docs/changes-by-date.md#find-the-edit-to-one-tool) with
+`tool` and optional `field` on all date interfaces. Schema changes include paths,
+operations and selected structural values. The filter runs before the overview
+limit. Missing details leave a negative result inconclusive.
+
+An issuer or provider key already at mode `0600` can be loaded on a read-only
+volume. Broader permissions still require a successful correction before use.
+
 ## 0.14.40 — unreleased
 
 [Tool history by UTC date](docs/changes-by-date.md) is available through

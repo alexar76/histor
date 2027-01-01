@@ -46,7 +46,32 @@ class PredecessorReader:
         failed. Raises nothing."""
         if not self.base:
             return None
-        key = (target_id, at or "")
+        url = f"{self.base}/api/v1/servers/{quote(target_id, safe='')}" + (f"?at={quote(at, safe='')}" if at else "")
+        return self._cached((target_id, at or ""), url)
+
+    def changes_before(self, target_id: str, cursor: int, *, public_base: str) -> list[dict] | None:
+        """Continue a frozen cursor. On the shared deployment nginx routes 1–6 digit cursors to v1."""
+        if not self.base or type(cursor) is not int or cursor < 1:
+            return None
+        base = self.base
+        if base == public_base.rstrip("/") + "/log":
+            if cursor >= 1_000_000:
+                return None
+            base = public_base.rstrip("/")
+        url = f"{base}/api/v1/changes?watch={quote(target_id, safe='')}&before={cursor}&limit=20"
+        page = self._cached((target_id, f"before={cursor}"), url)
+        rows = (page or {}).get("changes")
+        if not isinstance(rows, list) or len(rows) > 20:
+            return None
+        for row in rows:
+            if (not isinstance(row, dict) or type(row.get("id")) is not int or not 0 < row["id"] < cursor
+                    or row.get("target_id") != target_id or not isinstance(row.get("observed_at"), str)
+                    or not {"from_toolset", "to_toolset"} <= row.keys()):
+                return None
+            cursor = row["id"]
+        return rows
+
+    def _cached(self, key: tuple[str, str], url: str) -> dict | None:
         with self._lock:
             hit = self._cache.get(key, _MISSING)
             if hit is not _MISSING:
@@ -55,7 +80,6 @@ class PredecessorReader:
                 return None
         if hit is not _MISSING:
             return None if hit is None else json.loads(zlib.decompress(hit))
-        url = f"{self.base}/api/v1/servers/{quote(target_id, safe='')}" + (f"?at={quote(at, safe='')}" if at else "")
         try:
             body = self._fetch(url)
         except Exception:  # noqa: BLE001 - any failure means "serve without it", never an error page
@@ -79,12 +103,18 @@ def _http_fetch(url: str) -> Any:
 
     from histor.mcpclient import USER_AGENT
 
-    r = httpx.get(url, timeout=TIMEOUT_S, headers={"accept": "application/json", "user-agent": USER_AGENT},
-                  follow_redirects=False)
-    if r.status_code == 404:
-        return None  # the predecessor never listed this server: a final answer, kept like any other
-    r.raise_for_status()
-    return r.json()
+    deadline = time.monotonic() + TIMEOUT_S
+    with httpx.stream("GET", url, timeout=TIMEOUT_S, headers={"accept": "application/json", "user-agent": USER_AGENT},
+                      follow_redirects=False) as response:
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        data = bytearray()
+        for chunk in response.iter_bytes(65536):
+            if time.monotonic() > deadline or len(data) + len(chunk) > 8 * 1024 * 1024:
+                raise ValueError("archive response exceeded budget")
+            data.extend(chunk)
+        return json.loads(data)
 
 
 def marked(rows: list[Any], log: str | None) -> list[dict[str, Any]]:

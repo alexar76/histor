@@ -31,7 +31,10 @@ def load_or_create_seed(path: Path, *, create: bool = True) -> bytes:
             raise RuntimeError(f"issuer key {path} must be a regular file, not a link")
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         with os.fdopen(fd, "rb") as handle:
-            os.fchmod(handle.fileno(), 0o600)
+            # A read-only replica can use an already private file. Still fail
+            # closed if a mode correction is required but cannot be made.
+            if stat.S_IMODE(os.fstat(handle.fileno()).st_mode) != 0o600:
+                os.fchmod(handle.fileno(), 0o600)
             seed = handle.read(33)
         if len(seed) != 32:
             raise RuntimeError(f"issuer key {path} is corrupted; expected 32 bytes")

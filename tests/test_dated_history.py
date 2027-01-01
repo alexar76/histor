@@ -129,3 +129,75 @@ def test_prior_log_is_linked_and_never_uses_a_later_date(history):
     assert result["after"]["observedAt"] == "2026-08-31T12:00:00Z"
     assert result["before"]["observedAt"] == "2026-08-29T22:00:00Z"
     assert [r["count"] for r in result["toolCounts"]] == [1, 2]
+
+
+def test_tool_paths_before_limits_and_signed_receipt(history):
+    client, store, _ = history
+    patches = [{"path": '$."anyOf"[0]."required"[0]', "old": '"number"', "new": '"company_number"'},
+               {"path": '$."properties"."company_number"."description"', "new": '"do-not-export"'},
+               {"path": '$."properties"."number"."type"', "old": '"string"'}]
+    moved = [{"tool": f"other{i}", "fields": {"description": [["+", "x" * 3900]]}} for i in range(22)]
+    moved.append({"tool": "company_lookup", "fields": {"description": [], "inputSchema": patches}})
+    with store.db.transaction() as tx:
+        tx.execute("UPDATE changes SET summary=? WHERE id=1", (json.dumps({"modified": moved, "detail": "full"}),))
+    assert client.post(PATH, json=QUERY).json()["changes"][0]["truncated"]
+    query = {**QUERY, "tool": "company_lookup", "field": "inputSchema"}
+    result = client.post(PATH, json=query).json()
+    assert result["verdict"] == "changed" and not result["truncated"]
+    assert result["filter"] == {"tool": "company_lookup", "field": "inputSchema"}
+    event, = result["changes"]
+    mod, = event["modified"]
+    assert mod["fields"] == ["inputSchema"] and "do-not-export" not in str(result)
+    assert mod["schemaChanges"]["inputSchema"] == [
+        {"path": patches[0]["path"], "op": "changed", "old": "number", "new": "company_number"},
+        {"path": patches[1]["path"], "op": "added"},
+        {"path": patches[2]["path"], "op": "removed", "old": "string"}]
+    body = {"capability_id": "histor.changes_by_date@v1", "input": query}
+    signed = client.post("/ai-market/v2/invoke", json=body).json()
+    assert signed["result"] == result and signed["receipt"]["signature"]["value"]
+    assert client.post(PATH, json={**query, "field": "outputSchema"}).json()["verdict"] == "unchanged"
+
+
+def test_tool_scope_and_missing_details(history):
+    client, store, _ = history
+    def search(**filters):
+        return client.post(PATH, json={**QUERY, **filters}).json()
+
+    result = search(tool="temporary")
+    assert result["verdict"] == "changed"
+    assert result["changes"][0]["added"] == result["changes"][1]["removed"] == ["temporary"]
+    assert all(not e["modified"] for e in result["changes"])
+    assert search(tool="Temporary")["verdict"] == "unchanged"
+    assert search(tool="original", field="description")["verdict"] == "changed"
+    assert search(tool="original", field="inputSchema")["changes"] == []
+    with store.db.transaction() as tx:
+        tx.execute("UPDATE changes SET summary=? WHERE id=1", (json.dumps({"detail": "names-only"}),))
+    result = search(tool="original", field="inputSchema")
+    assert result["verdict"] == "unknown" and "detail-limit" in result["reasons"]
+    assert result["truncated"] and not result["changes"]
+    with store.db.transaction() as tx:
+        tx.execute("DELETE FROM changes WHERE id=1")
+    result = search(tool="other")
+    assert result["verdict"] == "unknown" and "missing-diff" in result["reasons"]
+
+
+@pytest.mark.parametrize("extra", [{"field": "inputSchema"}, {"tool": None}, {"tool": "  "},
+                                   {"tool": "a\nb"}, {"tool": "x" * 257}, {"tool": 1},
+                                   {"tool": "ok", "field": "other"}, {"tool": "ok", "field": None}])
+def test_bad_tool_filters(history, extra):
+    assert history[0].post(PATH, json={**QUERY, **extra}).status_code == 400
+
+
+def test_long_month_keeps_paths_for_both_schemas_at_the_end():
+    changes = []
+    for i in range(8):
+        paths = [{"op": "changed", "path": f'$."properties"."value_{n}"'} for n in range(200)]
+        changes.append({"truncated": False, "url": f"https://log/{i}", "modified": [
+            {"tool": "escrito_procesal", "schemaChanges": {"inputSchema": paths, "outputSchema": paths}}]})
+    dated_history._budget_paths(changes)
+    assert len(json.dumps(changes)) <= 48_000
+    for event in changes:
+        assert event["truncated"]
+        for paths in event["modified"][0]["schemaChanges"].values():
+            assert 0 < len(paths) < 200
+            assert paths[0]["path"] == '$."properties"."value_0"'

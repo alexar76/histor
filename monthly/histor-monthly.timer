@@ -1,0 +1,7 @@
+[Unit]
+Description=HISTOR Monthly: count on the 20th at 18:00 UTC, after the window closes at 16:30
+[Timer]
+OnCalendar=*-*-20 18:00:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target

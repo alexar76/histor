@@ -478,6 +478,7 @@ capabilities:
 | `histor.check@v1` | the `/check` body | the signed `/check` answer |
 | `histor.server@v1` | `{"endpoint": …}` or `{"name": …}` | up to 10 matching endpoints |
 | `histor.changes_by_date@v1` | `{"endpoint":"https://dietitians.fyi/mcp","since":"2026-12-01","until":"2026-12-22"}` | [Changes, reversions and coverage gaps](changes-by-date.md) · `POST /api/v1/changes-by-date` |
+| `histor.changes_by_date@v1` · 0.14.42 | `{"endpoint":"https://api.xdata.kr/mcp","since":"2026-12-05","until":"2026-12-09","tool":"naver_searchad__adgroups__update","argument":"fields","operation":"type-changed","fromType":"string","toType":"array"}` | [Find a specific argument change by operation and direction of a type change.](changes-by-date.md#find-a-change-to-an-input-argument) |
 | `histor.changes@v1` | `{"limit": 1–100}` | the newest changes |
 
 Every reply carries an interop receipt a Hub verifies against the key in `.well-known`, hybrid

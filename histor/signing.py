@@ -83,7 +83,8 @@ class ProviderSigner:
                 raise RuntimeError(f"provider PQ key {path} must be a regular file, not a link")
             descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
             with os.fdopen(descriptor, "r", encoding="ascii") as handle:
-                os.fchmod(handle.fileno(), 0o600)
+                if stat.S_IMODE(os.fstat(handle.fileno()).st_mode) != 0o600:
+                    os.fchmod(handle.fileno(), 0o600)
                 lines = handle.read().split("\n")
             try:
                 return bytes.fromhex(lines[0]), bytes.fromhex(lines[1])
@@ -124,7 +125,8 @@ class ProviderSigner:
                 opened_info.st_ino,
             ) != (path_info.st_dev, path_info.st_ino):
                 raise RuntimeError(f"provider key {self.path} changed while it was being opened")
-            os.fchmod(handle.fileno(), 0o600)
+            if stat.S_IMODE(opened_info.st_mode) != 0o600:
+                os.fchmod(handle.fileno(), 0o600)
             seed = handle.read(33)
         if len(seed) != 32:
             raise RuntimeError(f"provider key {self.path} is corrupted; expected 32 bytes")

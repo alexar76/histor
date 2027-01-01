@@ -255,6 +255,7 @@ capacidades gratuitas:
 | `histor.check@v1` | el cuerpo de `/check` | la respuesta firmada de `/check` |
 | `histor.server@v1` | `{"endpoint": …}` o `{"name": …}` | hasta 10 endpoints coincidentes |
 | `histor.changes_by_date@v1` | `{"endpoint":"https://dietitians.fyi/mcp","since":"2026-12-01","until":"2026-12-22"}` | [Cambios, reversiones y lagunas](changes-by-date.md) · `POST /api/v1/changes-by-date` |
+| `histor.changes_by_date@v1` · 0.14.42 | `{"endpoint":"https://api.xdata.kr/mcp","since":"2026-12-05","until":"2026-12-09","tool":"naver_searchad__adgroups__update","argument":"fields","operation":"type-changed","fromType":"string","toType":"array"}` | [Busca un argumento por operación y por cambio de tipo.](changes-by-date.md#find-a-change-to-an-input-argument) |
 | `histor.changes@v1` | `{"limit": 1–100}` | los cambios más recientes |
 
 Cada respuesta lleva un recibo de interoperabilidad que un Hub verifica con la clave de `.well-known`,

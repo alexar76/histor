@@ -243,6 +243,7 @@ HISTOR 是一个 AIMarket peer：`/.well-known/ai-market.json`（整体签名）
 | `histor.check@v1` | `/check` 的请求体 | 签名的 `/check` 应答 |
 | `histor.server@v1` | `{"endpoint": …}` 或 `{"name": …}` | 最多 10 个匹配的端点 |
 | `histor.changes_by_date@v1` | `{"endpoint":"https://dietitians.fyi/mcp","since":"2026-12-01","until":"2026-12-22"}` | [变化、回退及观测空白](changes-by-date.md) · `POST /api/v1/changes-by-date` |
+| `histor.changes_by_date@v1` · 0.14.42 | `{"endpoint":"https://api.xdata.kr/mcp","since":"2026-12-05","until":"2026-12-09","tool":"naver_searchad__adgroups__update","argument":"fields","operation":"type-changed","fromType":"string","toType":"array"}` | [按输入参数、操作和类型变化方向查询。](changes-by-date.md#find-a-change-to-an-input-argument) |
 | `histor.changes@v1` | `{"limit": 1–100}` | 最新的变更 |
 
 每个回复都附带一份互操作收据，Hub 用 `.well-known` 中的密钥验证它；在 `HISTOR_PQC=1` 时为

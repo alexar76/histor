@@ -55,6 +55,7 @@ class Store:
 
     def __init__(self, db: Backend) -> None:
         self.db = db
+        self.legacy_observations = False
         self._signed_in: tuple[float, dict[str, dict[str, Any]]] | None = None
 
     @property
@@ -132,6 +133,13 @@ class Store:
     def set_meta_value(self, key: str, value: str) -> None:
         with self.db.transaction() as tx:
             Store.set_meta(tx, key, value)
+
+    def history_blob(self, digest: str, limit: int) -> str | None:
+        """Never materialise an oversize toolset merely to reject it."""
+        with self.db.read() as tx:
+            row = tx.one("SELECT body FROM blobs WHERE digest=? AND kind='toolset' AND length(body)<=?",
+                         (digest, limit))
+        return row["body"] if row else None
 
     def has_blob(self, digest: str, kind: str) -> bool:
         with self.db.read() as tx:
@@ -329,14 +337,17 @@ class Store:
                 "ORDER BY observed_at ASC, id ASC LIMIT ?", (target_id, at, each))
         return list(reversed(list(after))) + list(before)
 
-    def dated_history(self, target_id: str, start: str, end: str, *, reads: int, events: int
+    def dated_history(self, target_id: str, start: str, end: str, *, reads: int, events: int,
+                      focused: bool = False
                       ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """One baseline attempt, a bounded window and the actual final attempt even if the middle is cut.
 
         Include failures. Filtering them out would let yesterday's successful read stand in for
         a server that has since blocked access. Both tables have an index on (target_id, observed_at).
         """
-        select = ("SELECT id, observed_at, status, toolset, tool_count, access, protocol "
+        access = "NULL AS access" if self.legacy_observations else "access"
+        select = (f"SELECT id, observed_at, status, toolset, tool_count, {access}, protocol, "
+                  "CASE WHEN status='protocol' AND length(detail)<=240 THEN detail END AS diagnostic "
                   "FROM observations WHERE target_id=? ")
         with self.db.read() as tx:
             baseline = tx.one(select + "AND observed_at<=? ORDER BY observed_at DESC, id DESC LIMIT 1",
@@ -346,14 +357,26 @@ class Store:
             if len(rows) > reads:
                 rows[-1] = tx.one(select + "AND observed_at<=? ORDER BY observed_at DESC, id DESC LIMIT 1",
                                   (target_id, end))
-            changes = tx.execute(
+            changes = list(tx.execute(
                 "SELECT id, observed_at, from_toolset, to_toolset, "
                 "CASE WHEN length(summary)<=65536 THEN summary ELSE NULL END AS summary "
                 "FROM changes WHERE target_id=? AND observed_at>? AND observed_at<=? "
                 "AND from_toolset<>to_toolset ORDER BY observed_at, id LIMIT ?",
                 (target_id, start, end, events + 1),
-            )
-        return ([baseline] if baseline else []) + rows, list(changes)
+            ))
+            if focused:
+                # A server-wide change can be large even for a single small edit.
+                # Only expand within a second, bounded allowance for focused queries.
+                remaining = 12 * 1024 * 1024
+                for index, change in enumerate(changes[:events]):
+                    if change["summary"] is not None or not remaining:
+                        continue
+                    detail = tx.one("SELECT summary FROM changes WHERE target_id=? AND id=? AND length(summary)<=?",
+                                    (target_id, change["id"], min(remaining, 3 * 1024 * 1024)))
+                    if detail and detail["summary"]:
+                        changes[index] = {**change, **detail}
+                        remaining -= len(detail["summary"])
+        return ([baseline] if baseline else []) + rows, changes
 
     def toolset_seen(self, target_id: str, toolset: str) -> dict[str, Any] | None:
         with self.db.read() as tx:

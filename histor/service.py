@@ -85,9 +85,12 @@ class Services:
     stripe: Callable[..., tuple[int, dict]] | None = None
     last_error: str | None = None
     remote_error: str | None = None
+    archive: Store | None = None
 
     def close(self) -> None:
         self.stop.set()
+        if self.archive:
+            self.archive.db.close()
         self.backend.close()
 
 
@@ -108,6 +111,8 @@ def build(settings: Settings, *, crawler_kwargs: dict | None = None, backend: Ba
     """Wire everything. ``serving`` is for the one long-lived process: only it may declare an
     unfinished run dead — a CLI command next to a live service must not (audit F38)."""
     settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if settings.archive_database_url and settings.archive_database_url == settings.database_url:
+        raise ValueError("The current and frozen logs require separate databases")
     owns_backend = backend is None
     backend = backend or open_backend(settings.db_path, settings.database_url)
     apply_migrations(backend)
@@ -179,7 +184,18 @@ def build(settings: Settings, *, crawler_kwargs: dict | None = None, backend: Ba
                 "(another key, or another origin). Restore the log's key."
             )
         cosigner = CheckpointCosigner(signer, settings.checkpoint_origin, from_size)
+    archive = None
+    if settings.archive_database_url:
+        from histor.history_archive import open_archive
+
+        try:
+            archive = open_archive(settings, store)
+        except Exception:
+            if owns_backend:
+                backend.close()
+            raise
     return Services(settings, backend, store, key, issuer, logbook, scanner, crawler, checker, provider,
+                    archive=archive,
                     receipts=receipts, revisions=revisions, witness=witness, checkpoint_cosigner=cosigner,
                     delivery_links=(DeliveryLinks(settings.vet402_api_key)
                                     if serving and settings.delivery_links else None))

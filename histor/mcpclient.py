@@ -277,7 +277,8 @@ class McpReader:
                 raise _Stop(f"http-{response.status_code}", "redirects are not followed")
             if response.status_code >= 400:
                 if modern and response.status_code in (_PROBE_HTTP_STATUSES if probe else _LEGACY_HTTP_STATUSES):
-                    message = self._http_error_body(response, deadline, min(budget, MAX_BODY_BYTES), want_id)
+                    message = self._http_error_body(response, deadline, min(budget, MAX_BODY_BYTES), want_id,
+                                                    stage="discover" if body["method"] == "server/discover" else "tools-list")
                     if probe:
                         raise _HttpRejection(response.status_code, message)
                     code = _error_code(message)
@@ -326,7 +327,8 @@ class McpReader:
         return "http-402", _server_message(doc)
 
     @classmethod
-    def _http_error_body(cls, response: httpx.Response, deadline: _Deadline, budget: int, want_id: int | None) -> Any:
+    def _http_error_body(cls, response: httpx.Response, deadline: _Deadline, budget: int, want_id: int | None,
+                         *, stage: str) -> Any:
         decoder = _Decoder(response.headers.get("content-encoding", ""))
         ctype = response.headers.get("content-type", "").lower()
         if "text/event-stream" in ctype and want_id is not None:
@@ -352,7 +354,22 @@ class McpReader:
         if isinstance(message, list) or (isinstance(message, dict) and "error" in message and (
             message.get("jsonrpc") != "2.0" or _error_code(message) is None or "result" in message
         )):
-            raise _Stop("protocol", "malformed JSON-RPC error response; no downgrade")
+            # Only bounded local categories. The peer controls every byte of the headers and body.
+            if isinstance(message, list):
+                reason = "batch"
+            elif "result" in message:
+                reason = "result-and-error"
+            elif "jsonrpc" not in message:
+                reason = "missing-version"
+            elif message["jsonrpc"] != "2.0":
+                reason = "wrong-version"
+            elif "code" not in message["error"]:
+                reason = "missing-code"
+            else:
+                reason = "invalid-code"
+            media = "sse" if "text/event-stream" in ctype else "json" if "json" in ctype else "other"
+            raise _Stop("protocol", f"malformed JSON-RPC error response; no downgrade "
+                        f"[{stage} {response.status_code} {media} {reason}]")
         if isinstance(message, dict) and "result" in message:
             raise _Stop("protocol", "HTTP error carried a result; no downgrade")
         if isinstance(message, dict) and "error" in message and message.get("id") is not None and (

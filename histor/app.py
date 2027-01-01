@@ -657,6 +657,7 @@ def create_app(services: Services) -> FastAPI:
     tiles_path = settings.log_path
     limiter = RateLimiter()
     upgrade_brief_slots = threading.BoundedSemaphore(2)
+    history_slots = threading.BoundedSemaphore(3)
     proxies = []
     for entry in settings.trusted_proxies:
         try:
@@ -2433,11 +2434,18 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(status_code=400, detail=_client_detail(exc)) from exc
 
     def changes_by_date(query: dict[str, Any]) -> dict[str, Any]:
+        # A focus on one argument can require several large MTL/1 projections at once.
+        if not history_slots.acquire(timeout=1):
+            raise HTTPException(status_code=503, detail="history checks busy", headers={"Retry-After": "2"})
         try:
             return dated_history.build(store, query, base=settings.public_base,
-                                       previous_base=settings.predecessor_base, earlier=_earlier)
+                                       previous_base=settings.predecessor_base, earlier=_earlier,
+                                       archive=getattr(services, "archive", None),
+                                       page_before=getattr(reader, "changes_before", None))
         except dated_history.InvalidQuery as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            history_slots.release()
 
     @app.post("/api/v1/changes-by-date", openapi_extra={"requestBody": {"required": True, "content": {
         "application/json": {"schema": dated_history.CAPABILITY["input_schema"]},

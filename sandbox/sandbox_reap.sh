@@ -15,8 +15,15 @@
 # removed with `docker rm -f`. If Docker cannot remove it, its shim and the shim's processes (runsc)
 # are killed, containerd reports the task gone, and it is removed again. A `docker run` client still
 # waiting for it is ended. Every action goes to the journal; the unit fails when a container stays.
+#
+# It also removes run folders nobody will come back for. histor-observe deletes runs/<12 hex> when it
+# finishes; one that is killed half-way never does. 28 of them, 5.5 GB, had gathered on one host by
+# 2027-01-01. A folder goes when it is older than REAP_RUNS_AFTER_MIN minutes (1440, a day; an
+# observation takes minutes) and no container, mount or process belongs to its run.
 set -u
 AFTER=${REAP_AFTER_MIN:-15}
+RUNS=${HISTOR_RUNS:-/var/lib/histor-sandbox/runs}
+RUNS_AFTER=${REAP_RUNS_AFTER_MIN:-1440}
 DRY=0
 [ "${1:-}" = --dry-run ] && DRY=1
 now=$(date +%s)
@@ -60,4 +67,26 @@ while IFS='|' read -r id name created; do
     kill -KILL "$c" 2>/dev/null
   done
 done < <(timeout 30 docker ps --no-trunc --filter label=histor-sandbox=1 --format '{{.ID}}|{{.Names}}|{{.CreatedAt}}')
+
+reap_runs() {
+  local names dir run
+  [ -d "$RUNS" ] || return 0
+  # Without the list of containers nothing shows that a run is over: keep every folder.
+  names=$(timeout 30 docker ps -a --format '{{.Names}}') || { log "Docker gave no list of containers; run folders kept"; return 0; }
+  while IFS= read -r dir; do
+    run=${dir##*/}
+    [[ $run =~ ^[0-9a-f]{12}$ ]] || continue
+    grep -q -- "^histor-$run-" <<<"$names" && continue
+    grep -qF -- "/$run" /proc/mounts 2>/dev/null && continue
+    pgrep -f -- "$run" >/dev/null && continue
+    log "run folder $run: older than $RUNS_AFTER min and unused"
+    [ "$DRY" = 1 ] && continue
+    rm -rf -- "$dir"
+    if [ -e "$dir" ]; then
+      log "run folder $run: STILL PRESENT"
+      left=$(( left + 1 ))
+    fi
+  done < <(find "$RUNS" -mindepth 1 -maxdepth 1 -type d -mmin +"$RUNS_AFTER")
+}
+reap_runs
 [ "$left" -eq 0 ]

@@ -67,6 +67,8 @@ curl -sS "https://histor.modelmarket.dev/api/v1/check?endpoint=https://mcp.deepw
 
 [按日期比较工具，无需预先保存摘要。](docs/changes-by-date.md) `histor_changes_by_date` · `POST /api/v1/changes-by-date`
 
+0.14.42 · [按输入参数、操作和类型变化方向查询。](docs/changes-by-date.md#find-a-change-to-an-input-argument) `argument` · `operation` · `fromType` · `toType`
+
 **[研究与应用](https://histor.modelmarket.dev/datasets/research/zh.html)**
 
 - **Microsoft** 的研究人员在 [ToolVisor](https://arxiv.org/abs/2612.17637) 中引用了 HISTOR 关于 MCP 工具定义变更频率的统计数据（2026 年 12 月，[参考文献 5](https://arxiv.org/pdf/2612.17637v1#page=13)）。

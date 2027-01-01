@@ -151,7 +151,7 @@ class _PostgresTx:
 class PostgresBackend:
     backend_type = "postgresql"
 
-    def __init__(self, database_url: str, *, max_size: int = 8) -> None:
+    def __init__(self, database_url: str, *, max_size: int = 8, read_only: bool = False) -> None:
         if "options=" in database_url.lower() and "application_name=" not in database_url.lower():
             # libpq `options` can set search_path and session GUCs behind the migrations' back.
             raise ValueError("HISTOR_DATABASE_URL with custom options= is refused; use a dedicated database")
@@ -160,9 +160,12 @@ class PostgresBackend:
             from psycopg_pool import ConnectionPool
         except ImportError as exc:  # pragma: no cover - exercised when the extra is missing
             raise RuntimeError('Postgres needs the postgres extra: pip install "aimarket-histor[postgres]"') from exc
+        kwargs: dict[str, Any] = {"row_factory": dict_row}
+        if read_only:
+            kwargs.update(options="-c default_transaction_read_only=on -c statement_timeout=5000", connect_timeout=4)
         self._pool = ConnectionPool(
             database_url, min_size=1, max_size=max_size, timeout=30, max_lifetime=3600,
-            reconnect_timeout=5, kwargs={"row_factory": dict_row}, open=True,
+            reconnect_timeout=5, kwargs=kwargs, open=True,
         )
         with self._pool.connection() as conn:
             conn.execute("SELECT 1")

@@ -301,6 +301,7 @@ capability:
 | `histor.check@v1` | тело `/check` | подписанный ответ `/check` |
 | `histor.server@v1` | `{"endpoint": …}` или `{"name": …}` | до 10 подходящих эндпоинтов |
 | `histor.changes_by_date@v1` | `{"endpoint":"https://dietitians.fyi/mcp","since":"2026-12-01","until":"2026-12-22"}` | [Изменения, откаты и пробелы в наблюдениях](changes-by-date.md) · `POST /api/v1/changes-by-date` |
+| `histor.changes_by_date@v1` · 0.14.42 | `{"endpoint":"https://api.xdata.kr/mcp","since":"2026-12-05","until":"2026-12-09","tool":"naver_searchad__adgroups__update","argument":"fields","operation":"type-changed","fromType":"string","toType":"array"}` | [Поиск по входному аргументу, операции и направлению изменения типа.](changes-by-date.md#find-a-change-to-an-input-argument) |
 | `histor.changes@v1` | `{"limit": 1–100}` | самые новые изменения |
 
 Каждый ответ несёт interop-квитанцию, которую Hub верифицирует по ключу из `.well-known`; при
