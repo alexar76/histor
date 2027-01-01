@@ -236,12 +236,13 @@ gunzip -c warden-malware-list.gz | awk -F'\t' '$1 == "pypi" && $2 == "zotero-mcp
 ## 联邦（AIMarket Hub）
 
 HISTOR 是一个 AIMarket peer：`/.well-known/ai-market.json`（整体签名）、`/ai-market/v2/manifest`
-（按 Hub 的 manifest 规范化形式签名），以及提供三项免费能力的 `POST /ai-market/v2/invoke`：
+（按 Hub 的 manifest 规范化形式签名），以及提供四项免费能力的 `POST /ai-market/v2/invoke`：
 
 | 能力 | 输入 | 结果 |
 |---|---|---|
 | `histor.check@v1` | `/check` 的请求体 | 签名的 `/check` 应答 |
 | `histor.server@v1` | `{"endpoint": …}` 或 `{"name": …}` | 最多 10 个匹配的端点 |
+| `histor.changes_by_date@v1` | `{"endpoint":"https://dietitians.fyi/mcp","since":"2026-12-01","until":"2026-12-22"}` | [变化、回退及观测空白](changes-by-date.md) · `POST /api/v1/changes-by-date` |
 | `histor.changes@v1` | `{"limit": 1–100}` | 最新的变更 |
 
 每个回复都附带一份互操作收据，Hub 用 `.well-known` 中的密钥验证它；在 `HISTOR_PQC=1` 时为

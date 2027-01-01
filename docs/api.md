@@ -470,13 +470,14 @@ The copy holds the latest version of every server and each newer version as it a
 ## Federation (AIMarket Hub)
 
 HISTOR is an AIMarket peer: `/.well-known/ai-market.json` (signed whole), `/ai-market/v2/manifest`
-(signed with the Hub's manifest canonical), and `POST /ai-market/v2/invoke` with three free
+(signed with the Hub's manifest canonical), and `POST /ai-market/v2/invoke` with four free
 capabilities:
 
 | Capability | Input | Result |
 |---|---|---|
 | `histor.check@v1` | the `/check` body | the signed `/check` answer |
 | `histor.server@v1` | `{"endpoint": …}` or `{"name": …}` | up to 10 matching endpoints |
+| `histor.changes_by_date@v1` | `{"endpoint":"https://dietitians.fyi/mcp","since":"2026-12-01","until":"2026-12-22"}` | [Changes, reversions and coverage gaps](changes-by-date.md) · `POST /api/v1/changes-by-date` |
 | `histor.changes@v1` | `{"limit": 1–100}` | the newest changes |
 
 Every reply carries an interop receipt a Hub verifies against the key in `.well-known`, hybrid

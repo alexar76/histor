@@ -96,13 +96,17 @@ def test_cli_protocol_and_tools(tmp_path):
         proc.stdin.write(b"not json\n")
         proc.stdin.flush()
         assert read()["error"]["code"] == -32700
-        assert names == {"histor_changes", "histor_check", "histor_server"}
+        assert names == {"histor_changes", "histor_changes_by_date", "histor_check", "histor_server"}
         hints = {tool["name"]: tool["annotations"] for tool in tools}
         assert hints["histor_changes"]["readOnlyHint"] is True and hints["histor_server"]["readOnlyHint"] is True
         # contribute adds to a public count: not read-only, never destructive, stated explicitly (default is true)
         assert hints["histor_check"]["readOnlyHint"] is False
         assert hints["histor_check"]["destructiveHint"] is False and hints["histor_check"]["idempotentHint"] is False
         assert all(h["openWorldHint"] is True and h["title"] for h in hints.values())
+        dated = call(12, "tools/call", name="histor_changes_by_date",
+                     arguments={"name": "io.example/unknown", "since": "2026-01-01"})["result"]
+        assert not dated["isError"] and json.loads(dated["content"][0]["text"])["result"]["verdict"] == "unknown"
+        assert hints["histor_changes_by_date"]["readOnlyHint"] is True
         changes = call(5, "tools/call", name="histor_changes", arguments={"limit": 5})["result"]
         assert not changes["isError"]
         payload = json.loads(changes["content"][0]["text"])
@@ -183,7 +187,7 @@ def test_remote_mode_names_the_public_log_and_fails_closed_without_network(tmp_p
     replies = {json.loads(line)["id"]: json.loads(line)["result"] for line in out.decode().splitlines() if line.strip()}
     assert "http://127.0.0.1:1" in replies[0]["instructions"]
     assert "fresh log" not in replies[0]["instructions"]  # that caveat belongs to the local mode only
-    assert sorted(t["name"] for t in replies[1]["tools"]) == ["histor_changes", "histor_check", "histor_server"]
+    assert sorted(t["name"] for t in replies[1]["tools"]) == ["histor_changes", "histor_changes_by_date", "histor_check", "histor_server"]
     assert replies[2]["isError"] is True
     assert "did not answer" in replies[2]["content"][0]["text"]
     assert not (tmp_path / "data").exists(), "remote mode must not create a local log"

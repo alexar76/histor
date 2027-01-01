@@ -1,6 +1,6 @@
 """MCP tools over stdio. No HTTP listener or automatic registry crawl.
 
-Two backends, same three tools (histor_changes, histor_check, histor_server):
+Two backends, same tools (histor_changes, histor_changes_by_date, histor_check, histor_server):
 
 * **local** — the log in ``HISTOR_DATA_DIR`` (an operator's own instance). A fresh directory is an
   empty log; ``histor crawl`` fills it.
@@ -33,11 +33,12 @@ PROTOCOL_META = "io.modelcontextprotocol/protocolVersion"
 CAPABILITIES_META = "io.modelcontextprotocol/clientCapabilities"
 SERVER_META = "io.modelcontextprotocol/serverInfo"
 TOOLS = {cap["capability_id"].split("@")[0].replace(".", "_"): cap for cap in CAPS}
-# MCP tool annotations (hints to the client, not guarantees). All three tools reach the open world: the public log
+# MCP tool annotations (hints to the client, not guarantees). The tools reach the open world: the public log
 # or the endpoints it watches. histor_check is the only one that writes: with ``contribute: true`` it adds one to the
 # public count of (endpoint, digest, day), and it may record a fresh scan of the endpoint. It never deletes or
 # overwrites anything, and calling it twice counts twice. destructiveHint is stated, not left to its default of true.
 ANNOTATIONS = {
+    "histor_changes_by_date": {"title": "MCP tool changes between UTC dates", "readOnlyHint": True, "openWorldHint": True},
     "histor_changes": {"title": "Recent MCP tool-definition changes", "readOnlyHint": True, "openWorldHint": True},
     "histor_check": {"title": "Check an MCP tool set against the log", "readOnlyHint": False,
                      "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
@@ -47,7 +48,7 @@ log = logging.getLogger(__name__)
 
 
 def validate(arguments: dict, schema: dict) -> None:
-    """Check the simple input types/bounds advertised by HISTOR's three capabilities."""
+    """Check the simple input types/bounds advertised by HISTOR's capabilities."""
     types = {"string": str, "integer": int, "boolean": bool, "array": list}
     for name, spec in schema["properties"].items():
         if name not in arguments:

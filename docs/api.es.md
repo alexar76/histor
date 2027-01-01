@@ -247,13 +247,14 @@ Página, formato y límites: <https://histor.modelmarket.dev/datasets/malware/>.
 ## Federación (AIMarket Hub)
 
 HISTOR es un peer de AIMarket: `/.well-known/ai-market.json` (firmado entero), `/ai-market/v2/manifest`
-(firmado con la forma canónica de manifiesto del Hub) y `POST /ai-market/v2/invoke` con tres
+(firmado con la forma canónica de manifiesto del Hub) y `POST /ai-market/v2/invoke` con cuatro
 capacidades gratuitas:
 
 | Capacidad | Entrada | Resultado |
 |---|---|---|
 | `histor.check@v1` | el cuerpo de `/check` | la respuesta firmada de `/check` |
 | `histor.server@v1` | `{"endpoint": …}` o `{"name": …}` | hasta 10 endpoints coincidentes |
+| `histor.changes_by_date@v1` | `{"endpoint":"https://dietitians.fyi/mcp","since":"2026-12-01","until":"2026-12-22"}` | [Cambios, reversiones y lagunas](changes-by-date.md) · `POST /api/v1/changes-by-date` |
 | `histor.changes@v1` | `{"limit": 1–100}` | los cambios más recientes |
 
 Cada respuesta lleva un recibo de interoperabilidad que un Hub verifica con la clave de `.well-known`,

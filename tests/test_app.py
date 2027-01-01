@@ -553,8 +553,8 @@ def test_federation_documents_and_invoke(api):
     wk = client.get("/.well-known/ai-market.json").json()
     assert wk["protocol_versions"] == ["v2"] and wk["signature"]["algorithm"] == "ed25519"
     manifest = client.get("/ai-market/v2/manifest").json()
-    assert manifest["capabilities_count"] == len(manifest["tools"]) == 3
-    assert client.get("/ai-market/v2/search", params={"q": "changes"}).json()["total"] == 1
+    assert manifest["capabilities_count"] == len(manifest["tools"]) == 4
+    assert client.get("/ai-market/v2/search", params={"q": "changes"}).json()["total"] == 2
     reply = client.post("/ai-market/v2/invoke", json={"capability_id": "histor.check@v1",
                                                       "input": {"name": "io.example/weather"}}).json()
     assert reply["ok"] and reply["result"]["match"] == "no-digest" and reply["receipt"]["signature"]["value"]

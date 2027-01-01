@@ -67,8 +67,10 @@ Source, issues and releases: [github.com/alexar76/histor](https://github.com/ale
 
 **Live:** [histor.modelmarket.dev](https://histor.modelmarket.dev) ·
 **Landing:** [alexar76.github.io/histor](https://alexar76.github.io/histor/) ·
-**Capabilities:** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` ·
+**Capabilities:** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` · `histor.changes_by_date@v1` ·
 **Port:** `9490`
+
+[Compare recorded tools between dates without a saved digest.](docs/changes-by-date.md) `histor_changes_by_date` · `POST /api/v1/changes-by-date`
 
 **[Research & Adoption](https://histor.modelmarket.dev/datasets/research/)**
 
@@ -168,14 +170,14 @@ cases. It needs no production database or wallet: [docs/payer-audit.md](docs/pay
 ```bash
 pip install aimarket-histor        # the package is aimarket-histor — "histor" on PyPI is an unrelated project
 histor audit https://histor.modelmarket.dev   # verify the public log's tree heads and proofs; needs no keys or database
-uvx aimarket-histor                           # MCP server over stdio against the public log: histor_changes, histor_check, histor_server
+uvx aimarket-histor                           # MCP server over stdio against the public log
 ```
 
 Python 3.11 or newer. `histor audit` is the first command to run: it checks the live log the way a
 stranger should, without trusting HISTOR ([docs/log.md](docs/log.md)).
 
 In an MCP client (Claude Code, Cursor, …): `{ "mcpServers": { "histor": { "command": "uvx", "args": ["aimarket-histor"] } } }` —
-three tools that ask the public log; nothing is crawled or stored locally. `aimarket-histor --local`
+the client queries the public log without crawling or local storage. The date tool requires both the client and log to support 0.14.40. `aimarket-histor --local`
 (or `histor mcp`) serves your own log from `HISTOR_DATA_DIR` instead. Listed in the official MCP registry as
 `io.github.alexar76/histor`.
 
@@ -197,7 +199,7 @@ uv run --project . python -m histor serve   # desk + API on :9490 (SQLite under 
 ```
 
 For a local MCP client or Glama, run `python -m histor mcp`. It exposes
-`histor_changes`, `histor_check` and `histor_server` over stdio using the local log.
+`histor_changes`, `histor_changes_by_date`, `histor_check` and `histor_server` over stdio using the local log.
 It opens no HTTP port and starts no crawl; use the separate `crawl` command above to
 populate a fresh log. See [Glama build settings](docs/GLAMA.md).
 

@@ -81,6 +81,6 @@ def test_toolcost_client_and_histor_server_interoperate_modern_without_initializ
     try:
         tools = client.tools()
         assert client.modern and client.protocol_version == "2026-07-28"
-        assert {tool["name"] for tool in tools} == {"histor_check", "histor_changes", "histor_server"}
+        assert {tool["name"] for tool in tools} == {"histor_check", "histor_changes", "histor_server", "histor_changes_by_date"}
     finally:
         client.close()

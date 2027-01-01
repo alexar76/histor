@@ -329,6 +329,32 @@ class Store:
                 "ORDER BY observed_at ASC, id ASC LIMIT ?", (target_id, at, each))
         return list(reversed(list(after))) + list(before)
 
+    def dated_history(self, target_id: str, start: str, end: str, *, reads: int, events: int
+                      ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """One baseline attempt, a bounded window and the actual final attempt even if the middle is cut.
+
+        Include failures. Filtering them out would let yesterday's successful read stand in for
+        a server that has since blocked access. Both tables have an index on (target_id, observed_at).
+        """
+        select = ("SELECT id, observed_at, status, toolset, tool_count, access, protocol "
+                  "FROM observations WHERE target_id=? ")
+        with self.db.read() as tx:
+            baseline = tx.one(select + "AND observed_at<=? ORDER BY observed_at DESC, id DESC LIMIT 1",
+                              (target_id, start))
+            rows = list(tx.execute(select + "AND observed_at>? AND observed_at<=? ORDER BY observed_at, id LIMIT ?",
+                                   (target_id, start, end, reads + 1)))
+            if len(rows) > reads:
+                rows[-1] = tx.one(select + "AND observed_at<=? ORDER BY observed_at DESC, id DESC LIMIT 1",
+                                  (target_id, end))
+            changes = tx.execute(
+                "SELECT id, observed_at, from_toolset, to_toolset, "
+                "CASE WHEN length(summary)<=65536 THEN summary ELSE NULL END AS summary "
+                "FROM changes WHERE target_id=? AND observed_at>? AND observed_at<=? "
+                "AND from_toolset<>to_toolset ORDER BY observed_at, id LIMIT ?",
+                (target_id, start, end, events + 1),
+            )
+        return ([baseline] if baseline else []) + rows, list(changes)
+
     def toolset_seen(self, target_id: str, toolset: str) -> dict[str, Any] | None:
         with self.db.read() as tx:
             row = tx.one(

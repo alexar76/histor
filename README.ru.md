@@ -62,8 +62,10 @@ curl -sS "https://histor.modelmarket.dev/api/v1/check?endpoint=https://mcp.deepw
 
 **Сервис:** [histor.modelmarket.dev](https://histor.modelmarket.dev) ·
 **Лендинг:** [alexar76.github.io/histor](https://alexar76.github.io/histor/) ·
-**Capabilities:** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` ·
+**Capabilities:** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` · `histor.changes_by_date@v1` ·
 **Порт:** `9490`
+
+[Сравните инструменты за период без заранее сохранённого хеша.](docs/changes-by-date.md) `histor_changes_by_date` · `POST /api/v1/changes-by-date`
 
 **[Исследования и интеграции](https://histor.modelmarket.dev/datasets/research/ru.html)**
 

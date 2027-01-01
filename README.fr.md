@@ -62,8 +62,10 @@ Code, tickets et versions : [github.com/alexar76/histor](https://github.com/alex
 
 **En ligne :** [histor.modelmarket.dev](https://histor.modelmarket.dev) ·
 **Page d’accueil :** [alexar76.github.io/histor](https://alexar76.github.io/histor/) ·
-**Capacités :** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` ·
+**Capacités :** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` · `histor.changes_by_date@v1` ·
 **Port :** `9490`
+
+[Comparez les outils entre deux dates sans empreinte préalable.](docs/changes-by-date.md) `histor_changes_by_date` · `POST /api/v1/changes-by-date`
 
 **[Recherche et intégrations](https://histor.modelmarket.dev/datasets/research/fr.html)**
 

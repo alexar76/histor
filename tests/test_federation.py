@@ -45,9 +45,13 @@ def test_well_known_verifies_as_a_whole_object(client):
     assert Signer.verify_object_signature(wk, wk["signer_public_key"])
 
 
-def test_the_interop_receipt_verifies_under_the_advertised_key_only(client, tmp_path):
+@pytest.mark.parametrize(("capability", "query"), [
+    ("histor.changes@v1", {}),
+    ("histor.changes_by_date@v1", {"endpoint": "https://dietitians.fyi/mcp", "since": "2026-12-01", "until": "2026-12-22"}),
+])
+def test_the_interop_receipt_verifies_under_the_advertised_key_only(client, tmp_path, capability, query):
     Signer, _ = hub_bits()
-    reply = client.post("/ai-market/v2/invoke", json={"capability_id": "histor.changes@v1", "input": {}}).json()
+    reply = client.post("/ai-market/v2/invoke", json={"capability_id": capability, "input": query}).json()
     key = client.get("/.well-known/ai-market.json").json()["signer_public_key"]
     hub = Signer(tmp_path / "hub.key")
     assert hub.verify_receipt_signature(reply["receipt"], key) is True

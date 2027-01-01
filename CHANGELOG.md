@@ -1,12 +1,20 @@
 # Changelog
 
-## 0.14.39 — 2027-01-01
+## 0.14.40 — unreleased
 
-Published the intended way: built and uploaded by this repository's `Publish PyPI` workflow from the tag `v0.14.39`,
-with PEP 740 attestations, as 0.14.33 was. 0.14.38 reached PyPI on 31 December 2026 at 18:40 UTC from a monorepo
-checkout with an account token instead of from its tag, so its files carry no build attestation (the bytes equal the
-monorepo's main of that day). Prefer this version. The monorepo's `publish_pypi.sh` now refuses to upload
-aimarket-histor at all.
+[Tool history by UTC date](docs/changes-by-date.md) is available through
+`POST /api/v1/changes-by-date`, the free signed capability `histor.changes_by_date@v1`
+and MCP `histor_changes_by_date`. A comparison needs a server and a start date.
+It includes intermediate changes, recorded times and limitations of the evidence.
+
+## 0.14.39 — prepared 2027-01-01
+
+These changes are included in 0.14.40. On 1 January 2027 at 17:16 UTC, the
+[PyPI release API](https://pypi.org/pypi/aimarket-histor/0.14.39/json) returned 404 for 0.14.39.
+Version 0.14.38 reached PyPI on 31 December 2026 at 18:40 UTC from a monorepo checkout using
+an account token. Its files have no build attestation. The monorepo's `publish_pypi.sh` now
+blocks direct uploads of aimarket-histor. Future releases require Trusted Publishing with
+PEP 740 attestations.
 
 - **Servers that want a login can be read with HISTOR's own account.** About one remote endpoint in five in the
   registry answers 401, among them the servers of GitHub, Notion, Linear, Stripe and Sentry: an open read never sees
@@ -37,6 +45,14 @@ aimarket-histor at all.
   servers first labelled on 1 January 2027 are named at their next read. No digest and no verdict changes.
 - **A path closed by robots.txt is no longer recorded as read signed in.** The crawl does not ask such a path at all, but
   the observation of an enrolled server carried `access` anyway (Linear and Sentry, 1 January 2027). It now carries none.
+- **The scanner vendors WARDEN 0.46.0 (was 0.43.5); live since 1 January 2027, 16:09 UTC.** Pattern scans now use static
+  scan ruleset 26. The rules and guards are the same 49; what changed is the reading of schemas: an instruction whose
+  words are separated by line breaks, tabs or control characters is matched as the sentence a model reads. It can only
+  add a match. The pattern-set and record-set digests are new, so every server gets a new pattern-scan and name-threat
+  record at its next read. On 16,000 tool sets from production nothing was removed, 12 sets gained a match, and no set
+  without a `block` match got one. Three sets gained a further `block` match; all three are false in substance, a
+  sample configuration in the schema of a tool that audits such files. No change in HISTOR's own code. Record:
+  `artifacts/histor-warden-0460-2027-01-01/` in the monorepo.
 - **The three capabilities on `/ai-market/v2` say what they return.** They published `{"type": "object"}`. The manifest
   now names the members of each answer and which of them are always there, and a test reads them back from real answers.
 

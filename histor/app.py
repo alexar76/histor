@@ -34,6 +34,7 @@ from histor import (
     badge,
     card_compare,
     compare,
+    dated_history,
     diffing,
     fingerprint_profiles,
     fingerprints,
@@ -265,6 +266,7 @@ CAPS = (
         "output_schema": {"type": "object", "required": ["servers"], "properties": {"servers": {
             "type": "array", "items": {"type": "object", "required": ["id", "name", "endpoint", "lastStatus", "toolCount", "changes"]}}}},
     },
+    dated_history.CAPABILITY,
 )
 
 
@@ -2430,6 +2432,23 @@ def create_app(services: Services) -> FastAPI:
         except CheckError as exc:
             raise HTTPException(status_code=400, detail=_client_detail(exc)) from exc
 
+    def changes_by_date(query: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return dated_history.build(store, query, base=settings.public_base,
+                                       previous_base=settings.predecessor_base, earlier=_earlier)
+        except dated_history.InvalidQuery as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/v1/changes-by-date", openapi_extra={"requestBody": {"required": True, "content": {
+        "application/json": {"schema": dated_history.CAPABILITY["input_schema"]},
+    }}})
+    async def dated_changes(request: Request) -> dict[str, Any]:
+        """Compare recorded MCP tool sets between two UTC dates without contacting the named server."""
+        who = limit_key(request)
+        if not allow_all("invoke", who):
+            raise refused("invoke", who, "too many calls, retry shortly")
+        return await run_in_threadpool(changes_by_date, await read_json(request))
+
     @app.post("/api/v1/check")
     async def check(request: Request) -> dict[str, Any]:
         body = await read_json(request, tool_list=True)
@@ -2751,6 +2770,10 @@ def create_app(services: Services) -> FastAPI:
             return receipt(run_check(inner, who), cap, inner)
         if not allow_all("invoke", who):
             raise refused("invoke", who, "too many calls; slow down")
+        if cap == dated_history.CAPABILITY["capability_id"]:
+            if not isinstance(payload.get("input"), dict):
+                raise HTTPException(status_code=400, detail="expected an input object")
+            return receipt(changes_by_date(inner), cap, inner)
         if cap == "histor.server@v1":
             endpoint, name = inner.get("endpoint"), inner.get("name")
             for value in (endpoint, name):

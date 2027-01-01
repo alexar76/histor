@@ -20,7 +20,7 @@ The form only offers `debian:bookworm-slim` and `debian:trixie-slim`. Use bookwo
 
 No secret is required for a dev start. `HISTOR_PROFILE=prod` refuses to start until Postgres and the operator settings exist; leave those unset on this form.
 
-The `mcp` command serves `histor_changes`, `histor_check` and `histor_server` over
+The `mcp` command serves `histor_changes`, `histor_changes_by_date`, `histor_check` and `histor_server` over
 stdin/stdout using the local log and the existing signed federation handlers. It opens
 no HTTP listener and starts no crawler. Diagnostics go to stderr; stdout contains only
 MCP JSON-RPC. Ordinary `serve` remains the HTTP service on port 9490.

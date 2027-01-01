@@ -46,16 +46,40 @@ export function checkEvidence(envelope, publicKey, expectedBuild, now = Date.now
   return r;
 }
 
+const BASE = 'https://histor.modelmarket.dev/security-quality/';
+
+async function fetchEnvelope(name) {
+  const response = await fetch(BASE + name, { redirect: 'error', signal: AbortSignal.timeout(15000), cache: 'no-store' });
+  if (!response.ok) throw Error('Quality service unavailable');
+  const bytes = await response.arrayBuffer();
+  if (bytes.byteLength > 128 * 1024) throw Error('Oversized quality receipt');
+  return JSON.parse(Buffer.from(bytes).toString());
+}
+
+/**
+ * Checks the live receipt (latest.json). With `acceptCandidate` (publish path only) a receipt for a build that has
+ * passed but is not yet live HISTOR's binding (candidate.json) is accepted as well. Both go through the same
+ * checkEvidence: same signature, exact build digest, zero-regressions-v1, expiry. The deploy gate keeps latest only.
+ */
+export async function checkReleaseGate(build, publicKey, { acceptCandidate = false, fetchReceipt = fetchEnvelope } = {}) {
+  const digest = buildDigest(build);
+  let first;
+  for (const name of acceptCandidate ? ['latest.json', 'candidate.json'] : ['latest.json']) {
+    try {
+      return checkEvidence(await fetchReceipt(name), publicKey, digest);
+    } catch (error) {
+      first ??= error;
+    }
+  }
+  throw first;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const build = resolve(process.argv[2] || fileURLToPath(new URL('..', import.meta.url)));
-    const response = await fetch('https://histor.modelmarket.dev/security-quality/latest.json',
-        { redirect: 'error', signal: AbortSignal.timeout(15000), cache: 'no-store' });
-      if (!response.ok) throw Error('Quality service unavailable');
-      const bytes = await response.arrayBuffer();
-      if (bytes.byteLength > 128 * 1024) throw Error('Oversized quality receipt');
-    const envelope = JSON.parse(Buffer.from(bytes).toString());
-    const report = checkEvidence(envelope, readFileSync(new URL('./quality-public-key.pem', import.meta.url)), buildDigest(build));
+    const args = process.argv.slice(2);
+    const acceptCandidate = args.includes('--accept-candidate');
+    const build = resolve(args.find(a => !a.startsWith('--')) || fileURLToPath(new URL('..', import.meta.url)));
+    const report = await checkReleaseGate(build, readFileSync(new URL('./quality-public-key.pem', import.meta.url)), { acceptCandidate });
     console.log(`MOMUS release gate passed: ${report.run}, ${report.buildDigest}`);
   } catch (error) {
     console.error(`Release blocked: ${error.message}`);

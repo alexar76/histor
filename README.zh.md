@@ -62,8 +62,10 @@ curl -sS "https://histor.modelmarket.dev/api/v1/check?endpoint=https://mcp.deepw
 
 **在线服务：** [histor.modelmarket.dev](https://histor.modelmarket.dev) ·
 **落地页：** [alexar76.github.io/histor](https://alexar76.github.io/histor/) ·
-**能力：** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` ·
+**能力：** `histor.check@v1` · `histor.server@v1` · `histor.changes@v1` · `histor.changes_by_date@v1` ·
 **端口：** `9490`
+
+[按日期比较工具，无需预先保存摘要。](docs/changes-by-date.md) `histor_changes_by_date` · `POST /api/v1/changes-by-date`
 
 **[研究与应用](https://histor.modelmarket.dev/datasets/research/zh.html)**
 

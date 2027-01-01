@@ -1,13 +1,13 @@
 {
   "package": "@aimarket/warden",
-  "version": "0.43.5",
-  "sourceCommit": "e8b417abc",
+  "version": "0.46.0",
+  "sourceCommit": "5b11d3268",
   "registryGitHead": null,
-  "buildDigest": "4f02cb1958f76fce309027ec23fe80a9f16c9123d52e5c04c254d32604a5f35e",
-  "tarball": "aimarket-warden-0.43.5.tgz",
-  "sha256": "c891fea921a13ca71880d6b8fc62ae8c2073e614969c603f17c477e0773acd2f",
-  "integrity": "sha512-WmQ8qx4Ky2KSn+OCyOmzT7qdonaLU3YRT073S/ePcsbTSCXmqPrUqsD1/lCZyiTAyLaLKYaMtiD2mV4h23wRmw==",
-  "distribution": "Release archive of 0.43.5 (npm shasum d9ac9396\u2026), byte for byte the tarball in warden/docs/evidence/warden-release-0.43.5-2026-12-16/ and the one npm serves, built from e8b417abc; its build digest is the one MOMUS accepted for this release.",
+  "buildDigest": "918e73f68071dafec9b6f88ccab66d023d744899fb406a51b5b792e9cc65cee7",
+  "tarball": "aimarket-warden-0.46.0.tgz",
+  "sha256": "2313bd3ab67c74757274b0db8dbac6f999e0b8638d52bcf4006e1a16a7995d82",
+  "integrity": "sha512-BZ5OprlBVc8DnO2jlX/xJczr1k8rwT/edQQW5oXES7DSd+EnuwgyukIgMJBrcr6z4xYeySd97R9su1cc4HRKqw==",
+  "distribution": "The archive npm serves for 0.46.0 (npm shasum 16d5bd4a\u2026), published from the tag v0.46.0 by the repository's own workflow with provenance. Its dist/ is byte for byte the build of 5b11d3268 that MOMUS accepted for this release (artifacts/warden-0460-candidate-2026-12-31); README and LICENSE differ from the candidate archive by the mirror's notice.",
   "qualityRun": null,
   "changes": [
     "0.28.0\u20130.29.0: rulesets 22 and 23 (instruction polarity), bundled known-malicious package list (OpenSSF + OSM)",
@@ -30,7 +30,10 @@
     "0.41.0\u20130.42.0: who approved a tool set, declared sets, Open WebUI identity and Docker networks; ruleset (24) and scan verdicts unchanged",
     "0.43.0: static scan ruleset 25 \u2014 TOOL_DEF_CONVERSATION_EXPORT and TOOL_DEF_USER_BYPASS (both advisory, medium); the ruleset digest also covers the scanning code; no blocking rule changed (49 rules, 32 block, 17 advise)",
     "0.43.1\u20130.43.4: Open Terminal and Open WebUI fixes; ruleset (25) and scan verdicts unchanged",
-    "0.43.5: scan reads agent skills into the lock (not used by HISTOR); ruleset (25) and scan verdicts unchanged"
+    "0.43.5: scan reads agent skills into the lock (not used by HISTOR); ruleset (25) and scan verdicts unchanged",
+    "0.44.0: static scan ruleset 26 \u2014 in schemas an instruction whose words are separated by line breaks, tabs or control characters is read as the sentence it is; no rule and no guard changed, the added reading can only add a match (digest sha256-OSniQThR\u2026)",
+    "0.45.0\u20130.45.1: the package behind a launch line is checked before it starts, today's signed malware list (neither used by HISTOR); ruleset (26) and scan verdicts unchanged",
+    "0.46.0: a second malware source, scan --demo, marks for changes an SDK wrote (none used by HISTOR); ruleset (26) and scan verdicts unchanged"
   ],
-  "packageJsonSha256": "373a3288d5567074aaa093e7a352b0c7a20472b9e3f3e63f9102b6992782244b"
+  "packageJsonSha256": "f76e78a8e42d9d5b0f24f2fa990d921365d6a0ed40e9fcc5e9008fe9e20c49ff"
 }

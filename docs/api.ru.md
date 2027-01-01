@@ -293,13 +293,14 @@ gunzip -c warden-malware-list.gz | awk -F'\t' '$1 == "pypi" && $2 == "zotero-mcp
 ## Федерация (AIMarket Hub)
 
 HISTOR — пир AIMarket: `/.well-known/ai-market.json` (подписан целиком), `/ai-market/v2/manifest`
-(подписан по канонической форме манифеста Hub) и `POST /ai-market/v2/invoke` с тремя бесплатными
+(подписан по канонической форме манифеста Hub) и `POST /ai-market/v2/invoke` с четырьмя бесплатными
 capability:
 
 | Capability | Вход | Результат |
 |---|---|---|
 | `histor.check@v1` | тело `/check` | подписанный ответ `/check` |
 | `histor.server@v1` | `{"endpoint": …}` или `{"name": …}` | до 10 подходящих эндпоинтов |
+| `histor.changes_by_date@v1` | `{"endpoint":"https://dietitians.fyi/mcp","since":"2026-12-01","until":"2026-12-22"}` | [Изменения, откаты и пробелы в наблюдениях](changes-by-date.md) · `POST /api/v1/changes-by-date` |
 | `histor.changes@v1` | `{"limit": 1–100}` | самые новые изменения |
 
 Каждый ответ несёт interop-квитанцию, которую Hub верифицирует по ключу из `.well-known`; при
