@@ -72,6 +72,8 @@ Source, issues and releases: [github.com/alexar76/histor](https://github.com/ale
 
 [Compare recorded tools between dates or find changed schema paths for one tool.](docs/changes-by-date.md) `histor_changes_by_date` · `POST /api/v1/changes-by-date`
 
+[External reports](docs/changes-by-date.md#external-reports) appear separately when an operator enables the reviewed ScraperWatch index.
+
 0.14.42 · [Find a specific argument change by operation and direction of a type change.](docs/changes-by-date.md#find-a-change-to-an-input-argument) `argument` · `operation` · `fromType` · `toType`
 
 **[Research & Adoption](https://histor.modelmarket.dev/datasets/research/)**

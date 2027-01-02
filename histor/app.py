@@ -36,6 +36,7 @@ from histor import (
     compare,
     dated_history,
     diffing,
+    external_evidence,
     fingerprint_profiles,
     fingerprints,
     lineage_view,
@@ -658,6 +659,8 @@ def create_app(services: Services) -> FastAPI:
     limiter = RateLimiter()
     upgrade_brief_slots = threading.BoundedSemaphore(2)
     history_slots = threading.BoundedSemaphore(3)
+    evidence = (external_evidence.ExternalEvidence(settings.external_evidence_file)
+                if settings.external_evidence_file else None)
     proxies = []
     for entry in settings.trusted_proxies:
         try:
@@ -2438,10 +2441,13 @@ def create_app(services: Services) -> FastAPI:
         if not history_slots.acquire(timeout=1):
             raise HTTPException(status_code=503, detail="history checks busy", headers={"Retry-After": "2"})
         try:
-            return dated_history.build(store, query, base=settings.public_base,
-                                       previous_base=settings.predecessor_base, earlier=_earlier,
-                                       archive=getattr(services, "archive", None),
-                                       page_before=getattr(reader, "changes_before", None))
+            result = dated_history.build(store, query, base=settings.public_base,
+                                         previous_base=settings.predecessor_base, earlier=_earlier,
+                                         archive=getattr(services, "archive", None),
+                                         page_before=getattr(reader, "changes_before", None))
+            if evidence and (reports := evidence.lookup(result)):
+                result["externalEvidence"] = reports
+            return result
         except dated_history.InvalidQuery as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         finally:

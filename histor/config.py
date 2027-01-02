@@ -168,6 +168,7 @@ class Settings:
     # With it and the predecessor leaf in the log, a server's record points to its earlier history there.
     predecessor_base: str = ""
     archive_database_url: str = field(default="", repr=False)
+    external_evidence_file: str = field(default="", repr=False)
     head_witness_url: str = ""
     head_witness_vkey: str = ""
     wal_durable_slot: str = ""
@@ -381,6 +382,7 @@ def load_settings() -> Settings:
         vet402_api_key=os.environ.get("HISTOR_VET402_API_KEY", "").strip(),
         predecessor_base=os.environ.get("HISTOR_PREDECESSOR_BASE", "").strip().rstrip("/"),
         archive_database_url=os.environ.get("HISTOR_ARCHIVE_DATABASE_URL", "").strip(),
+        external_evidence_file=os.environ.get("HISTOR_EXTERNAL_EVIDENCE_FILE", "").strip(),
         head_witness_url=os.environ.get("HISTOR_HEAD_WITNESS_URL", "").strip(),
         head_witness_vkey=os.environ.get("HISTOR_HEAD_WITNESS_VKEY", "").strip(),
         wal_durable_slot=os.environ.get("HISTOR_WAL_DURABLE_SLOT", "").strip(),

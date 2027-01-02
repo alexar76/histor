@@ -2,6 +2,9 @@
 
 ## 0.14.42 — unreleased
 
+The optional [external evidence index](docs/changes-by-date.md#external-reports) attaches attributed
+ScraperWatch records to dated answers. Coverage, verdicts and the transparency logs remain unchanged.
+
 [Find a specific argument change](docs/changes-by-date.md#find-a-change-to-an-input-argument)
 by name, operation and direction of a type change. HISTOR checks full tool sets against the
 recorded digests. Missing data stays visible. History queries can page through older evidence

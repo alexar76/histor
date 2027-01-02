@@ -97,6 +97,52 @@ curl -fsS "$BASE/api/v1/changes-by-date" -H 'Content-Type: application/json' \
 * `constraint-changed` covers direct bounds, length, pattern, multiplicity, uniqueness, property counts, format, constant and additional-property rules. `description-changed` selects edits to the property's description. `schema-changed` includes all changes inside a retained property. Operations can overlap. HISTOR does not resolve remote references, evaluate arbitrary JSON Schema logic or execute a client call.
 * Read `changes[].modified[].argumentChange` for operations, old and new type sets and mandatory flags. The paths in this mode identify the property and required list. Full before/after tool sets are checked against both MTL/1 digests, including when a display diff stops at 200 paths. Enum values, descriptions and defaults stay out of this projection. No exact answer is inferred from a missing, invalid or over-budget snapshot. Look for `snapshot-missing`, `snapshot-invalid` and `snapshot-limit`.
 
+## External reports
+
+The hosted service can show an independent report even when its own observation is missing.
+For example, query the date API or `histor_changes_by_date` with this input.
+
+```json
+{"endpoint":"https://mcp.astroway.info/mcp/human-design","tool":"astroway_hd_circuitry","argument":"ayanamsaId","operation":"type-changed","since":"2026-12-10","until":"2026-12-10"}
+```
+
+[ScraperWatch](https://scraperwatch.com/mcp-changes/2026-12/) reports a narrowing of this argument
+in row 31 of its [December F7 CSV](https://scraperwatch.com/mcp-changes/2026-12/f7-verdicts.csv).
+The source day is the day of the report's observation. The exact edit time and full tool sets are
+unknown. HISTOR can return `verdict: unknown` alongside this record.
+
+* `externalEvidence` is optional. Its provider, report and source links, SHA-256 of the original CSV
+  and one-based row numbers after the header let you trace a claim to its source. `assessment` is
+  ScraperWatch's judgement of compatibility. A removed argument can remain accepted in an open schema.
+* Each record contains a source day, tool, field and selected argument changes. These search predicates
+  describe a subset of the reported edits. Both the original target ID and the exact endpoint must match.
+  A report never follows a redirect, a related target, or a name match. The source day must fall inside
+  the query window. At most 32 matching records are returned. Narrow the date range or select a tool when
+  `externalEvidence.truncated` is true. Absence of a record does not establish that no change occurred.
+* The source is joined after computing the native result. It cannot change `changes`, `comparisons`,
+  `verdict`, `coverage`, bounds or gaps. A receipt authenticates the returned attribution. No historical
+  reading, log entry, signature on a past event or MTL/1 digest is created from a third-party statement.
+
+### Operator import
+
+The feature is off by default. From the monorepo root, use Python 3.11+ with a local copy of the
+December F7 file in `$PANEL`. The two reviewed mapping tables supply search predicates and the
+original IDs. They do not supply verdicts to the index. The compiler checks all three input hashes
+before accepting records. It performs no network or database operations.
+
+```sh
+histor/.venv/bin/python histor/deploy/import_scraperwatch.py "$PANEL" \
+  artifacts/histor-argument-replay-2027-01-01/replay.csv \
+  artifacts/histor-prod-01442-2027-01-01/http.csv evidence.json
+```
+
+The reproducible artifact SHA-256 is `562ec36c03e4c4b334de2ba5187cda661d3bfefb23aa9d17da360edd89436212`.
+The compiler accepts identical existing output and refuses to replace different content. Mount the
+file read-only and set `HISTOR_EXTERNAL_EVIDENCE_FILE` on the query process. The application loads
+only the reviewed digest at startup. Verify a candidate instance before routing traffic. Unset the
+variable and restart the query process to disable the index. A new source release requires a review
+of its inputs, mappings and compiled digest.
+
 ## Read across addresses and logs
 
 **Different addresses.** `relatedTargets` lists up to ten other HTTP addresses registered under the same name. An endpoint can have moved or there can be parallel transports. Check the listing dates, then send a separate request with the chosen `targetId` in place of the old selector. In the web form use the separate check button. A delisted address retains its own `lastObserved` and `lastListed`, when available. Listing metadata is current, independent of the requested window. No requests are sent to those addresses.
