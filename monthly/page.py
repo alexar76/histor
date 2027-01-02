@@ -124,7 +124,8 @@ def issue_page(i: dict, r: dict) -> str:
     ld = {"@context": "https://schema.org", "@type": "Report", "name": i["title"], "reportNumber": str(i["number"]), "url": link, "datePublished": i["published"], "inLanguage": "en", "license": "https://creativecommons.org/licenses/by/4.0/",
           "author": {"@type": "Person", "name": "Aleksandr Artamokhov"}, "publisher": {"@type": "Organization", "name": "modelmarket.dev", "url": "https://modelmarket.dev/"}, "isPartOf": {"@type": "Periodical", "name": SERIES, "url": BASE + "/"},
           **({"identifier": "https://doi.org/" + i["doi"]} if i.get("doi") else {})}
-    extra = "".join(f'<meta name="{k}" content="{esc(v)}">\n' for k, v in meta.items()) + f'<script type="application/ld+json">{json.dumps(ld, ensure_ascii=False).replace("</", "<\\u002f")}</script>\n'
+    ld_json = json.dumps(ld, ensure_ascii=False).replace("</", "<\\u002f")
+    extra = "".join(f'<meta name="{k}" content="{esc(v)}">\n' for k, v in meta.items()) + f'<script type="application/ld+json">{ld_json}</script>\n'
     table = "".join(f'<tr><td>{k[0].upper() + k[1:]}</td><td class="n">{v:,}</td><td class="n">{pct(v, c)}</td></tr>' for k, v in sorted(r["firstChange"].items(), key=lambda kv: -kv[1]))
     s = r.get("sameServers")
     same = f'<p>The registry grows, and newer servers change more often. On the {s["servers"]:,} servers that this issue and the previous one both counted, {s["changedShare"]}% changed this time and {s["changedShareThen"]}% then.</p>' if s else ""

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.43 — 2027-01-02
+
+- **The PyPI build's ruff check passes.** `monthly/page.py` used a backslash in an f-string, which
+  ruff rejects for the package's Python 3.11 floor. Tag v0.14.42 exists and stays; this is the
+  version that publishes.
+
 ## 0.14.42 — unreleased
 
 The optional [external evidence index](docs/changes-by-date.md#external-reports) attaches attributed
